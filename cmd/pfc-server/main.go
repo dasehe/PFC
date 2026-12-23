@@ -17,6 +17,9 @@ import (
 	"github.com/dasehe/pfc/web"
 )
 
+// Version is injected at build time via -ldflags "-X main.Version=...".
+var Version = "v0.0.0-dev"
+
 func main() {
 	cfgPath := flag.String("config", "/etc/pfc/config.json", "Path to PFC JSON configuration")
 	hwmonDir := flag.String("hwmon", hwmon.DefaultBaseDir, "Path to sysfs hwmon directory")
@@ -35,16 +38,16 @@ func main() {
 	eng := engine.New(cfg, *cfgPath, hw)
 	eng.Step(time.Now())
 
-	srv := api.NewServer(eng, hw, web.FS)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	srv := api.NewServer(eng, hw, web.FS, Version, stop)
 
 	httpSrv := &http.Server{
 		Addr:              cfg.Server.ListenAddr,
 		Handler:           srv.Handler(),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 
 	go func() {
 		ticker := time.NewTicker(time.Duration(cfg.PollIntervalS) * time.Second)

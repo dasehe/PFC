@@ -11,19 +11,24 @@ import (
 	"github.com/dasehe/pfc/internal/config"
 	"github.com/dasehe/pfc/internal/engine"
 	"github.com/dasehe/pfc/internal/hwmon"
+	"github.com/dasehe/pfc/internal/updater"
 )
 
 type Server struct {
-	eng *engine.Engine
-	hw  *hwmon.Manager
-	mux *http.ServeMux
+	eng     *engine.Engine
+	hw      *hwmon.Manager
+	mux     *http.ServeMux
+	version string
+	onExit  func()
 }
 
-func NewServer(eng *engine.Engine, hw *hwmon.Manager, webFS fs.FS) *Server {
+func NewServer(eng *engine.Engine, hw *hwmon.Manager, webFS fs.FS, version string, onExit func()) *Server {
 	s := &Server{
-		eng: eng,
-		hw:  hw,
-		mux: http.NewServeMux(),
+		eng:     eng,
+		hw:      hw,
+		mux:     http.NewServeMux(),
+		version: version,
+		onExit:  onExit,
 	}
 	s.routes(webFS)
 	return s
@@ -35,8 +40,51 @@ func (s *Server) Handler() http.Handler {
 
 func (s *Server) routes(webFS fs.FS) {
 	s.mux.HandleFunc("GET /api/v1/health", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "version": s.version})
 	})
+
+	s.mux.Handle("GET /api/v1/update/check", s.auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ch := r.URL.Query().Get("channel")
+		if ch != "dev" {
+			ch = "stable"
+		}
+		rel, err := updater.Check(updater.DefaultRepo, ch)
+		if err != nil {
+			writeError(w, http.StatusBadGateway, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"current_version": s.version,
+			"channel":         ch,
+			"latest":          rel,
+		})
+	})))
+
+	s.mux.Handle("POST /api/v1/update", s.auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Channel string `json:"channel"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if body.Channel != "dev" {
+			body.Channel = "stable"
+		}
+		rel, err := updater.Check(updater.DefaultRepo, body.Channel)
+		if err != nil {
+			writeError(w, http.StatusBadGateway, err.Error())
+			return
+		}
+		if err := updater.Apply(rel); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"updated_to": rel.TagName, "restarting": true})
+		if s.onExit != nil {
+			go func() {
+				time.Sleep(500 * time.Millisecond)
+				s.onExit()
+			}()
+		}
+	})))
 
 	s.mux.Handle("GET /api/v1/status", s.auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, s.eng.Status())

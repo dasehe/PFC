@@ -56,6 +56,7 @@
   <header>
     <div class="brand">
       <span>PFC — Proxmox Fan Control</span>
+      <span id="verPill" class="pill">v0.0.0</span>
       <span id="connPill" class="pill">Disconnected</span>
       <span id="failSafePill" class="pill crit" style="display:none">FAIL-SAFE 100%</span>
     </div>
@@ -87,6 +88,21 @@
       <div class="card">
         <h2>Discovered PWM Channels</h2>
         <div id="discoveredFans"><span class="hint">Connect to discover hardware...</span></div>
+      </div>
+      <div class="card">
+        <h2>Server Updates</h2>
+        <div class="field">
+          <span>Channel</span>
+          <select id="updateChannel">
+            <option value="dev">Dev (All Releases)</option>
+            <option value="stable">Stable (Releases)</option>
+          </select>
+        </div>
+        <div class="controls" style="margin-top:8px">
+          <button onclick="checkUpdate()">Check</button>
+          <button class="primary" onclick="applyUpdate()">Update &amp; Restart</button>
+        </div>
+        <div id="updateStatus" class="hint"></div>
       </div>
     </section>
 
@@ -133,17 +149,45 @@
 
     async function connect() {
       try {
-        [cfg, hw, statusData] = await Promise.all([
+        const [health, c, h, s] = await Promise.all([
+          fetch('/api/v1/health').then(r => r.json()),
           api('/api/v1/config'),
           api('/api/v1/hardware'),
           api('/api/v1/status')
         ]);
+        cfg = c; hw = h; statusData = s;
+        if (health?.version) document.getElementById('verPill').textContent = health.version;
         setPill('ok', 'Connected');
         renderAll();
         if (pollTimer) clearInterval(pollTimer);
         pollTimer = setInterval(pollStatus, 2000);
       } catch (e) {
         setPill('crit', 'Auth / Conn Error');
+      }
+    }
+
+    async function checkUpdate() {
+      const ch = document.getElementById('updateChannel').value;
+      const el = document.getElementById('updateStatus');
+      el.textContent = 'Checking GitHub...';
+      try {
+        const res = await api('/api/v1/update/check?channel=' + encodeURIComponent(ch));
+        el.textContent = `Current: ${res.current_version} · Latest (${ch}): ${res.latest.tag_name}`;
+      } catch (e) {
+        el.textContent = 'Check failed: ' + e.message;
+      }
+    }
+
+    async function applyUpdate() {
+      const ch = document.getElementById('updateChannel').value;
+      const el = document.getElementById('updateStatus');
+      el.textContent = 'Downloading & applying update...';
+      try {
+        const res = await api('/api/v1/update', { method: 'POST', body: JSON.stringify({ channel: ch }) });
+        el.textContent = `Updated to ${res.updated_to}, restarting...`;
+        setTimeout(connect, 3500);
+      } catch (e) {
+        el.textContent = 'Update failed: ' + e.message;
       }
     }
 

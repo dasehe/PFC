@@ -106,8 +106,8 @@ After=network.target
 [Service]
 Type=simple
 ExecStart=${BIN_PATH} -config ${CFG_PATH}
-Restart=on-failure
-RestartSec=3
+Restart=always
+RestartSec=2
 
 [Install]
 WantedBy=multi-user.target
