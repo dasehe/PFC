@@ -11,35 +11,48 @@
       --amber: #d29922; --red: #f85149;
     }
     * { box-sizing: border-box; }
-    body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); }
+    body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); padding-bottom: 64px; }
     header {
+      position: sticky; top: 0; z-index: 50;
       display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
-      gap: 12px; padding: 14px 20px; background: var(--card); border-bottom: 1px solid var(--border);
+      gap: 10px; padding: 10px 18px; background: rgba(22,27,34,0.96); backdrop-filter: blur(8px);
+      border-bottom: 1px solid var(--border);
     }
-    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 1.1rem; }
-    .pill { font-size: 0.75rem; padding: 3px 8px; border-radius: 999px; background: #21262d; border: 1px solid var(--border); color: var(--muted); }
+    .brand { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 1rem; }
+    .tabs { display: flex; gap: 4px; background: var(--bg); padding: 3px; border-radius: 8px; border: 1px solid var(--border); }
+    .tab-btn { background: transparent; border: none; color: var(--muted); padding: 5px 12px; border-radius: 6px; font-size: 0.83rem; cursor: pointer; font-weight: 600; }
+    .tab-btn.active { background: var(--accent); color: #fff; }
+    .pill { font-size: 0.72rem; padding: 2px 8px; border-radius: 999px; background: #21262d; border: 1px solid var(--border); color: var(--muted); }
     .pill.ok { color: #3fb950; border-color: #238636; }
     .pill.warn { color: var(--amber); border-color: var(--amber); }
     .pill.crit { color: var(--red); border-color: var(--red); background: rgba(248,81,73,0.15); }
-    .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
     input, select, button {
       background: var(--bg); color: var(--text); border: 1px solid var(--border);
-      border-radius: 6px; padding: 6px 10px; font-size: 0.85rem;
+      border-radius: 6px; padding: 5px 9px; font-size: 0.82rem;
     }
     button { cursor: pointer; font-weight: 600; }
     button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
     button.save { background: var(--green); border-color: var(--green); color: #fff; }
     button.danger { background: transparent; border-color: var(--red); color: var(--red); }
-    main { padding: 18px 20px; display: grid; grid-template-columns: 340px 1fr; gap: 16px; max-width: 1440px; margin: 0 auto; }
-    @media (max-width: 960px) { main { grid-template-columns: 1fr; } }
-    .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 14px; margin-bottom: 16px; }
-    .card h2 { margin: 0 0 12px 0; font-size: 0.95rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; display: flex; justify-content: space-between; align-items: center; }
-    .sensor-row { display: flex; justify-content: space-between; padding: 6px 8px; border-radius: 6px; background: var(--card2); margin-bottom: 6px; font-size: 0.85rem; }
+    .tab-view { display: none; padding: 16px 20px; max-width: 1440px; margin: 0 auto; }
+    .tab-view.active { display: block; }
+    .grid-monitor { display: grid; grid-template-columns: 360px 1fr; gap: 16px; }
+    .grid-two { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+    @media (max-width: 960px) { .grid-monitor, .grid-two { grid-template-columns: 1fr; } }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; margin-bottom: 14px; }
+    .card h2 {
+      margin: 0; font-size: 0.9rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em;
+      display: flex; justify-content: space-between; align-items: center; cursor: pointer; user-select: none;
+    }
+    .card-body { margin-top: 12px; }
+    .card.collapsed .card-body { display: none; }
+    .sensor-row { display: flex; justify-content: space-between; align-items: center; padding: 6px 8px; border-radius: 6px; background: var(--card2); margin-bottom: 6px; font-size: 0.83rem; gap: 6px; }
     .sensor-temp { font-weight: 700; font-variant-numeric: tabular-nums; }
-    .fan-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+    .fan-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px; }
     .fan-card { background: var(--card2); border: 1px solid var(--border); border-radius: 8px; padding: 12px; }
-    .fan-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
-    .fan-rpm { font-size: 1.15rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .fan-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; gap: 6px; }
+    .fan-rpm { font-size: 1.1rem; font-weight: 700; font-variant-numeric: tabular-nums; }
     .bar { height: 6px; background: #0d1117; border-radius: 999px; overflow: hidden; margin: 6px 0 10px; }
     .bar > div { height: 100%; background: var(--accent); transition: width 0.3s; }
     .field { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 0.82rem; color: var(--muted); }
@@ -50,22 +63,28 @@
     .source-list { max-height: 150px; overflow-y: auto; border: 1px solid var(--border); border-radius: 6px; padding: 6px; background: var(--bg); }
     .source-item { display: flex; align-items: center; gap: 6px; font-size: 0.8rem; padding: 3px 0; }
     .hint { font-size: 0.75rem; color: var(--muted); margin-top: 6px; }
+    .floating-save { position: fixed; right: 20px; bottom: 20px; z-index: 60; padding: 10px 18px; border-radius: 999px; box-shadow: 0 6px 20px rgba(0,0,0,0.45); font-size: 0.9rem; }
   </style>
 </head>
 <body>
   <header>
     <div class="brand">
-      <span>PFC — Proxmox Fan Control</span>
+      <span>PFC</span>
       <span id="verPill" class="pill">v0.0.0</span>
       <span id="connPill" class="pill">Disconnected</span>
       <span id="failSafePill" class="pill crit" style="display:none">FAIL-SAFE 100%</span>
+      <div class="tabs">
+        <button class="tab-btn active" data-tab="monitor" onclick="switchTab('monitor')">Monitor</button>
+        <button class="tab-btn" data-tab="config" onclick="switchTab('config')">Config</button>
+        <button class="tab-btn" data-tab="about" onclick="switchTab('about')">About</button>
+      </div>
     </div>
     <div class="controls">
       <span id="authGroup" style="display:flex;gap:6px;align-items:center">
-        <input id="token" type="password" placeholder="Bearer Token" style="width:150px" title="API Bearer Token (only needed when server auth is enabled)" />
+        <input id="token" type="password" placeholder="Bearer Token" style="width:140px" />
         <button class="primary" onclick="connect()">Connect</button>
       </span>
-      <label style="font-size:0.78rem;color:var(--muted);display:flex;align-items:center;gap:5px" title="BIOS Mode = motherboard controls all fans; Host Mode = Proxmox sensors only; VM+Host Mode = Proxmox + VM GPUs/sensors">
+      <label style="font-size:0.78rem;color:var(--muted);display:flex;align-items:center;gap:4px">
         Mode
         <select id="modeSelect" onchange="changeMode()">
           <option value="bios">BIOS Mode</option>
@@ -73,104 +92,72 @@
           <option value="vm-assisted">VM+Host Mode</option>
         </select>
       </label>
-      <span id="profileGroup" style="display:flex;align-items:center;gap:5px">
-        <label style="font-size:0.78rem;color:var(--muted);display:flex;align-items:center;gap:5px" title="Load or save a full fan/GPU preset">
+      <span id="profileGroup" style="display:flex;align-items:center;gap:4px">
+        <label style="font-size:0.78rem;color:var(--muted);display:flex;align-items:center;gap:4px">
           Profile
           <select id="profileSelect" onchange="activateProfile()"></select>
         </label>
-        <button onclick="saveProfileAs()" title="Save current fans, curves & GPU settings as a new Profile">+ Save As</button>
+        <button onclick="saveProfileAs()" title="Save current settings as a new Profile">+ Save As</button>
         <button onclick="deleteProfile()" style="color:var(--red)" title="Delete selected Profile">×</button>
       </span>
-      <button onclick="toggleCustomize()" title="Show, hide, and reorder dashboard panels">Layout</button>
-      <button onclick="exportConfig()" title="Download full configuration (profiles, modes, curves, fans, VMs) as JSON">Export JSON</button>
-      <button onclick="document.getElementById('importFile').click()" title="Import configuration from a JSON file">Import JSON</button>
-      <input id="importFile" type="file" accept=".json,application/json" style="display:none" onchange="importConfig(this)" />
-      <button class="save" onclick="saveConfig()" title="Persist curves, fans, VMs, and layout to /etc/pfc/config.json">Save Config</button>
+      <button class="save" onclick="saveConfig()" title="Save all settings to /etc/pfc/config.json">Save Config</button>
     </div>
   </header>
 
-  <div id="customizePanel" class="card" style="display:none;max-width:1400px;margin:12px auto 0">
-    <h2>
-      <span>Customize UI (Order &amp; Visibility)</span>
-      <button onclick="toggleCustomize()" style="font-size:0.75rem">Close</button>
-    </h2>
-    <div id="customizeList" class="controls"></div>
+  <!-- TAB 1: MONITOR (Default view for watching & adjusting cooling) -->
+  <div id="tab-monitor" class="tab-view active">
+    <div class="grid-monitor">
+      <section id="monLeft">
+        <div class="card" data-sec="hostSensorsCard">
+          <h2 onclick="toggleCollapse('hostSensorsCard', event)">
+            <span>▾ Host Sensors</span>
+            <button id="showHiddenBtn" onclick="event.stopPropagation();showHiddenSensors=!showHiddenSensors;renderLive()" style="font-size:0.72rem;padding:2px 6px">Show hidden</button>
+          </h2>
+          <div class="card-body">
+            <div id="hostSensors"><span class="hint">Connect to load sensors...</span></div>
+          </div>
+        </div>
+
+        <div class="card" data-sec="vmsCard">
+          <h2 onclick="toggleCollapse('vmsCard', event)">
+            <span>▾ VM Sensors</span>
+          </h2>
+          <div class="card-body">
+            <div id="vmSensors"><span class="hint">No active VM telemetry</span></div>
+          </div>
+        </div>
+      </section>
+
+      <section id="monRight">
+        <div class="card" data-sec="gpusCard">
+          <h2 onclick="toggleCollapse('gpusCard', event)"><span>▾ GPUs (Host &amp; Passthrough VMs)</span></h2>
+          <div class="card-body">
+            <div id="gpusGrid" class="fan-grid"><span class="hint">No GPUs detected yet</span></div>
+          </div>
+        </div>
+
+        <div class="card" data-sec="fansCard">
+          <h2 onclick="toggleCollapse('fansCard', event)"><span>▾ Configured Fans</span></h2>
+          <div class="card-body">
+            <div id="calibrateBox" class="card" style="display:none;background:#0d1117;border-color:var(--amber);margin-bottom:10px"></div>
+            <div id="fansGrid" class="fan-grid"></div>
+          </div>
+        </div>
+      </section>
+    </div>
   </div>
 
-  <main>
-    <section id="leftCol">
-      <div class="card" data-sec="hostSensorsCard">
-        <h2>
-          <span>Host Sensors</span>
-          <button id="showHiddenBtn" onclick="showHiddenSensors=!showHiddenSensors;renderLive()" style="font-size:0.72rem;padding:2px 6px">Show hidden</button>
-        </h2>
-        <div id="hostSensors"><span class="hint">Connect to load sensors...</span></div>
-      </div>
-      <div class="card" data-sec="vmsCard">
-        <h2>
-          <span>VMs (TTL Watchdog)</span>
-          <button onclick="copyAgentCmd()" style="font-size:0.72rem;padding:2px 6px" title="Copy one-line installer">Copy Installer</button>
-        </h2>
-        <div class="controls" style="margin-bottom:8px">
-          <input id="newVmName" placeholder="VM name" style="width:120px" />
-          <select id="newVmOS"><option value="windows">Windows</option><option value="linux">Linux</option></select>
-          <button onclick="addVM()">+ Add</button>
-        </div>
-        <div id="vmSensors"><span class="hint">No VMs configured</span></div>
-      </div>
-      <div class="card" data-sec="pwmCard">
-        <h2>
-          <span>Discovered PWM Channels</span>
-          <button class="primary" onclick="startWizard()" style="font-size:0.75rem;padding:4px 8px">Auto-Identify All</button>
-        </h2>
-        <div id="identifyBox" class="card" style="display:none;background:#0d1117;border-color:var(--accent);margin-bottom:10px"></div>
-        <div id="discoveredFans"><span class="hint">Connect to discover hardware...</span></div>
-      </div>
-      <div class="card" data-sec="updatesCard">
-        <h2>Updates (Server &amp; Agents)</h2>
-        <div class="field">
-          <span>Channel</span>
-          <select id="updateChannel">
-            <option value="dev">Dev (All Releases)</option>
-            <option value="stable">Stable (Releases)</option>
-          </select>
-        </div>
-        <div class="field">
-          <span>Target</span>
-          <select id="updateTarget">
-            <option value="all">Server + Agents</option>
-            <option value="server">Server Only</option>
-            <option value="agents">Agents Only</option>
-          </select>
-        </div>
-        <div class="controls" style="margin-top:8px">
-          <button onclick="checkUpdate()">Check</button>
-          <button class="primary" onclick="applyUpdate()">Update</button>
-        </div>
-        <div id="updateStatus" class="hint"></div>
-      </div>
-    </section>
-
-    <section id="rightCol">
-      <div class="card" data-sec="gpusCard">
-        <h2>GPUs (Host &amp; Passthrough VMs)</h2>
-        <div id="gpusGrid" class="fan-grid"><span class="hint">No GPUs detected yet</span></div>
-      </div>
-
-      <div class="card" data-sec="fansCard">
-        <h2>Configured Fans</h2>
-        <div id="calibrateBox" class="card" style="display:none;background:#0d1117;border-color:var(--amber);margin-bottom:10px"></div>
-        <div id="fansGrid" class="fan-grid"></div>
-      </div>
-
-      <div class="card" data-sec="curveCard">
-        <h2>
-          <span>Curve Editor</span>
-          <span class="controls">
-            <select id="curveSelect" onchange="renderCurveEditor()"></select>
-            <button onclick="addCurve()">+ New Curve</button>
-          </span>
-        </h2>
+  <!-- TAB 2: CONFIG (Curves, Discovery, VMs, Layout, Backup) -->
+  <div id="tab-config" class="tab-view">
+    <div class="card" data-sec="curveCard">
+      <h2 onclick="toggleCollapse('curveCard', event)">
+        <span>▾ Curve Editor</span>
+        <span class="controls" onclick="event.stopPropagation()">
+          <select id="curveSelect" onchange="renderCurveEditor()"></select>
+          <button onclick="addCurve()">+ New Curve</button>
+        </span>
+      </h2>
+      <div class="card-body">
         <div class="curve-layout">
           <div>
             <svg id="curveSvg" class="curve-svg" viewBox="0 0 500 300"></svg>
@@ -180,19 +167,110 @@
           <div id="curveProps"></div>
         </div>
       </div>
-    </section>
-  </main>
+    </div>
+
+    <div class="grid-two">
+      <div class="card" data-sec="pwmCard">
+        <h2 onclick="toggleCollapse('pwmCard', event)">
+          <span>▾ Discovered PWM Channels</span>
+          <button class="primary" onclick="event.stopPropagation();startWizard()" style="font-size:0.75rem;padding:4px 8px">Auto-Identify All</button>
+        </h2>
+        <div class="card-body">
+          <div id="identifyBox" class="card" style="display:none;background:#0d1117;border-color:var(--accent);margin-bottom:10px"></div>
+          <div id="discoveredFans"><span class="hint">Connect to discover hardware...</span></div>
+        </div>
+      </div>
+
+      <div class="card" data-sec="vmAdminCard">
+        <h2 onclick="toggleCollapse('vmAdminCard', event)">
+          <span>▾ VM Management</span>
+          <button onclick="event.stopPropagation();copyAgentCmd()" style="font-size:0.72rem;padding:2px 6px">Copy Installer</button>
+        </h2>
+        <div class="card-body">
+          <div class="controls" style="margin-bottom:8px">
+            <input id="newVmName" placeholder="VM name" style="width:130px" />
+            <select id="newVmOS"><option value="windows">Windows</option><option value="linux">Linux</option></select>
+            <button onclick="addVM()">+ Add VM</button>
+          </div>
+          <div id="vmAdminList"><span class="hint">No VMs configured</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card" data-sec="layoutCard">
+      <h2 onclick="toggleCollapse('layoutCard', event)"><span>▾ Layout, Visibility &amp; Backup (JSON)</span></h2>
+      <div class="card-body">
+        <div class="controls" style="margin-bottom:10px">
+          <button onclick="exportConfig()">Export JSON</button>
+          <button onclick="document.getElementById('importFile').click()">Import JSON</button>
+          <input id="importFile" type="file" accept=".json,application/json" style="display:none" onchange="importConfig(this)" />
+        </div>
+        <div id="customizeList" class="controls"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- TAB 3: ABOUT (Updates & Info) -->
+  <div id="tab-about" class="tab-view">
+    <div class="grid-two">
+      <div class="card" data-sec="updatesCard">
+        <h2 onclick="toggleCollapse('updatesCard', event)"><span>▾ Updates (Server &amp; Agents)</span></h2>
+        <div class="card-body">
+          <div class="field">
+            <span>Channel</span>
+            <select id="updateChannel">
+              <option value="dev">Dev (All Releases)</option>
+              <option value="stable">Stable (Releases)</option>
+            </select>
+          </div>
+          <div class="field">
+            <span>Target</span>
+            <select id="updateTarget">
+              <option value="all">Server + Agents</option>
+              <option value="server">Server Only</option>
+              <option value="agents">Agents Only</option>
+            </select>
+          </div>
+          <div class="controls" style="margin-top:8px">
+            <button onclick="checkUpdate()">Check</button>
+            <button class="primary" onclick="applyUpdate()">Update</button>
+          </div>
+          <div id="updateStatus" class="hint"></div>
+        </div>
+      </div>
+
+      <div class="card" data-sec="aboutCard">
+        <h2 onclick="toggleCollapse('aboutCard', event)"><span>▾ About PFC</span></h2>
+        <div class="card-body">
+          <p class="hint" style="margin-top:0"><strong>PFC — Proxmox Fan Control</strong> (<span id="aboutVer">v0.0.0</span>)</p>
+          <p class="hint">Hardware-agnostic thermal manager for Proxmox VE / Linux hosts with optional multi-OS VM telemetry agents.</p>
+          <p class="hint">
+            <strong>BIOS Mode:</strong> Motherboard controls all fans (Profiles disabled).<br/>
+            <strong>Host Mode:</strong> Proxmox controls host fans using host sensors only.<br/>
+            <strong>VM+Host Mode:</strong> Proxmox + active VM sensors &amp; passthrough GPUs.
+          </p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <button class="save floating-save" onclick="saveConfig()" title="Save all settings to /etc/pfc/config.json">Save Config</button>
 
   <script>
     const tokenEl = document.getElementById('token');
     tokenEl.value = localStorage.getItem('pfc_token') || '';
-    let cfg = null, hw = null, statusData = null, pollTimer = null;
-    let wizard = null;
-    let showHiddenSensors = false;
+    let cfg = null, hw = null, statusData = null, pollTimer = null, wizard = null;
+    let showHiddenSensors = false, lastGPUKeys = '', lastCalDone = false;
+
     const SEC_LABELS = {
-      hostSensorsCard: 'Host Sensors', vmsCard: 'VMs', pwmCard: 'Discovered PWM',
-      updatesCard: 'Updates', gpusCard: 'GPUs', fansCard: 'Configured Fans', curveCard: 'Curve Editor'
+      hostSensorsCard: 'Host Sensors', vmsCard: 'VM Sensors', gpusCard: 'GPUs', fansCard: 'Configured Fans',
+      curveCard: 'Curve Editor', pwmCard: 'Discovered PWM', vmAdminCard: 'VM Management', layoutCard: 'Layout & Backup', updatesCard: 'Updates'
     };
+
+    function switchTab(name) {
+      document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
+      document.querySelectorAll('.tab-view').forEach(v => v.classList.toggle('active', v.id === 'tab-' + name));
+    }
 
     async function api(path, opts = {}) {
       const tok = tokenEl.value.trim();
@@ -214,7 +292,10 @@
           api('/api/v1/status')
         ]);
         cfg = c; hw = h; statusData = s;
-        if (health?.version) document.getElementById('verPill').textContent = health.version;
+        if (health?.version) {
+          document.getElementById('verPill').textContent = health.version;
+          document.getElementById('aboutVer').textContent = health.version;
+        }
         document.getElementById('authGroup').style.display = 'none';
         setPill('ok', 'Connected');
         renderAll();
@@ -223,37 +304,6 @@
       } catch (e) {
         document.getElementById('authGroup').style.display = 'flex';
         setPill('crit', 'Auth / Conn Error');
-      }
-    }
-
-    async function checkUpdate() {
-      const ch = document.getElementById('updateChannel').value;
-      const el = document.getElementById('updateStatus');
-      el.textContent = 'Checking GitHub...';
-      try {
-        const res = await api('/api/v1/update/check?channel=' + encodeURIComponent(ch));
-        el.textContent = `Current: ${res.current_version} · Latest (${ch}): ${res.latest.tag_name}`;
-      } catch (e) {
-        el.textContent = 'Check failed: ' + e.message;
-      }
-    }
-
-    async function applyUpdate() {
-      const ch = document.getElementById('updateChannel').value;
-      const target = document.getElementById('updateTarget').value;
-      const el = document.getElementById('updateStatus');
-      el.textContent = 'Downloading & applying update...';
-      try {
-        const res = await api('/api/v1/update', { method: 'POST', body: JSON.stringify({ channel: ch, target }) });
-        const agentCount = Object.keys(res.agent_targets || {}).length;
-        if (res.restarting) {
-          el.textContent = `Server -> ${res.updated_to} (restarting)${agentCount ? `, ${agentCount} agent(s) queued` : ''}`;
-          setTimeout(connect, 3500);
-        } else {
-          el.textContent = `Queued update for ${agentCount} connected agent(s).`;
-        }
-      } catch (e) {
-        el.textContent = 'Update failed: ' + e.message;
       }
     }
 
@@ -276,17 +326,20 @@
       const mode = document.getElementById('modeSelect').value;
       await api('/api/v1/mode', { method: 'POST', body: JSON.stringify({ mode }) });
       cfg.mode = mode;
-      updateModeVisibility();
+      lastGPUKeys = '';
+      renderProfiles();
       pollStatus();
     }
 
-    function updateModeVisibility() {
-      const isBIOS = cfg?.mode === 'bios';
-      document.getElementById('profileGroup').style.display = isBIOS ? 'none' : 'flex';
+    async function activateProfile() {
+      const id = document.getElementById('profileSelect').value;
+      if (!id) return;
+      await api('/api/v1/profiles/' + encodeURIComponent(id) + '/activate', { method: 'POST' });
+      await connect();
     }
 
     async function saveProfileAs() {
-      const name = prompt('Profile name (e.g. Gaming Quiet, Summer):');
+      const name = prompt('Profile name (for current mode):');
       if (!name || !name.trim()) return;
       await api('/api/v1/config', { method: 'PUT', body: JSON.stringify(cfg) });
       await api('/api/v1/profiles', { method: 'POST', body: JSON.stringify({ name: name.trim() }) });
@@ -297,12 +350,6 @@
       const id = document.getElementById('profileSelect').value;
       if (!id) return;
       await api('/api/v1/profiles/' + encodeURIComponent(id), { method: 'DELETE' });
-      await connect();
-    }
-
-    async function activateProfile() {
-      const id = document.getElementById('profileSelect').value;
-      await api('/api/v1/profiles/' + encodeURIComponent(id) + '/activate', { method: 'POST' });
       await connect();
     }
 
@@ -329,9 +376,7 @@
       if (!file) return;
       try {
         const parsed = JSON.parse(await file.text());
-        if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.curves)) {
-          throw new Error('Invalid PFC JSON configuration');
-        }
+        if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.curves)) throw new Error('Invalid PFC JSON');
         await api('/api/v1/config', { method: 'PUT', body: JSON.stringify(parsed) });
         await connect();
         setPill('ok', 'Config Imported');
@@ -343,16 +388,33 @@
       }
     }
 
+    function sensorAlias(key, fallback) {
+      return cfg?.ui_prefs?.sensor_aliases?.[key] || fallback;
+    }
+
+    function editSensorAlias(key, current) {
+      const next = prompt('Friendly alias for sensor (leave empty to reset):', current);
+      if (next === null) return;
+      ensureUIPrefs();
+      if (next.trim()) cfg.ui_prefs.sensor_aliases[key] = next.trim();
+      else delete cfg.ui_prefs.sensor_aliases[key];
+      renderLive();
+      renderCurveEditor();
+    }
+
+    function renderProfiles() {
+      const isBIOS = cfg?.mode === 'bios';
+      document.getElementById('profileGroup').style.display = isBIOS ? 'none' : 'flex';
+      const profSel = document.getElementById('profileSelect');
+      const matching = (cfg?.profiles || []).filter(p => p.mode === cfg?.mode);
+      profSel.innerHTML = matching.map(p => `<option value="${p.id}" ${p.id === cfg.active_profile ? 'selected' : ''}>${p.name}</option>`).join('') || '<option value="">(None for this mode)</option>';
+    }
+
     function renderAll() {
       document.getElementById('modeSelect').value = cfg.mode === 'manual' ? 'host' : cfg.mode;
-      updateModeVisibility();
-      const profSel = document.getElementById('profileSelect');
-      const usableProfiles = (cfg.profiles || []).filter(p => p.mode !== 'bios');
-      profSel.innerHTML = usableProfiles.map(p => `<option value="${p.id}" ${p.id === cfg.active_profile ? 'selected' : ''}>${p.name} (${p.mode === 'vm-assisted' ? 'VM+Host' : 'Host'})</option>`).join('') || '<option value="">(No profiles)</option>';
-
+      renderProfiles();
       const curveSel = document.getElementById('curveSelect');
       curveSel.innerHTML = (cfg.curves || []).map(c => `<option value="${c.id}">${c.name}</option>`).join('');
-
       renderDiscovered();
       renderFans();
       renderCurveEditor();
@@ -369,25 +431,36 @@
         allKeys.forEach(k => { if (!cfg.ui_prefs.section_order.includes(k)) cfg.ui_prefs.section_order.push(k); });
       }
       cfg.ui_prefs.hidden_sections = cfg.ui_prefs.hidden_sections || [];
+      cfg.ui_prefs.collapsed_sections = cfg.ui_prefs.collapsed_sections || [];
       cfg.ui_prefs.hidden_sensors = cfg.ui_prefs.hidden_sensors || [];
+      cfg.ui_prefs.sensor_aliases = cfg.ui_prefs.sensor_aliases || {};
     }
 
     function applyUIPrefs() {
       ensureUIPrefs();
       const hidden = new Set(cfg.ui_prefs.hidden_sections);
+      const collapsed = new Set(cfg.ui_prefs.collapsed_sections);
       cfg.ui_prefs.section_order.forEach(k => {
         const el = document.querySelector(`[data-sec="${k}"]`);
         if (!el) return;
         el.style.display = hidden.has(k) ? 'none' : '';
-        el.parentElement.appendChild(el);
+        el.classList.toggle('collapsed', collapsed.has(k));
+        const span = el.querySelector('h2 > span');
+        if (span) span.textContent = (collapsed.has(k) ? '▸ ' : '▾ ') + (SEC_LABELS[k] || k);
+        if (el.parentElement && (el.parentElement.id === 'monLeft' || el.parentElement.id === 'monRight')) {
+          el.parentElement.appendChild(el);
+        }
       });
       renderCustomizeList();
     }
 
-    function toggleCustomize() {
-      const p = document.getElementById('customizePanel');
-      p.style.display = p.style.display === 'none' ? 'block' : 'none';
-      if (p.style.display === 'block') renderCustomizeList();
+    function toggleCollapse(secKey, ev) {
+      if (ev && ev.target.tagName === 'BUTTON') return;
+      ensureUIPrefs();
+      const idx = cfg.ui_prefs.collapsed_sections.indexOf(secKey);
+      if (idx >= 0) cfg.ui_prefs.collapsed_sections.splice(idx, 1);
+      else cfg.ui_prefs.collapsed_sections.push(secKey);
+      applyUIPrefs();
     }
 
     function renderCustomizeList() {
@@ -471,37 +544,51 @@
       document.getElementById('showHiddenBtn').textContent = showHiddenSensors ? 'Hide hidden' : `Show hidden (${hiddenSensors.size})`;
       hs.innerHTML = visTemps.map(t => {
         const isH = hiddenSensors.has(t.id);
-        return `<div class="sensor-row" style="opacity:${isH ? 0.45 : 1};align-items:center">
-          <span>${t.label} <small style="color:var(--muted)">(${t.driver})</small></span>
-          <span style="display:flex;align-items:center;gap:6px">
+        const key = 'host:' + t.id;
+        const name = sensorAlias(key, t.label);
+        return `<div class="sensor-row" style="opacity:${isH ? 0.45 : 1}">
+          <span>${name} <small style="color:var(--muted)">(${t.driver})</small></span>
+          <span style="display:flex;align-items:center;gap:4px">
             <span class="sensor-temp">${t.temp_c.toFixed(1)} °C</span>
+            <button onclick="editSensorAlias('${key}','${name.replace(/'/g,'')}')" style="padding:1px 5px;font-size:0.7rem" title="Rename">✎</button>
             <button onclick="toggleHideSensor('${t.id}')" style="padding:1px 5px;font-size:0.7rem" title="${isH ? 'Show' : 'Hide'}">${isH ? '+' : '×'}</button>
           </span>
         </div>`;
       }).join('') || '<span class="hint">No visible host sensors</span>';
 
-      const vs = document.getElementById('vmSensors');
       const liveVMs = statusData.vms || {};
       const cfgVMs = cfg?.vms || [];
       const vmNames = Array.from(new Set([...cfgVMs.map(v => v.name), ...Object.keys(liveVMs)]));
-      vs.innerHTML = vmNames.map(name => {
+
+      document.getElementById('vmSensors').innerHTML = Object.values(liveVMs).map(vm => {
+        const rows = (vm.sensors || []).map(s => {
+          const key = `vm:${vm.vm_name}:${s.id}`;
+          const name = sensorAlias(key, s.label || s.id);
+          return `<div class="sensor-row">
+            <span>${vm.vm_name} · ${name}</span>
+            <span style="display:flex;align-items:center;gap:4px">
+              <span class="sensor-temp">${s.temp_c.toFixed(1)} °C</span>
+              <button onclick="editSensorAlias('${key}','${name.replace(/'/g,'')}')" style="padding:1px 5px;font-size:0.7rem" title="Rename">✎</button>
+            </span>
+          </div>`;
+        }).join('');
+        return `<div class="sensor-row"><strong>${vm.vm_name}</strong><span class="pill ok">${vm.version || 'online'}</span></div>${rows}`;
+      }).join('') || '<span class="hint">No active VM telemetry</span>';
+
+      document.getElementById('vmAdminList').innerHTML = vmNames.map(name => {
         const vc = cfgVMs.find(v => v.name === name) || { name, os: liveVMs[name]?.os || 'unknown', enabled: true };
         const live = liveVMs[name];
-        const statusBadge = !vc.enabled ? '<span class="pill warn">disabled</span>' : (live ? `<span class="pill ok">${live.version || 'online'}</span>` : '<span class="pill">offline</span>');
-        const rows = (live?.sensors || []).map(s => `<div class="sensor-row"><span>${name} · ${s.label || s.id}</span><span class="sensor-temp">${s.temp_c.toFixed(1)} °C</span></div>`).join('');
-        return `
-          <div class="sensor-row" style="align-items:center;gap:6px">
-            <span style="display:flex;align-items:center;gap:6px">
-              <input type="checkbox" ${vc.enabled ? 'checked' : ''} onchange="toggleVM('${name}','${vc.os}',this.checked)" style="width:auto" />
-              <strong>${name}</strong> <small style="color:var(--muted)">(${vc.os})</small>
-            </span>
-            <span style="display:flex;align-items:center;gap:4px">
-              ${statusBadge}
-              <button onclick="removeVM('${name}')" style="padding:1px 6px;font-size:0.7rem;color:var(--red)">×</button>
-            </span>
-          </div>
-          ${rows}
-        `;
+        const badge = !vc.enabled ? '<span class="pill warn">disabled</span>' : (live ? `<span class="pill ok">${live.version || 'online'}</span>` : '<span class="pill">offline</span>');
+        return `<div class="sensor-row">
+          <span style="display:flex;align-items:center;gap:6px">
+            <input type="checkbox" ${vc.enabled ? 'checked' : ''} onchange="toggleVM('${name}','${vc.os}',this.checked)" style="width:auto" />
+            <strong>${name}</strong> <small style="color:var(--muted)">(${vc.os})</small>
+          </span>
+          <span style="display:flex;align-items:center;gap:4px">
+            ${badge}
+            <button onclick="removeVM('${name}')" style="padding:1px 6px;font-size:0.7rem;color:var(--red)">×</button>
+          </span>
+        </div>`;
       }).join('') || '<span class="hint">No VMs configured</span>';
 
       (statusData.fans || []).forEach(f => {
@@ -517,16 +604,20 @@
       renderCalibrateBox();
     }
 
-    let lastGPUKeys = '';
     function renderGPUs() {
       const grid = document.getElementById('gpusGrid');
+      if (cfg?.mode === 'host') {
+        lastGPUKeys = '';
+        grid.innerHTML = '<span class="hint">Host Mode active — switch to VM+Host Mode to monitor &amp; control VM passthrough GPUs.</span>';
+        return;
+      }
       const items = [];
       Object.values(statusData?.vms || {}).forEach(vm => {
         (vm.gpus || []).forEach(g => items.push({ key: `vm:${vm.vm_name}:${g.id}`, location: `VM: ${vm.vm_name}`, ...g }));
       });
       if (!items.length) {
         lastGPUKeys = '';
-        grid.innerHTML = '<span class="hint">No active GPUs reported (check VM agent or host hwmon)</span>';
+        grid.innerHTML = '<span class="hint">No active GPUs reported (check VM agent)</span>';
         return;
       }
       const keys = items.map(i => i.key).join(',');
@@ -601,7 +692,7 @@
       const el = document.getElementById('discoveredFans');
       el.innerHTML = (hw?.fans || []).map(f => {
         const existing = cfg.fans.find(cf => cf.driver === f.driver && cf.device_path === f.device_path && cf.pwm_channel === f.pwm_channel);
-        return `<div class="sensor-row" style="align-items:center;gap:6px">
+        return `<div class="sensor-row">
           <span>${existing ? existing.name : f.label} <small style="color:var(--muted)">(pwm${f.pwm_channel} · ${f.rpm} RPM)</small></span>
           <span style="display:flex;gap:4px">
             ${f.pwm_channel > 0 ? `<button onclick='identifyOne(${JSON.stringify(f)})' style="padding:3px 7px;font-size:0.75rem">Test</button>` : ''}
@@ -655,7 +746,7 @@
         if (!existing) {
           existing = {
             id: `${id.driver}-pwm${id.pwm_channel}`, name: alias, driver: id.driver, device_path: id.device_path,
-            pwm_channel: id.pwm_channel, fan_channel: id.pwm_channel, min_pwm: 25, max_pwm: 100,
+            pwm_channel: id.pwm_channel, fan_channel: id.pwm_channel, mode: 'curve', min_pwm: 25, max_pwm: 100,
             curve_id: cfg.curves[0]?.id || '', manual_pwm: 50, enabled: true
           };
           cfg.fans.push(existing);
@@ -704,7 +795,7 @@
       const id = `${f.driver}-pwm${f.pwm_channel}`;
       cfg.fans.push({
         id, name: f.label, driver: f.driver, device_path: f.device_path,
-        pwm_channel: f.pwm_channel, fan_channel: f.fan_channel,
+        pwm_channel: f.pwm_channel, fan_channel: f.fan_channel, mode: 'curve',
         min_pwm: 20, max_pwm: 100, curve_id: cfg.curves[0]?.id || '', manual_pwm: 50, enabled: true
       });
       renderAll();
@@ -743,8 +834,8 @@
           </div>
           <div class="field"><span>Start / Stop %</span>
             <span>
-              <input type="number" min="0" max="100" value="${f.start_pwm||0}" onchange="cfg.fans[${idx}].start_pwm=+this.value" style="width:60px" title="Start kickstart %" />
-              <input type="number" min="0" max="100" value="${f.stop_pwm||0}" onchange="cfg.fans[${idx}].stop_pwm=+this.value" style="width:60px" title="Min spin %" />
+              <input type="number" min="0" max="100" value="${f.start_pwm||0}" onchange="cfg.fans[${idx}].start_pwm=+this.value" style="width:60px" />
+              <input type="number" min="0" max="100" value="${f.stop_pwm||0}" onchange="cfg.fans[${idx}].stop_pwm=+this.value" style="width:60px" />
             </span>
           </div>
           <div class="controls">
@@ -754,7 +845,7 @@
             <button class="danger" onclick="cfg.fans.splice(${idx},1);renderAll()">Remove</button>
           </div>
         </div>
-      `}).join('') || '<span class="hint">No fans configured yet. Add a PWM channel from the left panel.</span>';
+      `}).join('') || '<span class="hint">No fans configured yet. Add a PWM channel in the Config tab.</span>';
     }
 
     async function calibrateFan(fanId) {
@@ -762,14 +853,10 @@
       await pollStatus();
     }
 
-    let lastCalDone = false;
     function renderCalibrateBox() {
       const box = document.getElementById('calibrateBox');
       const cal = statusData?.calibrate;
-      if (!cal || (!cal.active && !cal.done)) {
-        box.style.display = 'none';
-        return;
-      }
+      if (!cal || (!cal.active && !cal.done)) { box.style.display = 'none'; return; }
       if (cal.done && !lastCalDone) {
         lastCalDone = true;
         api('/api/v1/config').then(c => { cfg = c; renderFans(); });
@@ -834,19 +921,13 @@
 
       svg.innerHTML = `${grid}<polyline id="curvePoly" fill="none" stroke="#2f81f7" stroke-width="2.5" points="${calcPoly()}" />${circles}`;
 
-      let dragIdx = -1;
-      let moved = false;
+      let dragIdx = -1, moved = false;
       svg.onpointerdown = e => {
         if (e.target.tagName === 'circle') {
-          dragIdx = +e.target.dataset.idx;
-          moved = false;
-          svg.setPointerCapture(e.pointerId);
-          e.preventDefault();
+          dragIdx = +e.target.dataset.idx; moved = false; svg.setPointerCapture(e.pointerId); e.preventDefault();
         } else if (e.button === 0) {
           const rect = svg.getBoundingClientRect();
-          const x = ((e.clientX - rect.left) / rect.width) * 500;
-          const y = ((e.clientY - rect.top) / rect.height) * 300;
-          curve.points.push({ temp_c: tOf(x), pwm: pOf(y) });
+          curve.points.push({ temp_c: tOf(((e.clientX - rect.left) / rect.width) * 500), pwm: pOf(((e.clientY - rect.top) / rect.height) * 300) });
           renderCurveEditor();
         }
       };
@@ -854,38 +935,17 @@
         if (dragIdx < 0) return;
         moved = true;
         const rect = svg.getBoundingClientRect();
-        const x = ((e.clientX - rect.left) / rect.width) * 500;
-        const y = ((e.clientY - rect.top) / rect.height) * 300;
         const pt = curve.points[dragIdx];
-        pt.temp_c = tOf(x);
-        pt.pwm = pOf(y);
+        pt.temp_c = tOf(((e.clientX - rect.left) / rect.width) * 500);
+        pt.pwm = pOf(((e.clientY - rect.top) / rect.height) * 300);
         const circle = svg.querySelector(`circle[data-idx="${dragIdx}"]`);
-        if (circle) {
-          circle.setAttribute('cx', xOf(pt.temp_c));
-          circle.setAttribute('cy', yOf(pt.pwm));
-        }
+        if (circle) { circle.setAttribute('cx', xOf(pt.temp_c)); circle.setAttribute('cy', yOf(pt.pwm)); }
         const poly = document.getElementById('curvePoly');
         if (poly) poly.setAttribute('points', calcPoly());
       };
-      svg.onpointerup = () => {
-        if (dragIdx >= 0) {
-          dragIdx = -1;
-          if (moved) renderCurveEditor();
-        }
-      };
-      svg.ondblclick = e => {
-        if (e.target.tagName === 'circle' && curve.points.length > 1) {
-          curve.points.splice(+e.target.dataset.idx, 1);
-          renderCurveEditor();
-        }
-      };
-      svg.oncontextmenu = e => {
-        if (e.target.tagName === 'circle' && curve.points.length > 1) {
-          e.preventDefault();
-          curve.points.splice(+e.target.dataset.idx, 1);
-          renderCurveEditor();
-        }
-      };
+      svg.onpointerup = () => { if (dragIdx >= 0) { dragIdx = -1; if (moved) renderCurveEditor(); } };
+      svg.ondblclick = e => { if (e.target.tagName === 'circle' && curve.points.length > 1) { curve.points.splice(+e.target.dataset.idx, 1); renderCurveEditor(); } };
+      svg.oncontextmenu = e => { if (e.target.tagName === 'circle' && curve.points.length > 1) { e.preventDefault(); curve.points.splice(+e.target.dataset.idx, 1); renderCurveEditor(); } };
 
       const ptsList = document.getElementById('curvePointsList');
       if (ptsList) {
@@ -899,9 +959,9 @@
       }
 
       const allSources = [
-        ...(statusData?.temps || []).map(t => ({ source: 'host', sensor_id: t.id, label: `Host: ${t.label}` })),
+        ...(statusData?.temps || []).map(t => ({ source: 'host', sensor_id: t.id, label: `Host: ${sensorAlias('host:'+t.id, t.label)}` })),
         ...Object.values(statusData?.vms || {}).flatMap(vm =>
-          (vm.sensors || []).map(s => ({ source: 'vm:' + vm.vm_name, sensor_id: s.id, label: `VM (${vm.vm_name}): ${s.label || s.id}` }))
+          (vm.sensors || []).map(s => ({ source: 'vm:' + vm.vm_name, sensor_id: s.id, label: `VM (${vm.vm_name}): ${sensorAlias('vm:'+vm.vm_name+':'+s.id, s.label || s.id)}` }))
         )
       ];
 
@@ -939,12 +999,37 @@
       const c = cfg.curves.find(x => x.id === curveId);
       c.sources = c.sources || [];
       if (on) {
-        if (!c.sources.some(s => s.source === source && s.sensor_id === sensorId)) {
-          c.sources.push({ source, sensor_id: sensorId });
-        }
+        if (!c.sources.some(s => s.source === source && s.sensor_id === sensorId)) c.sources.push({ source, sensor_id: sensorId });
       } else {
         c.sources = c.sources.filter(s => !(s.source === source && s.sensor_id === sensorId));
       }
+    }
+
+    async function checkUpdate() {
+      const ch = document.getElementById('updateChannel').value;
+      const el = document.getElementById('updateStatus');
+      el.textContent = 'Checking GitHub...';
+      try {
+        const res = await api('/api/v1/update/check?channel=' + encodeURIComponent(ch));
+        el.textContent = `Current: ${res.current_version} · Latest (${ch}): ${res.latest.tag_name}`;
+      } catch (e) { el.textContent = 'Check failed: ' + e.message; }
+    }
+
+    async function applyUpdate() {
+      const ch = document.getElementById('updateChannel').value;
+      const target = document.getElementById('updateTarget').value;
+      const el = document.getElementById('updateStatus');
+      el.textContent = 'Downloading & applying update...';
+      try {
+        const res = await api('/api/v1/update', { method: 'POST', body: JSON.stringify({ channel: ch, target }) });
+        const agentCount = Object.keys(res.agent_targets || {}).length;
+        if (res.restarting) {
+          el.textContent = `Server -> ${res.updated_to} (restarting)${agentCount ? `, ${agentCount} agent(s) queued` : ''}`;
+          setTimeout(connect, 3500);
+        } else {
+          el.textContent = `Queued update for ${agentCount} connected agent(s).`;
+        }
+      } catch (e) { el.textContent = 'Update failed: ' + e.message; }
     }
 
     connect();

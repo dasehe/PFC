@@ -41,11 +41,13 @@ type VMConfig struct {
 	Enabled bool   `json:"enabled"`
 }
 
-// UIPrefs stores Web UI section order and hidden elements.
+// UIPrefs stores Web UI section order, visibility, collapsed state, and sensor aliases.
 type UIPrefs struct {
-	SectionOrder   []string `json:"section_order,omitempty"`
-	HiddenSections []string `json:"hidden_sections,omitempty"`
-	HiddenSensors  []string `json:"hidden_sensors,omitempty"`
+	SectionOrder      []string          `json:"section_order,omitempty"`
+	HiddenSections    []string          `json:"hidden_sections,omitempty"`
+	CollapsedSections []string          `json:"collapsed_sections,omitempty"`
+	HiddenSensors     []string          `json:"hidden_sensors,omitempty"`
+	SensorAliases     map[string]string `json:"sensor_aliases,omitempty"`
 }
 
 // GPUControlConfig defines fan control for a host or VM-passthrough GPU.
