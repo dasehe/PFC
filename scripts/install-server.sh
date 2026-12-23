@@ -7,11 +7,13 @@ CFG_DIR="/etc/pfc"
 CFG_PATH="${CFG_DIR}/config.json"
 SVC_PATH="/etc/systemd/system/pfc-server.service"
 PORT="9876"
+CHANNEL="stable"
 UNINSTALL="false"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --port) PORT="$2"; shift 2 ;;
+    --channel) CHANNEL="$2"; shift 2 ;;
     --uninstall) UNINSTALL="true"; shift ;;
     *) echo "Unknown flag: $1"; exit 1 ;;
   esac
@@ -38,7 +40,12 @@ case "$ARCH" in
 esac
 
 ASSET="pfc-server-linux-${GOARCH}"
-URL="https://github.com/${REPO}/releases/latest/download/${ASSET}"
+if [[ "$CHANNEL" == "dev" ]]; then
+  TAG="$(curl -fsSL "https://github.com/${REPO}/releases.atom" | grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?' | head -n 1)"
+  URL="https://github.com/${REPO}/releases/download/${TAG}/${ASSET}"
+else
+  URL="https://github.com/${REPO}/releases/latest/download/${ASSET}"
+fi
 TMP="$(mktemp)"
 
 echo "Downloading ${ASSET}..."

@@ -61,7 +61,10 @@ func (m *Manager) Discover() (*Snapshot, error) {
 		return nil, fmt.Errorf("read hwmon dir %s: %w", m.baseDir, err)
 	}
 
-	snap := &Snapshot{}
+	snap := &Snapshot{
+		Temps: []TempSensor{},
+		Fans:  []FanChannel{},
+	}
 	for _, entry := range entries {
 		if !strings.HasPrefix(entry.Name(), "hwmon") {
 			continue

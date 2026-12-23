@@ -87,7 +87,7 @@ func (s *Server) routes(webFS fs.FS) {
 			Dev            *updater.ReleaseInfo `json:"dev,omitempty"`
 			Stable         *updater.ReleaseInfo `json:"stable,omitempty"`
 		}
-		var agents []agentStatus
+		agents := []agentStatus{}
 		for _, vm := range s.eng.Status().VMs {
 			arch := vm.Arch
 			if arch == "" {
