@@ -181,11 +181,30 @@ func (e *Engine) Step(now time.Time) {
 	}
 	e.vms = activeVMs
 
+	referencedHostSensors := map[string]bool{}
+	curvesByID := map[string]config.CurveConfig{}
+	for _, c := range e.cfg.Curves {
+		curvesByID[c.ID] = c
+	}
+	for _, f := range e.cfg.Fans {
+		if !f.Enabled {
+			continue
+		}
+		if c, ok := curvesByID[f.CurveID]; ok {
+			for _, src := range c.Sources {
+				if src.Source == "host" {
+					referencedHostSensors[src.SensorID] = true
+				}
+			}
+		}
+	}
+
 	hostTemps := map[string]float64{}
 	maxTemp := 0.0
 	for _, t := range e.lastSnap.Temps {
 		hostTemps[t.ID] = t.TempC
-		if t.TempC > maxTemp {
+		isReliable := t.Driver == "k10temp" || t.Driver == "coretemp" || t.Driver == "zenpower" || t.Driver == "nvme"
+		if (referencedHostSensors[t.ID] || isReliable) && t.TempC > maxTemp {
 			maxTemp = t.TempC
 		}
 	}
@@ -204,11 +223,6 @@ func (e *Engine) Step(now time.Time) {
 	rpmByFanID := map[string]int{}
 	for _, f := range e.lastSnap.Fans {
 		rpmByFanID[fmt.Sprintf("%s:%s:%d", f.Driver, f.DevicePath, f.PWMChannel)] = f.RPM
-	}
-
-	curvesByID := map[string]config.CurveConfig{}
-	for _, c := range e.cfg.Curves {
-		curvesByID[c.ID] = c
 	}
 
 	statuses := make([]FanStatus, 0, len(e.cfg.Fans))
