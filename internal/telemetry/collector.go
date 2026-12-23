@@ -1,0 +1,54 @@
+package telemetry
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+)
+
+// SensorReading represents a single guest temperature reading.
+type SensorReading struct {
+	ID    string  `json:"id"`
+	Label string  `json:"label"`
+	TempC float64 `json:"temp_c"`
+}
+
+// AgentConfig holds local VM agent settings.
+type AgentConfig struct {
+	ServerURL      string `json:"server_url"`
+	AuthToken      string `json:"auth_token"`
+	VMName         string `json:"vm_name"`
+	IntervalS      int    `json:"interval_s"`
+	TTLSeconds     int    `json:"ttl_seconds"`
+	DesiredProfile string `json:"desired_profile,omitempty"`
+	Enabled        bool   `json:"enabled"`
+}
+
+func LoadConfig(path string) (*AgentConfig, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var cfg AgentConfig
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		return nil, err
+	}
+	if cfg.IntervalS <= 0 {
+		cfg.IntervalS = 3
+	}
+	if cfg.TTLSeconds <= 0 {
+		cfg.TTLSeconds = 10
+	}
+	return &cfg, nil
+}
+
+func SaveConfig(path string, cfg *AgentConfig) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, append(data, '\n'), 0o600)
+}

@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+REPO="dasehe/PFC"
+BIN_PATH="/usr/local/bin/pfc-agent"
+CFG_DIR="/etc/pfc"
+CFG_PATH="${CFG_DIR}/agent.json"
+SVC_PATH="/etc/systemd/system/pfc-agent.service"
+SERVER_URL=""
+TOKEN=""
+VM_NAME="$(hostname)"
+UNINSTALL="false"
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --server) SERVER_URL="$2"; shift 2 ;;
+    --token) TOKEN="$2"; shift 2 ;;
+    --vm) VM_NAME="$2"; shift 2 ;;
+    --uninstall) UNINSTALL="true"; shift ;;
+    *) echo "Unknown flag: $1"; exit 1 ;;
+  esac
+done
+
+if [[ $EUID -ne 0 ]]; then
+  echo "Please run as root"
+  exit 1
+fi
+
+if [[ "$UNINSTALL" == "true" ]]; then
+  systemctl disable --now pfc-agent.service 2>/dev/null || true
+  rm -f "$SVC_PATH" "$BIN_PATH"
+  systemctl daemon-reload
+  echo "pfc-agent uninstalled."
+  exit 0
+fi
+
+if [[ -z "$SERVER_URL" || -z "$TOKEN" ]]; then
+  echo "Usage: install-agent.sh --server http://<PROXMOX_IP>:9876 --token <TOKEN> [--vm <NAME>]"
+  exit 1
+fi
+
+ARCH="$(uname -m)"
+case "$ARCH" in
+  x86_64|amd64) GOARCH="amd64" ;;
+  aarch64|arm64) GOARCH="arm64" ;;
+  *) echo "Unsupported architecture: $ARCH"; exit 1 ;;
+esac
+
+ASSET="pfc-agent-linux-${GOARCH}"
+URL="https://github.com/${REPO}/releases/latest/download/${ASSET}"
+TMP="$(mktemp)"
+
+curl -fsSL "$URL" -o "$TMP"
+install -m 0755 "$TMP" "$BIN_PATH"
+rm -f "$TMP"
+
+mkdir -p "$CFG_DIR"
+cat > "$CFG_PATH" <<EOF
+{
+  "server_url": "${SERVER_URL}",
+  "auth_token": "${TOKEN}",
+  "vm_name": "${VM_NAME}",
+  "interval_s": 3,
+  "ttl_seconds": 10,
+  "enabled": true
+}
+EOF
+chmod 0600 "$CFG_PATH"
+
+cat > "$SVC_PATH" <<EOF
+[Unit]
+Description=PFC - VM Telemetry Agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=${BIN_PATH} -config ${CFG_PATH}
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+systemctl daemon-reload
+systemctl enable --now pfc-agent.service
+echo "pfc-agent installed and reporting to ${SERVER_URL} as ${VM_NAME}."

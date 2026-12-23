@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+REPO="dasehe/PFC"
+BIN_PATH="/usr/local/bin/pfc-server"
+CFG_DIR="/etc/pfc"
+CFG_PATH="${CFG_DIR}/config.json"
+SVC_PATH="/etc/systemd/system/pfc-server.service"
+PORT="9876"
+UNINSTALL="false"
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --port) PORT="$2"; shift 2 ;;
+    --uninstall) UNINSTALL="true"; shift ;;
+    *) echo "Unknown flag: $1"; exit 1 ;;
+  esac
+done
+
+if [[ $EUID -ne 0 ]]; then
+  echo "Please run as root (e.g. curl ... | sudo bash)"
+  exit 1
+fi
+
+if [[ "$UNINSTALL" == "true" ]]; then
+  systemctl disable --now pfc-server.service 2>/dev/null || true
+  rm -f "$SVC_PATH" "$BIN_PATH"
+  systemctl daemon-reload
+  echo "pfc-server uninstalled (config preserved in $CFG_DIR)."
+  exit 0
+fi
+
+ARCH="$(uname -m)"
+case "$ARCH" in
+  x86_64|amd64) GOARCH="amd64" ;;
+  aarch64|arm64) GOARCH="arm64" ;;
+  *) echo "Unsupported architecture: $ARCH"; exit 1 ;;
+esac
+
+ASSET="pfc-server-linux-${GOARCH}"
+URL="https://github.com/${REPO}/releases/latest/download/${ASSET}"
+TMP="$(mktemp)"
+
+echo "Downloading ${ASSET}..."
+if ! curl -fsSL "$URL" -o "$TMP"; then
+  echo "Release download failed; checking if Go is available to build from source..."
+  if command -v go >/dev/null 2>&1 && command -v git >/dev/null 2>&1; then
+    SRC_DIR="$(mktemp -d)"
+    git clone --depth 1 "https://github.com/${REPO}.git" "$SRC_DIR"
+    (cd "$SRC_DIR" && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o "$TMP" ./cmd/pfc-server)
+    rm -rf "$SRC_DIR"
+  else
+    echo "Neither prebuilt release nor Go toolchain available."
+    exit 1
+  fi
+fi
+
+install -m 0755 "$TMP" "$BIN_PATH"
+rm -f "$TMP"
+
+mkdir -p "$CFG_DIR"
+if [[ ! -f "$CFG_PATH" ]]; then
+  TOKEN="$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+  cat > "$CFG_PATH" <<EOF
+{
+  "server": {
+    "listen_addr": "0.0.0.0:${PORT}",
+    "auth_token": "${TOKEN}"
+  },
+  "mode": "bios",
+  "active_profile": "balanced",
+  "critical_temp_c": 85,
+  "poll_interval_s": 1,
+  "fans": [],
+  "curves": [
+    {
+      "id": "default-quiet",
+      "name": "Quiet Curve",
+      "combine_mode": "max",
+      "sources": [],
+      "hysteresis_c": 2,
+      "ramp_up_pct_per_s": 15,
+      "ramp_down_pct_per_s": 5,
+      "points": [
+        { "temp_c": 35, "pwm": 25 },
+        { "temp_c": 55, "pwm": 40 },
+        { "temp_c": 70, "pwm": 65 },
+        { "temp_c": 82, "pwm": 100 }
+      ]
+    }
+  ],
+  "profiles": [
+    { "id": "balanced", "name": "Balanced (Host)", "mode": "host", "fan_curves": {} },
+    { "id": "gaming", "name": "Gaming (VM Assisted)", "mode": "vm-assisted", "fan_curves": {} }
+  ]
+}
+EOF
+  chmod 0600 "$CFG_PATH"
+fi
+
+cat > "$SVC_PATH" <<EOF
+[Unit]
+Description=PFC - Proxmox Fan Control Server
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=${BIN_PATH} -config ${CFG_PATH}
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+systemctl daemon-reload
+systemctl enable --now pfc-server.service
+
+echo ""
+echo "pfc-server installed and running!"
+echo "Web UI: http://$(hostname -I | awk '{print $1}'):${PORT}"
+echo "Token:  $(grep -o '"auth_token": *"[^"]*"' "$CFG_PATH" | cut -d'"' -f4)"
