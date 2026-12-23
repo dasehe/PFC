@@ -2,6 +2,7 @@ package updater
 
 import (
 	"encoding/json"
+	"encoding/xml"
 	"fmt"
 	"io"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -48,11 +50,59 @@ func Check(repo, channel string) (*ReleaseInfo, error) {
 }
 
 // CheckAsset queries GitHub Releases for a specific asset matching channel ("dev" or "stable").
+// Uses api.github.com with a 60s cache and falls back to github.com/releases.atom / /releases/latest
+// so it never breaks under GitHub API 403 rate limits.
 func CheckAsset(repo, channel, wantAsset string) (*ReleaseInfo, error) {
 	if repo == "" {
 		repo = DefaultRepo
 	}
-	client := &http.Client{Timeout: 10 * time.Second}
+	if rel, ok := getCachedRelease(repo, channel, wantAsset); ok {
+		return rel, nil
+	}
+
+	if rel, err := checkViaAPI(repo, channel, wantAsset); err == nil {
+		setCachedRelease(repo, channel, wantAsset, rel)
+		return rel, nil
+	}
+
+	rel, err := checkViaWeb(repo, channel, wantAsset)
+	if err != nil {
+		return nil, err
+	}
+	setCachedRelease(repo, channel, wantAsset, rel)
+	return rel, nil
+}
+
+var (
+	cacheMu    sync.Mutex
+	cacheStore = map[string]cachedRel{}
+)
+
+type cachedRel struct {
+	rel *ReleaseInfo
+	exp time.Time
+}
+
+func getCachedRelease(repo, channel, asset string) (*ReleaseInfo, bool) {
+	cacheMu.Lock()
+	defer cacheMu.Unlock()
+	c, ok := cacheStore[repo+"|"+channel+"|"+asset]
+	if !ok || time.Now().After(c.exp) {
+		return nil, false
+	}
+	cp := *c.rel
+	return &cp, true
+}
+
+func setCachedRelease(repo, channel, asset string, rel *ReleaseInfo) {
+	cacheMu.Lock()
+	defer cacheMu.Unlock()
+	cp := *rel
+	cacheStore[repo+"|"+channel+"|"+asset] = cachedRel{rel: &cp, exp: time.Now().Add(60 * time.Second)}
+}
+
+func checkViaAPI(repo, channel, wantAsset string) (*ReleaseInfo, error) {
+	client := &http.Client{Timeout: 8 * time.Second}
 	url := fmt.Sprintf("https://api.github.com/repos/%s/releases", repo)
 	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
@@ -95,6 +145,69 @@ func CheckAsset(repo, channel, wantAsset string) (*ReleaseInfo, error) {
 		}
 	}
 	return nil, fmt.Errorf("no %s release found with asset %s", channel, wantAsset)
+}
+
+func checkViaWeb(repo, channel, wantAsset string) (*ReleaseInfo, error) {
+	if channel != "dev" {
+		// /releases/latest redirects to /releases/tag/<tag> for latest non-prerelease
+		client := &http.Client{
+			Timeout: 8 * time.Second,
+			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		}
+		resp, err := client.Get(fmt.Sprintf("https://github.com/%s/releases/latest", repo))
+		if err != nil {
+			return nil, err
+		}
+		_ = resp.Body.Close()
+		loc := resp.Header.Get("Location")
+		const marker = "/releases/tag/"
+		if idx := strings.Index(loc, marker); idx >= 0 {
+			tag := loc[idx+len(marker):]
+			return &ReleaseInfo{
+				TagName:    tag,
+				Prerelease: false,
+				HTMLURL:    fmt.Sprintf("https://github.com/%s/releases/tag/%s", repo, tag),
+				AssetURL:   fmt.Sprintf("https://github.com/%s/releases/download/%s/%s", repo, tag, wantAsset),
+				AssetName:  wantAsset,
+			}, nil
+		}
+		return nil, fmt.Errorf("no stable release found")
+	}
+
+	// Dev channel: parse releases.atom (rate-limit free)
+	client := &http.Client{Timeout: 8 * time.Second}
+	resp, err := client.Get(fmt.Sprintf("https://github.com/%s/releases.atom", repo))
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("releases.atom returned %s", resp.Status)
+	}
+	var feed struct {
+		Entries []struct {
+			ID string `xml:"id"`
+		} `xml:"entry"`
+	}
+	if err := xml.NewDecoder(resp.Body).Decode(&feed); err != nil {
+		return nil, err
+	}
+	for _, e := range feed.Entries {
+		parts := strings.Split(e.ID, "/")
+		tag := parts[len(parts)-1]
+		if tag != "" {
+			return &ReleaseInfo{
+				TagName:    tag,
+				Prerelease: strings.Contains(tag, "-"),
+				HTMLURL:    fmt.Sprintf("https://github.com/%s/releases/tag/%s", repo, tag),
+				AssetURL:   fmt.Sprintf("https://github.com/%s/releases/download/%s/%s", repo, tag, wantAsset),
+				AssetName:  wantAsset,
+			}, nil
+		}
+	}
+	return nil, fmt.Errorf("no dev releases found in feed")
 }
 
 // CleanupOld removes any leftover .old executable from a prior Windows self-update.
