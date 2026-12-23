@@ -4,6 +4,7 @@ package telemetry
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"strconv"
@@ -127,10 +128,13 @@ func CollectSensors() []SensorReading {
 
 // ApplyGPUFan applies an onboard GPU fan directive ("auto" or "manual" with pwmPct).
 func ApplyGPUFan(gpuID, mode string, pwmPct int) error {
-	if err := setADLXGPUFan(mode, pwmPct); err == nil {
-		return nil
+	if err := setADLXGPUFan(mode, pwmPct); err != nil {
+		if err2 := setAMDGPUFan(mode, pwmPct); err2 != nil {
+			return fmt.Errorf("adlx: %v; adl2: %w", err, err2)
+		}
+		return fmt.Errorf("adlx failed (%v), used adl2 fallback", err)
 	}
-	return setAMDGPUFan(mode, pwmPct)
+	return nil
 }
 
 func findNvidiaSMI() string {
