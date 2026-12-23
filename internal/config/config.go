@@ -34,6 +34,7 @@ type Config struct {
 type ServerConfig struct {
 	ListenAddr string `json:"listen_addr"`
 	AuthToken  string `json:"auth_token"`
+	NoAuth     bool   `json:"no_auth,omitempty"`
 }
 
 type FanConfig struct {
@@ -148,7 +149,7 @@ func Load(path string) (*Config, error) {
 	if cfg.CriticalTempC <= 0 {
 		cfg.CriticalTempC = 85.0
 	}
-	if cfg.Server.AuthToken == "" {
+	if !cfg.Server.NoAuth && cfg.Server.AuthToken == "" {
 		cfg.Server.AuthToken = generateToken()
 	}
 	return &cfg, nil

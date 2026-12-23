@@ -222,11 +222,12 @@ func (s *Server) routes(webFS fs.FS) {
 
 func (s *Server) auth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		token := s.eng.Config().Server.AuthToken
-		if token == "" {
+		srvCfg := s.eng.Config().Server
+		if srvCfg.NoAuth || srvCfg.AuthToken == "" {
 			next.ServeHTTP(w, r)
 			return
 		}
+		token := srvCfg.AuthToken
 		hdr := r.Header.Get("Authorization")
 		const prefix = "Bearer "
 		if !strings.HasPrefix(hdr, prefix) {
