@@ -1,0 +1,41 @@
+# Hardware & OS Compatibility
+
+## 1. Proxmox / Linux Host (`pfc-server`)
+
+PFC relies on the Linux kernel's standard `hwmon` subsystem (`/sys/class/hwmon/`), making it compatible with a wide range of hardware without proprietary drivers.
+
+### Common Supported Chips & Drivers
+| Hardware Type | Typical Kernel Driver | Notes |
+|---|---|---|
+| AMD Ryzen CPUs | `k10temp`, `zenpower` | Package (`Tctl`/`Tdie`) and CCD temperatures |
+| Intel Core / Xeon CPUs | `coretemp` | Package and per-core temperatures |
+| ASUS / ASRock / MSI Super I/O | `nct6775`, `nct6798` | Multiple PWM channels (`pwm1..N`), `SYSTIN`, `CPUTIN` |
+| Gigabyte Super I/O | `it87` | May require `acpi_enforce_resources=lax` on some boards |
+| Dell OptiPlex / Precision / PowerEdge | `dell_smm_hwmon` | Exposes `fan*` and `pwm*`; some BIOSes require EC unlock or `pwm1_enable=1` verification |
+| NVMe SSDs | `nvme` | Composite and controller temperatures |
+| Enterprise Servers (future) | `ipmitool` / IPMI | Optional backend for BMC-controlled server fans |
+
+### Motherboard Quirks & Safety
+- **Volatile `hwmon` numbering**: Linux assigns `hwmon0`, `hwmon1`, etc., in probe order, which can change between boots. PFC identifies devices by `(driver_name, sysfs_device_path)` rather than index.
+- **Unwritable / BIOS-locked PWM**: Some OEM boards reject `pwm*_enable = 1` or revert it via the Embedded Controller (EC). PFC verifies writes and surfaces clear status warnings in the UI if a channel is read-only or overridden by BIOS.
+- **Minimum PWM floor**: Configurable per channel (e.g., `20%` or `35%` for AIO pumps) so fans/pumps never stall accidentally.
+
+---
+
+## 2. Virtual Machines (`pfc-agent`)
+
+The agent is designed to be OS-agnostic, using the same configuration format and HTTP/JSON telemetry protocol across guests:
+
+### Windows Guests
+- **Supported Versions**: Windows 10 / 11 (x64).
+- **Sensor Sources**:
+  - GPU temperatures (AMD/NVIDIA/Intel passthrough GPUs) via WMI / vendor APIs / LibreHardwareMonitor integration.
+  - Guest CPU load / active foreground profile triggers (optional).
+- **Deployment**: Single `pfc-agent.exe` binary running as a Windows Service (or Scheduled Task), plus optional lightweight system tray toggle.
+
+### Linux Guests
+- **Supported Distributions**: Debian, Ubuntu, Fedora, Arch, Alpine (x64 / ARM64).
+- **Sensor Sources**:
+  - `/sys/class/hwmon/*` (`amdgpu`, `nouveau`, `nvme`, etc.)
+  - Optional `nvidia-smi` / `rocm-smi` fallback.
+- **Deployment**: Single `pfc-agent` binary managed via `systemd`.
