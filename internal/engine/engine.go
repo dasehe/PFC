@@ -170,23 +170,100 @@ func (e *Engine) SetMode(mode config.Mode) error {
 	return config.Save(e.cfgPath, e.cfg)
 }
 
-// ActivateProfile switches mode and fan->curve mappings to a named profile.
+// ActivateProfile switches mode and fan/GPU settings to a named profile.
 func (e *Engine) ActivateProfile(profileID string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	for _, p := range e.cfg.Profiles {
 		if p.ID == profileID {
 			e.cfg.ActiveProfile = p.ID
-			e.cfg.Mode = p.Mode
+			if p.Mode != "" && p.Mode != config.ModeBIOS {
+				e.cfg.Mode = p.Mode
+			}
 			for i := range e.cfg.Fans {
-				if cid, ok := p.FanCurves[e.cfg.Fans[i].ID]; ok {
+				fid := e.cfg.Fans[i].ID
+				if fs, ok := p.FanSettings[fid]; ok {
+					if fs.Mode != "" {
+						e.cfg.Fans[i].Mode = fs.Mode
+					}
+					if fs.CurveID != "" {
+						e.cfg.Fans[i].CurveID = fs.CurveID
+					}
+					if fs.ManualPWM > 0 {
+						e.cfg.Fans[i].ManualPWM = fs.ManualPWM
+					}
+				} else if cid, ok := p.FanCurves[fid]; ok {
 					e.cfg.Fans[i].CurveID = cid
 				}
+			}
+			if len(p.GPUControls) > 0 {
+				e.cfg.GPUControls = append([]config.GPUControlConfig(nil), p.GPUControls...)
 			}
 			return config.Save(e.cfgPath, e.cfg)
 		}
 	}
 	return fmt.Errorf("profile %q not found", profileID)
+}
+
+// SaveProfile snapshots the current mode, fan settings, and GPU controls into a named profile.
+func (e *Engine) SaveProfile(id, name string) (config.ProfileConfig, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.cfg.Mode == config.ModeBIOS {
+		return config.ProfileConfig{}, fmt.Errorf("profiles cannot be saved in BIOS mode")
+	}
+	fanSettings := map[string]config.ProfileFanSetting{}
+	fanCurves := map[string]string{}
+	for _, f := range e.cfg.Fans {
+		m := f.Mode
+		if m == "" {
+			m = "curve"
+		}
+		fanSettings[f.ID] = config.ProfileFanSetting{
+			Mode:      m,
+			CurveID:   f.CurveID,
+			ManualPWM: f.ManualPWM,
+		}
+		fanCurves[f.ID] = f.CurveID
+	}
+	prof := config.ProfileConfig{
+		ID:          id,
+		Name:        name,
+		Mode:        e.cfg.Mode,
+		FanCurves:   fanCurves,
+		FanSettings: fanSettings,
+		GPUControls: append([]config.GPUControlConfig(nil), e.cfg.GPUControls...),
+	}
+	replaced := false
+	for i := range e.cfg.Profiles {
+		if e.cfg.Profiles[i].ID == id {
+			e.cfg.Profiles[i] = prof
+			replaced = true
+			break
+		}
+	}
+	if !replaced {
+		e.cfg.Profiles = append(e.cfg.Profiles, prof)
+	}
+	e.cfg.ActiveProfile = prof.ID
+	return prof, config.Save(e.cfgPath, e.cfg)
+}
+
+// DeleteProfile removes a profile by ID.
+func (e *Engine) DeleteProfile(id string) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	out := make([]config.ProfileConfig, 0, len(e.cfg.Profiles))
+	for _, p := range e.cfg.Profiles {
+		if p.ID != id {
+			out = append(out, p)
+		}
+	}
+	e.cfg.Profiles = out
+	if e.cfg.ActiveProfile == id {
+		e.cfg.ActiveProfile = ""
+	}
+	return config.Save(e.cfgPath, e.cfg)
 }
 
 // UpdateConfig replaces the running config and persists it.

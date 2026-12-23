@@ -65,19 +65,22 @@
         <input id="token" type="password" placeholder="Bearer Token" style="width:150px" title="API Bearer Token (only needed when server auth is enabled)" />
         <button class="primary" onclick="connect()">Connect</button>
       </span>
-      <label style="font-size:0.78rem;color:var(--muted);display:flex;align-items:center;gap:5px" title="Quick preset: switches mode and fan-curve assignments">
-        Profile
-        <select id="profileSelect" onchange="activateProfile()"></select>
-      </label>
-      <label style="font-size:0.78rem;color:var(--muted);display:flex;align-items:center;gap:5px" title="Engine control mode: BIOS = motherboard auto, Host = Proxmox sensors only, VM Assisted = Host + VM GPUs, Manual = force Fixed % on all fans">
+      <label style="font-size:0.78rem;color:var(--muted);display:flex;align-items:center;gap:5px" title="BIOS Mode = motherboard controls all fans; Host Mode = Proxmox sensors only; VM+Host Mode = Proxmox + VM GPUs/sensors">
         Mode
         <select id="modeSelect" onchange="changeMode()">
-          <option value="bios">BIOS (Auto)</option>
-          <option value="host">Host Only (Curves)</option>
-          <option value="vm-assisted">VM + Host (Curves)</option>
-          <option value="manual">All Manual (%)</option>
+          <option value="bios">BIOS Mode</option>
+          <option value="host">Host Mode</option>
+          <option value="vm-assisted">VM+Host Mode</option>
         </select>
       </label>
+      <span id="profileGroup" style="display:flex;align-items:center;gap:5px">
+        <label style="font-size:0.78rem;color:var(--muted);display:flex;align-items:center;gap:5px" title="Load or save a full fan/GPU preset">
+          Profile
+          <select id="profileSelect" onchange="activateProfile()"></select>
+        </label>
+        <button onclick="saveProfileAs()" title="Save current fans, curves & GPU settings as a new Profile">+ Save As</button>
+        <button onclick="deleteProfile()" style="color:var(--red)" title="Delete selected Profile">×</button>
+      </span>
       <button onclick="toggleCustomize()" title="Show, hide, and reorder dashboard panels">Layout</button>
       <button class="save" onclick="saveConfig()" title="Persist curves, fans, VMs, and layout to /etc/pfc/config.json">Save Config</button>
     </div>
@@ -270,7 +273,28 @@
       const mode = document.getElementById('modeSelect').value;
       await api('/api/v1/mode', { method: 'POST', body: JSON.stringify({ mode }) });
       cfg.mode = mode;
+      updateModeVisibility();
       pollStatus();
+    }
+
+    function updateModeVisibility() {
+      const isBIOS = cfg?.mode === 'bios';
+      document.getElementById('profileGroup').style.display = isBIOS ? 'none' : 'flex';
+    }
+
+    async function saveProfileAs() {
+      const name = prompt('Profile name (e.g. Gaming Quiet, Summer):');
+      if (!name || !name.trim()) return;
+      await api('/api/v1/config', { method: 'PUT', body: JSON.stringify(cfg) });
+      await api('/api/v1/profiles', { method: 'POST', body: JSON.stringify({ name: name.trim() }) });
+      await connect();
+    }
+
+    async function deleteProfile() {
+      const id = document.getElementById('profileSelect').value;
+      if (!id) return;
+      await api('/api/v1/profiles/' + encodeURIComponent(id), { method: 'DELETE' });
+      await connect();
     }
 
     async function activateProfile() {
@@ -286,9 +310,11 @@
     }
 
     function renderAll() {
-      document.getElementById('modeSelect').value = cfg.mode;
+      document.getElementById('modeSelect').value = cfg.mode === 'manual' ? 'host' : cfg.mode;
+      updateModeVisibility();
       const profSel = document.getElementById('profileSelect');
-      profSel.innerHTML = (cfg.profiles || []).map(p => `<option value="${p.id}" ${p.id === cfg.active_profile ? 'selected' : ''}>${p.name}</option>`).join('');
+      const usableProfiles = (cfg.profiles || []).filter(p => p.mode !== 'bios');
+      profSel.innerHTML = usableProfiles.map(p => `<option value="${p.id}" ${p.id === cfg.active_profile ? 'selected' : ''}>${p.name} (${p.mode === 'vm-assisted' ? 'VM+Host' : 'Host'})</option>`).join('') || '<option value="">(No profiles)</option>';
 
       const curveSel = document.getElementById('curveSelect');
       curveSel.innerHTML = (cfg.curves || []).map(c => `<option value="${c.id}">${c.name}</option>`).join('');

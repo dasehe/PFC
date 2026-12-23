@@ -104,11 +104,19 @@ type CurveConfig struct {
 	RampDnPctPerS float64      `json:"ramp_down_pct_per_s"`
 }
 
+type ProfileFanSetting struct {
+	Mode      string `json:"mode,omitempty"`
+	CurveID   string `json:"curve_id,omitempty"`
+	ManualPWM int    `json:"manual_pwm,omitempty"`
+}
+
 type ProfileConfig struct {
-	ID        string            `json:"id"`
-	Name      string            `json:"name"`
-	Mode      Mode              `json:"mode"`
-	FanCurves map[string]string `json:"fan_curves"` // fan_id -> curve_id
+	ID          string                       `json:"id"`
+	Name        string                       `json:"name"`
+	Mode        Mode                         `json:"mode"`
+	FanCurves   map[string]string            `json:"fan_curves,omitempty"` // legacy fan_id -> curve_id
+	FanSettings map[string]ProfileFanSetting `json:"fan_settings,omitempty"`
+	GPUControls []GPUControlConfig           `json:"gpu_controls,omitempty"`
 }
 
 // DefaultConfig returns a safe baseline configuration.

@@ -172,6 +172,35 @@ func (s *Server) routes(webFS fs.FS) {
 		writeJSON(w, http.StatusOK, map[string]any{"mode": body.Mode})
 	})))
 
+	s.mux.Handle("POST /api/v1/profiles", s.auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			ID   string `json:"id"`
+			Name string `json:"name"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Name == "" {
+			writeError(w, http.StatusBadRequest, "name is required")
+			return
+		}
+		if body.ID == "" {
+			body.ID = strings.ToLower(strings.ReplaceAll(strings.TrimSpace(body.Name), " ", "-"))
+		}
+		prof, err := s.eng.SaveProfile(body.ID, body.Name)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, prof)
+	})))
+
+	s.mux.Handle("DELETE /api/v1/profiles/{id}", s.auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		if err := s.eng.DeleteProfile(id); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"deleted": id})
+	})))
+
 	s.mux.Handle("POST /api/v1/profiles/{id}/activate", s.auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
 		if err := s.eng.ActivateProfile(id); err != nil {
