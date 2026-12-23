@@ -27,9 +27,25 @@ type Config struct {
 	CriticalTempC float64            `json:"critical_temp_c"`
 	PollIntervalS int                `json:"poll_interval_s"`
 	Fans          []FanConfig        `json:"fans"`
+	VMs           []VMConfig         `json:"vms,omitempty"`
 	GPUControls   []GPUControlConfig `json:"gpu_controls,omitempty"`
 	Curves        []CurveConfig      `json:"curves"`
 	Profiles      []ProfileConfig    `json:"profiles"`
+	UIPrefs       UIPrefs            `json:"ui_prefs,omitempty"`
+}
+
+// VMConfig persists linked/configured VMs.
+type VMConfig struct {
+	Name    string `json:"name"`
+	OS      string `json:"os"`
+	Enabled bool   `json:"enabled"`
+}
+
+// UIPrefs stores Web UI section order and hidden elements.
+type UIPrefs struct {
+	SectionOrder   []string `json:"section_order,omitempty"`
+	HiddenSections []string `json:"hidden_sections,omitempty"`
+	HiddenSensors  []string `json:"hidden_sensors,omitempty"`
 }
 
 // GPUControlConfig defines fan control for a host or VM-passthrough GPU.

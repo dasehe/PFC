@@ -112,6 +112,23 @@ func (e *Engine) IngestTelemetry(vmName, osName, arch, version, desiredProfile s
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
+
+	found := false
+	for _, vm := range e.cfg.VMs {
+		if vm.Name == vmName {
+			found = true
+			if !vm.Enabled {
+				delete(e.vms, vmName)
+				return
+			}
+			break
+		}
+	}
+	if !found {
+		e.cfg.VMs = append(e.cfg.VMs, config.VMConfig{Name: vmName, OS: osName, Enabled: true})
+		_ = config.Save(e.cfgPath, e.cfg)
+	}
+
 	e.vms[vmName] = VMTelemetry{
 		VMName:         vmName,
 		OS:             osName,
@@ -180,6 +197,38 @@ func (e *Engine) GPUTargetsForVM(vmName string) map[string]GPUFanDirective {
 		}
 	}
 	return out
+}
+
+// UpsertVM adds or updates a VM entry in config.
+func (e *Engine) UpsertVM(vm config.VMConfig) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !vm.Enabled {
+		delete(e.vms, vm.Name)
+	}
+	for i := range e.cfg.VMs {
+		if e.cfg.VMs[i].Name == vm.Name {
+			e.cfg.VMs[i] = vm
+			return config.Save(e.cfgPath, e.cfg)
+		}
+	}
+	e.cfg.VMs = append(e.cfg.VMs, vm)
+	return config.Save(e.cfgPath, e.cfg)
+}
+
+// RemoveVM deletes a VM from config and active telemetry.
+func (e *Engine) RemoveVM(name string) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	delete(e.vms, name)
+	filtered := make([]config.VMConfig, 0, len(e.cfg.VMs))
+	for _, vm := range e.cfg.VMs {
+		if vm.Name != name {
+			filtered = append(filtered, vm)
+		}
+	}
+	e.cfg.VMs = filtered
+	return config.Save(e.cfgPath, e.cfg)
 }
 
 // SetGPUControl updates or creates a GPUControlConfig and persists it.

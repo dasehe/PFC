@@ -208,6 +208,32 @@ func (s *Server) routes(webFS fs.FS) {
 		writeJSON(w, http.StatusOK, s.eng.Status().Identify)
 	})))
 
+	s.mux.Handle("POST /api/v1/vms", s.auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var vm config.VMConfig
+		if err := json.NewDecoder(r.Body).Decode(&vm); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if vm.Name == "" {
+			writeError(w, http.StatusBadRequest, "name is required")
+			return
+		}
+		if err := s.eng.UpsertVM(vm); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, vm)
+	})))
+
+	s.mux.Handle("DELETE /api/v1/vms/{name}", s.auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		name := r.PathValue("name")
+		if err := s.eng.RemoveVM(name); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"deleted": name})
+	})))
+
 	s.mux.Handle("POST /api/v1/gpus/control", s.auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var ctrl config.GPUControlConfig
 		if err := json.NewDecoder(r.Body).Decode(&ctrl); err != nil {

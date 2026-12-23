@@ -71,21 +71,41 @@
       </select>
       <select id="profileSelect"></select>
       <button onclick="activateProfile()">Apply Profile</button>
+      <button onclick="toggleCustomize()">Customize UI</button>
       <button class="save" onclick="saveConfig()">Save Config</button>
     </div>
   </header>
 
+  <div id="customizePanel" class="card" style="display:none;max-width:1400px;margin:12px auto 0">
+    <h2>
+      <span>Customize UI (Order &amp; Visibility)</span>
+      <button onclick="toggleCustomize()" style="font-size:0.75rem">Close</button>
+    </h2>
+    <div id="customizeList" class="controls"></div>
+  </div>
+
   <main>
-    <section>
-      <div class="card">
-        <h2>Host Sensors</h2>
+    <section id="leftCol">
+      <div class="card" data-sec="hostSensorsCard">
+        <h2>
+          <span>Host Sensors</span>
+          <button id="showHiddenBtn" onclick="showHiddenSensors=!showHiddenSensors;renderLive()" style="font-size:0.72rem;padding:2px 6px">Show hidden</button>
+        </h2>
         <div id="hostSensors"><span class="hint">Connect to load sensors...</span></div>
       </div>
-      <div class="card">
-        <h2>Connected VMs (TTL Watchdog)</h2>
-        <div id="vmSensors"><span class="hint">No active VM telemetry</span></div>
+      <div class="card" data-sec="vmsCard">
+        <h2>
+          <span>VMs (TTL Watchdog)</span>
+          <button onclick="copyAgentCmd()" style="font-size:0.72rem;padding:2px 6px" title="Copy one-line installer">Copy Installer</button>
+        </h2>
+        <div class="controls" style="margin-bottom:8px">
+          <input id="newVmName" placeholder="VM name" style="width:120px" />
+          <select id="newVmOS"><option value="windows">Windows</option><option value="linux">Linux</option></select>
+          <button onclick="addVM()">+ Add</button>
+        </div>
+        <div id="vmSensors"><span class="hint">No VMs configured</span></div>
       </div>
-      <div class="card">
+      <div class="card" data-sec="pwmCard">
         <h2>
           <span>Discovered PWM Channels</span>
           <button class="primary" onclick="startWizard()" style="font-size:0.75rem;padding:4px 8px">Auto-Identify All</button>
@@ -93,7 +113,7 @@
         <div id="identifyBox" class="card" style="display:none;background:#0d1117;border-color:var(--accent);margin-bottom:10px"></div>
         <div id="discoveredFans"><span class="hint">Connect to discover hardware...</span></div>
       </div>
-      <div class="card">
+      <div class="card" data-sec="updatesCard">
         <h2>Updates (Server &amp; Agents)</h2>
         <div class="field">
           <span>Channel</span>
@@ -118,18 +138,18 @@
       </div>
     </section>
 
-    <section>
-      <div class="card">
+    <section id="rightCol">
+      <div class="card" data-sec="gpusCard">
         <h2>GPUs (Host &amp; Passthrough VMs)</h2>
         <div id="gpusGrid" class="fan-grid"><span class="hint">No GPUs detected yet</span></div>
       </div>
 
-      <div class="card">
+      <div class="card" data-sec="fansCard">
         <h2>Configured Fans</h2>
         <div id="fansGrid" class="fan-grid"></div>
       </div>
 
-      <div class="card">
+      <div class="card" data-sec="curveCard">
         <h2>
           <span>Curve Editor</span>
           <span class="controls">
@@ -153,6 +173,11 @@
     tokenEl.value = localStorage.getItem('pfc_token') || '';
     let cfg = null, hw = null, statusData = null, pollTimer = null;
     let wizard = null;
+    let showHiddenSensors = false;
+    const SEC_LABELS = {
+      hostSensorsCard: 'Host Sensors', vmsCard: 'VMs', pwmCard: 'Discovered PWM',
+      updatesCard: 'Updates', gpusCard: 'GPUs', fansCard: 'Configured Fans', curveCard: 'Curve Editor'
+    };
 
     async function api(path, opts = {}) {
       const tok = tokenEl.value.trim();
@@ -260,25 +285,153 @@
       renderDiscovered();
       renderFans();
       renderCurveEditor();
+      applyUIPrefs();
       renderLive();
+    }
+
+    function ensureUIPrefs() {
+      cfg.ui_prefs = cfg.ui_prefs || {};
+      const allKeys = Object.keys(SEC_LABELS);
+      if (!cfg.ui_prefs.section_order || !cfg.ui_prefs.section_order.length) {
+        cfg.ui_prefs.section_order = [...allKeys];
+      } else {
+        allKeys.forEach(k => { if (!cfg.ui_prefs.section_order.includes(k)) cfg.ui_prefs.section_order.push(k); });
+      }
+      cfg.ui_prefs.hidden_sections = cfg.ui_prefs.hidden_sections || [];
+      cfg.ui_prefs.hidden_sensors = cfg.ui_prefs.hidden_sensors || [];
+    }
+
+    function applyUIPrefs() {
+      ensureUIPrefs();
+      const hidden = new Set(cfg.ui_prefs.hidden_sections);
+      cfg.ui_prefs.section_order.forEach(k => {
+        const el = document.querySelector(`[data-sec="${k}"]`);
+        if (!el) return;
+        el.style.display = hidden.has(k) ? 'none' : '';
+        el.parentElement.appendChild(el);
+      });
+      renderCustomizeList();
+    }
+
+    function toggleCustomize() {
+      const p = document.getElementById('customizePanel');
+      p.style.display = p.style.display === 'none' ? 'block' : 'none';
+      if (p.style.display === 'block') renderCustomizeList();
+    }
+
+    function renderCustomizeList() {
+      if (!cfg) return;
+      ensureUIPrefs();
+      const hidden = new Set(cfg.ui_prefs.hidden_sections);
+      document.getElementById('customizeList').innerHTML = cfg.ui_prefs.section_order.map((k, i) => `
+        <span class="pill" style="display:inline-flex;align-items:center;gap:5px;padding:4px 8px">
+          <input type="checkbox" ${!hidden.has(k) ? 'checked' : ''} onchange="toggleSection('${k}',this.checked)" style="width:auto" />
+          <span>${SEC_LABELS[k] || k}</span>
+          <button onclick="moveSection(${i},-1)" style="padding:1px 5px;font-size:0.7rem">▲</button>
+          <button onclick="moveSection(${i},1)" style="padding:1px 5px;font-size:0.7rem">▼</button>
+        </span>
+      `).join('');
+    }
+
+    function toggleSection(k, visible) {
+      ensureUIPrefs();
+      if (visible) cfg.ui_prefs.hidden_sections = cfg.ui_prefs.hidden_sections.filter(x => x !== k);
+      else if (!cfg.ui_prefs.hidden_sections.includes(k)) cfg.ui_prefs.hidden_sections.push(k);
+      applyUIPrefs();
+    }
+
+    function moveSection(idx, delta) {
+      ensureUIPrefs();
+      const arr = cfg.ui_prefs.section_order;
+      const to = idx + delta;
+      if (to < 0 || to >= arr.length) return;
+      [arr[idx], arr[to]] = [arr[to], arr[idx]];
+      applyUIPrefs();
+    }
+
+    function toggleHideSensor(id) {
+      ensureUIPrefs();
+      if (cfg.ui_prefs.hidden_sensors.includes(id)) {
+        cfg.ui_prefs.hidden_sensors = cfg.ui_prefs.hidden_sensors.filter(x => x !== id);
+      } else {
+        cfg.ui_prefs.hidden_sensors.push(id);
+      }
+      renderLive();
+    }
+
+    async function addVM() {
+      const name = document.getElementById('newVmName').value.trim();
+      const os = document.getElementById('newVmOS').value;
+      if (!name) return;
+      await api('/api/v1/vms', { method: 'POST', body: JSON.stringify({ name, os, enabled: true }) });
+      document.getElementById('newVmName').value = '';
+      await connect();
+    }
+
+    async function toggleVM(name, os, enabled) {
+      await api('/api/v1/vms', { method: 'POST', body: JSON.stringify({ name, os, enabled }) });
+      await connect();
+    }
+
+    async function removeVM(name) {
+      await api('/api/v1/vms/' + encodeURIComponent(name), { method: 'DELETE' });
+      await connect();
+    }
+
+    function copyAgentCmd() {
+      const os = document.getElementById('newVmOS').value;
+      const url = window.location.origin;
+      const cmd = os === 'windows'
+        ? `irm https://raw.githubusercontent.com/dasehe/PFC/main/scripts/install-agent.ps1 | iex`
+        : `curl -fsSL https://raw.githubusercontent.com/dasehe/PFC/main/scripts/install-agent.sh | bash -s -- --server ${url} --token <TOKEN>`;
+      navigator.clipboard?.writeText(cmd);
+      setPill('ok', 'Installer Copied');
+      setTimeout(() => setPill('ok', 'Connected'), 1500);
     }
 
     function renderLive() {
       if (!statusData) return;
       document.getElementById('failSafePill').style.display = statusData.fail_safe ? 'inline-block' : 'none';
 
+      const hiddenSensors = new Set(cfg?.ui_prefs?.hidden_sensors || []);
       const hs = document.getElementById('hostSensors');
-      hs.innerHTML = (statusData.temps || []).map(t =>
-        `<div class="sensor-row"><span>${t.label} <small style="color:var(--muted)">(${t.driver})</small></span><span class="sensor-temp">${t.temp_c.toFixed(1)} °C</span></div>`
-      ).join('') || '<span class="hint">No host sensors</span>';
+      const allTemps = statusData.temps || [];
+      const visTemps = showHiddenSensors ? allTemps : allTemps.filter(t => !hiddenSensors.has(t.id));
+      document.getElementById('showHiddenBtn').textContent = showHiddenSensors ? 'Hide hidden' : `Show hidden (${hiddenSensors.size})`;
+      hs.innerHTML = visTemps.map(t => {
+        const isH = hiddenSensors.has(t.id);
+        return `<div class="sensor-row" style="opacity:${isH ? 0.45 : 1};align-items:center">
+          <span>${t.label} <small style="color:var(--muted)">(${t.driver})</small></span>
+          <span style="display:flex;align-items:center;gap:6px">
+            <span class="sensor-temp">${t.temp_c.toFixed(1)} °C</span>
+            <button onclick="toggleHideSensor('${t.id}')" style="padding:1px 5px;font-size:0.7rem" title="${isH ? 'Show' : 'Hide'}">${isH ? '+' : '×'}</button>
+          </span>
+        </div>`;
+      }).join('') || '<span class="hint">No visible host sensors</span>';
 
       const vs = document.getElementById('vmSensors');
-      const vms = Object.values(statusData.vms || {});
-      vs.innerHTML = vms.map(vm => {
-        const meta = `<div class="sensor-row"><span><strong>${vm.vm_name}</strong> <small style="color:var(--muted)">(${vm.os}${vm.arch ? '/' + vm.arch : ''})</small></span><span class="pill ok">${vm.version || 'connected'}</span></div>`;
-        const rows = (vm.sensors || []).map(s => `<div class="sensor-row"><span>${vm.vm_name} · ${s.label || s.id}</span><span class="sensor-temp">${s.temp_c.toFixed(1)} °C</span></div>`).join('');
-        return meta + rows;
-      }).join('') || '<span class="hint">No active VM telemetry</span>';
+      const liveVMs = statusData.vms || {};
+      const cfgVMs = cfg?.vms || [];
+      const vmNames = Array.from(new Set([...cfgVMs.map(v => v.name), ...Object.keys(liveVMs)]));
+      vs.innerHTML = vmNames.map(name => {
+        const vc = cfgVMs.find(v => v.name === name) || { name, os: liveVMs[name]?.os || 'unknown', enabled: true };
+        const live = liveVMs[name];
+        const statusBadge = !vc.enabled ? '<span class="pill warn">disabled</span>' : (live ? `<span class="pill ok">${live.version || 'online'}</span>` : '<span class="pill">offline</span>');
+        const rows = (live?.sensors || []).map(s => `<div class="sensor-row"><span>${name} · ${s.label || s.id}</span><span class="sensor-temp">${s.temp_c.toFixed(1)} °C</span></div>`).join('');
+        return `
+          <div class="sensor-row" style="align-items:center;gap:6px">
+            <span style="display:flex;align-items:center;gap:6px">
+              <input type="checkbox" ${vc.enabled ? 'checked' : ''} onchange="toggleVM('${name}','${vc.os}',this.checked)" style="width:auto" />
+              <strong>${name}</strong> <small style="color:var(--muted)">(${vc.os})</small>
+            </span>
+            <span style="display:flex;align-items:center;gap:4px">
+              ${statusBadge}
+              <button onclick="removeVM('${name}')" style="padding:1px 6px;font-size:0.7rem;color:var(--red)">×</button>
+            </span>
+          </div>
+          ${rows}
+        `;
+      }).join('') || '<span class="hint">No VMs configured</span>';
 
       (statusData.fans || []).forEach(f => {
         const rpmEl = document.getElementById('rpm-' + f.id);
@@ -502,9 +655,20 @@
             </span>
           </div>
           <div class="field"><span>Manual %</span><input type="number" min="0" max="100" value="${f.manual_pwm}" onchange="cfg.fans[${idx}].manual_pwm=+this.value" /></div>
-          <button class="danger" onclick="cfg.fans.splice(${idx},1);renderAll()">Remove</button>
+          <div class="controls">
+            <button onclick="moveFan(${idx},-1)" style="padding:3px 7px;font-size:0.75rem">▲</button>
+            <button onclick="moveFan(${idx},1)" style="padding:3px 7px;font-size:0.75rem">▼</button>
+            <button class="danger" onclick="cfg.fans.splice(${idx},1);renderAll()">Remove</button>
+          </div>
         </div>
       `).join('') || '<span class="hint">No fans configured yet. Add a PWM channel from the left panel.</span>';
+    }
+
+    function moveFan(idx, delta) {
+      const to = idx + delta;
+      if (to < 0 || to >= cfg.fans.length) return;
+      [cfg.fans[idx], cfg.fans[to]] = [cfg.fans[to], cfg.fans[idx]];
+      renderAll();
     }
 
     function addCurve() {
