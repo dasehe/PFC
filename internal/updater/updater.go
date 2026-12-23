@@ -6,7 +6,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -182,11 +181,4 @@ func Apply(rel *ReleaseInfo) error {
 	}
 
 	return os.Rename(tmpPath, exePath)
-}
-
-// RestartSelf triggers a background restart on Windows via Scheduled Task (or exits for systemd on Linux).
-func RestartSelf() {
-	if runtime.GOOS == "windows" {
-		_ = exec.Command("cmd", "/c", "ping -n 2 127.0.0.1 >nul & schtasks /run /tn PFC-Agent").Start()
-	}
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io/fs"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -26,6 +27,8 @@ type Server struct {
 	agentTargets map[string]*updater.ReleaseInfo // "os/arch" -> target release
 }
 
+const agentTargetsFile = "/etc/pfc/agent_targets.json"
+
 func NewServer(eng *engine.Engine, hw *hwmon.Manager, webFS fs.FS, version string, onExit func()) *Server {
 	s := &Server{
 		eng:          eng,
@@ -34,6 +37,9 @@ func NewServer(eng *engine.Engine, hw *hwmon.Manager, webFS fs.FS, version strin
 		version:      version,
 		onExit:       onExit,
 		agentTargets: map[string]*updater.ReleaseInfo{},
+	}
+	if b, err := os.ReadFile(agentTargetsFile); err == nil {
+		_ = json.Unmarshal(b, &s.agentTargets)
 	}
 	s.routes(webFS)
 	return s
@@ -136,6 +142,9 @@ func (s *Server) routes(webFS fs.FS) {
 					s.agentTargets[vm.OS+"/"+arch] = rel
 					updatedAgents[vm.VMName] = rel.TagName
 				}
+			}
+			if b, err := json.MarshalIndent(s.agentTargets, "", "  "); err == nil {
+				_ = os.WriteFile(agentTargetsFile, b, 0o600)
 			}
 			s.agentMu.Unlock()
 		}
