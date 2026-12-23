@@ -161,7 +161,8 @@
         <div class="curve-layout">
           <div>
             <svg id="curveSvg" class="curve-svg" viewBox="0 0 500 300"></svg>
-            <div class="hint">Click empty area to add point · Drag point to move · Double-click point to remove</div>
+            <div class="hint">Click empty area to add point · Drag point to move · Double-click or right-click point to remove</div>
+            <div id="curvePointsList" class="controls" style="margin-top:8px"></div>
           </div>
           <div id="curveProps"></div>
         </div>
@@ -752,24 +753,27 @@
       }
 
       const pts = curve.points;
-      const polyPts = [
+      const calcPoly = () => [
         `${xOf(0)},${yOf(pts[0]?.pwm ?? 50)}`,
         ...pts.map(pt => `${xOf(pt.temp_c)},${yOf(pt.pwm)}`),
         `${xOf(100)},${yOf(pts[pts.length-1]?.pwm ?? 50)}`
       ].join(' ');
 
       const circles = pts.map((pt, i) =>
-        `<circle data-idx="${i}" cx="${xOf(pt.temp_c)}" cy="${yOf(pt.pwm)}" r="6" fill="#2f81f7" stroke="#fff" stroke-width="2" style="cursor:grab" />`
+        `<circle data-idx="${i}" cx="${xOf(pt.temp_c)}" cy="${yOf(pt.pwm)}" r="7" fill="#2f81f7" stroke="#fff" stroke-width="2" style="cursor:grab" />`
       ).join('');
 
-      svg.innerHTML = `${grid}<polyline fill="none" stroke="#2f81f7" stroke-width="2.5" points="${polyPts}" />${circles}`;
+      svg.innerHTML = `${grid}<polyline id="curvePoly" fill="none" stroke="#2f81f7" stroke-width="2.5" points="${calcPoly()}" />${circles}`;
 
       let dragIdx = -1;
+      let moved = false;
       svg.onpointerdown = e => {
         if (e.target.tagName === 'circle') {
           dragIdx = +e.target.dataset.idx;
+          moved = false;
           svg.setPointerCapture(e.pointerId);
-        } else {
+          e.preventDefault();
+        } else if (e.button === 0) {
           const rect = svg.getBoundingClientRect();
           const x = ((e.clientX - rect.left) / rect.width) * 500;
           const y = ((e.clientY - rect.top) / rect.height) * 300;
@@ -779,19 +783,51 @@
       };
       svg.onpointermove = e => {
         if (dragIdx < 0) return;
+        moved = true;
         const rect = svg.getBoundingClientRect();
         const x = ((e.clientX - rect.left) / rect.width) * 500;
         const y = ((e.clientY - rect.top) / rect.height) * 300;
-        curve.points[dragIdx] = { temp_c: tOf(x), pwm: pOf(y) };
-        renderCurveEditor();
+        const pt = curve.points[dragIdx];
+        pt.temp_c = tOf(x);
+        pt.pwm = pOf(y);
+        const circle = svg.querySelector(`circle[data-idx="${dragIdx}"]`);
+        if (circle) {
+          circle.setAttribute('cx', xOf(pt.temp_c));
+          circle.setAttribute('cy', yOf(pt.pwm));
+        }
+        const poly = document.getElementById('curvePoly');
+        if (poly) poly.setAttribute('points', calcPoly());
       };
-      svg.onpointerup = () => { dragIdx = -1; };
+      svg.onpointerup = () => {
+        if (dragIdx >= 0) {
+          dragIdx = -1;
+          if (moved) renderCurveEditor();
+        }
+      };
       svg.ondblclick = e => {
         if (e.target.tagName === 'circle' && curve.points.length > 1) {
           curve.points.splice(+e.target.dataset.idx, 1);
           renderCurveEditor();
         }
       };
+      svg.oncontextmenu = e => {
+        if (e.target.tagName === 'circle' && curve.points.length > 1) {
+          e.preventDefault();
+          curve.points.splice(+e.target.dataset.idx, 1);
+          renderCurveEditor();
+        }
+      };
+
+      const ptsList = document.getElementById('curvePointsList');
+      if (ptsList) {
+        ptsList.innerHTML = pts.map((pt, i) => `
+          <span class="pill" style="display:inline-flex;align-items:center;gap:4px;padding:3px 6px">
+            <input type="number" min="0" max="100" value="${pt.temp_c}" onchange="cfg.curves.find(c=>c.id==='${curve.id}').points[${i}].temp_c=+this.value;renderCurveEditor()" style="width:48px;padding:2px 4px;font-size:0.75rem" />°C
+            <input type="number" min="0" max="100" value="${pt.pwm}" onchange="cfg.curves.find(c=>c.id==='${curve.id}').points[${i}].pwm=+this.value;renderCurveEditor()" style="width:48px;padding:2px 4px;font-size:0.75rem" />%
+            ${pts.length > 1 ? `<button onclick="cfg.curves.find(c=>c.id==='${curve.id}').points.splice(${i},1);renderCurveEditor()" style="padding:0 5px;font-size:0.7rem;color:var(--red)">×</button>` : ''}
+          </span>
+        `).join('');
+      }
 
       const allSources = [
         ...(statusData?.temps || []).map(t => ({ source: 'host', sensor_id: t.id, label: `Host: ${t.label}` })),
