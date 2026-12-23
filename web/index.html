@@ -754,7 +754,7 @@
       ];
 
       document.getElementById('curveProps').innerHTML = `
-        <div class="field"><span>Name</span><input value="${curve.name}" onchange="cfg.curves.find(c=>c.id==='${curve.id}').name=this.value;renderFans()" /></div>
+        <div class="field"><span>Name</span><input value="${curve.name}" oninput="renameCurve('${curve.id}',this.value)" /></div>
         <div class="field"><span>Combine</span>
           <select onchange="cfg.curves.find(c=>c.id==='${curve.id}').combine_mode=this.value">
             <option value="max" ${curve.combine_mode==='max'?'selected':''}>Max</option>
@@ -772,6 +772,15 @@
           }).join('') || '<span class="hint">No sensors discovered</span>'}
         </div>
       `;
+    }
+
+    function renameCurve(id, val) {
+      const c = cfg.curves.find(x => x.id === id);
+      if (!c) return;
+      c.name = val;
+      const opt = document.querySelector(`#curveSelect option[value="${id}"]`);
+      if (opt) opt.textContent = val;
+      renderFans();
     }
 
     function toggleSource(curveId, source, sensorId, on) {

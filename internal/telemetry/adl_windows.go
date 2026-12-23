@@ -21,6 +21,8 @@ var (
 	adl2OD5TempGet    = adlDLL.NewProc("ADL2_Overdrive5_Temperature_Get")
 	adl2ODNFanGet     = adlDLL.NewProc("ADL2_OverdriveN_FanControl_Get")
 	adl2ODNFanSet     = adlDLL.NewProc("ADL2_OverdriveN_FanControl_Set")
+	adl2OD8CurGet     = adlDLL.NewProc("ADL2_Overdrive8_Current_Setting_Get")
+	adl2OD8Set        = adlDLL.NewProc("ADL2_Overdrive8_Setting_Set")
 	adl2OD6FanSet     = adlDLL.NewProc("ADL2_Overdrive6_FanSpeed_Set")
 	adl2OD6FanReset   = adlDLL.NewProc("ADL2_Overdrive6_FanSpeed_Reset")
 	adl2OD5FanSet     = adlDLL.NewProc("ADL2_Overdrive5_FanSpeed_Set")
@@ -177,6 +179,22 @@ type adlFanSpeedValue struct {
 	Flags     int32
 }
 
+type adlOD8SingleSet struct {
+	Value     int32
+	Requested int32
+	Reset     int32
+}
+
+type adlOD8SetSetting struct {
+	Count int32
+	Table [64]adlOD8SingleSet
+}
+
+type adlOD8CurrentSetting struct {
+	Count int32
+	Vals  [64]int32
+}
+
 // setAMDGPUFan sets AMD GPU fan to "auto" (Zero-RPM/driver default) or "manual" (pwmPct).
 func setAMDGPUFan(mode string, pwmPct int) error {
 	if err := adlDLL.Load(); err != nil {
@@ -203,6 +221,34 @@ func setAMDGPUFan(mode string, pwmPct int) error {
 	}
 
 	for i := int32(0); i < numAdapters; i++ {
+		// 1. Try Overdrive 8 (RDNA1/2/3 e.g. RX 7600 XT)
+		if adl2OD8CurGet.Find() == nil && adl2OD8Set.Find() == nil {
+			cur := adlOD8CurrentSetting{Count: 64}
+			if r, _, _ := adl2OD8CurGet.Call(ctx, uintptr(i), uintptr(unsafe.Pointer(&cur))); r == 0 {
+				set := adlOD8SetSetting{Count: cur.Count}
+				if set.Count <= 0 || set.Count > 64 {
+					set.Count = 64
+				}
+				speedIndices := []int{20, 22, 24, 26, 28}
+				if mode == "auto" {
+					set.Table[15] = adlOD8SingleSet{Reset: 1}
+					for _, idx := range speedIndices {
+						set.Table[idx] = adlOD8SingleSet{Reset: 1}
+					}
+				} else {
+					set.Table[15] = adlOD8SingleSet{Value: 0, Requested: 1} // disable Zero-RPM
+					for _, idx := range speedIndices {
+						set.Table[idx] = adlOD8SingleSet{Value: int32(pwmPct), Requested: 1}
+					}
+				}
+				outCur := adlOD8CurrentSetting{Count: set.Count}
+				if r2, _, _ := adl2OD8Set.Call(ctx, uintptr(i), uintptr(unsafe.Pointer(&set)), uintptr(unsafe.Pointer(&outCur))); r2 == 0 {
+					return nil
+				}
+			}
+		}
+
+		// 2. Fallback: Overdrive N (Polaris/Vega)
 		if adl2ODNFanGet.Find() == nil && adl2ODNFanSet.Find() == nil {
 			var fc adlODNFanControl
 			if r, _, _ := adl2ODNFanGet.Call(ctx, uintptr(i), uintptr(unsafe.Pointer(&fc))); r == 0 {
