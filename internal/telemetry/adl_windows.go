@@ -42,8 +42,8 @@ type adlPMLogDataOutput struct {
 }
 
 const (
-	adlPMLogTempEdge    = 1
-	adlPMLogTempHotspot = 15
+	adlPMLogTempEdge    = 8
+	adlPMLogTempHotspot = 27
 )
 
 // collectAMDGPUTemps reads GPU temperatures via atiadlxx.dll (AMD Adrenalin).
