@@ -9,6 +9,7 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $Repo = "dasehe/PFC"
 $InstallDir = "C:\Program Files\PFC"
 $BinPath = Join-Path $InstallDir "pfc-agent.exe"
@@ -42,7 +43,7 @@ $Cfg = @{
     enabled = $true
 } | ConvertTo-Json
 
-Set-Content -Path $CfgPath -Value $Cfg -Encoding UTF8
+[System.IO.File]::WriteAllText($CfgPath, $Cfg, (New-Object System.Text.UTF8Encoding($false)))
 
 $Action = New-ScheduledTaskAction -Execute $BinPath -Argument "-config `"$CfgPath`""
 $Trigger = New-ScheduledTaskTrigger -AtStartup
