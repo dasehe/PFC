@@ -27,7 +27,7 @@ jobs:
           GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.Version=${VERSION}" -o dist/pfc-server-linux-arm64 ./cmd/pfc-server
           GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.Version=${VERSION}" -o dist/pfc-agent-linux-amd64 ./cmd/pfc-agent
           GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.Version=${VERSION}" -o dist/pfc-agent-linux-arm64 ./cmd/pfc-agent
-          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.Version=${VERSION}" -o dist/pfc-agent-windows-amd64.exe ./cmd/pfc-agent
+          GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -H=windowsgui -X main.Version=${VERSION}" -o dist/pfc-agent-windows-amd64.exe ./cmd/pfc-agent
           (cd dist && sha256sum * > checksums.txt)
       - name: Determine release channel
         if: startsWith(github.ref, 'refs/tags/')
