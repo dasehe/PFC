@@ -54,7 +54,10 @@ $res | ConvertTo-Json -Compress
 		}
 	}
 
-	// 2. Fallback / supplement with nvidia-smi if available.
+	// 2. Native AMD GPU temperature via atiadlxx.dll if present.
+	out = append(out, collectAMDGPUTemps()...)
+
+	// 3. Fallback / supplement with nvidia-smi if available.
 	if cmdOut, err := exec.Command("nvidia-smi", "--query-gpu=temperature.gpu", "--format=csv,noheader,nounits").Output(); err == nil {
 		for i, line := range strings.Split(strings.TrimSpace(string(cmdOut)), "\n") {
 			if v, err := strconv.ParseFloat(strings.TrimSpace(line), 64); err == nil {
