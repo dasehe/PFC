@@ -232,10 +232,11 @@
             </select>
           </div>
           <div class="controls" style="margin-top:8px">
-            <button onclick="checkUpdate()">Check</button>
+            <button onclick="checkUpdate()">Check All (Dev &amp; Stable)</button>
             <button class="primary" onclick="applyUpdate()">Update</button>
           </div>
-          <div id="updateStatus" class="hint"></div>
+          <div id="updateStatus" class="hint" style="margin-top:8px"></div>
+          <div id="updateVariants" style="margin-top:10px"></div>
         </div>
       </div>
 
@@ -1006,12 +1007,25 @@
     }
 
     async function checkUpdate() {
-      const ch = document.getElementById('updateChannel').value;
       const el = document.getElementById('updateStatus');
-      el.textContent = 'Checking GitHub...';
+      const box = document.getElementById('updateVariants');
+      el.textContent = 'Checking GitHub (Dev & Stable for Server + Agents)...';
       try {
-        const res = await api('/api/v1/update/check?channel=' + encodeURIComponent(ch));
-        el.textContent = `Current: ${res.current_version} · Latest (${ch}): ${res.latest.tag_name}`;
+        const res = await api('/api/v1/update/check');
+        el.textContent = '';
+        const srv = res.server || {};
+        const fmt = (cur, d, s) => {
+          const dTag = d?.tag_name || '—';
+          const sTag = s?.tag_name || '—';
+          const hasDev = d?.tag_name && d.tag_name !== cur;
+          const hasSt = s?.tag_name && s.tag_name !== cur;
+          return `Current: <strong>${cur || '?'}</strong> · Dev: <strong style="color:${hasDev?'var(--amber)':'inherit'}">${dTag}</strong> · Stable: <strong style="color:${hasSt?'#3fb950':'inherit'}">${sTag}</strong>`;
+        };
+        let html = `<div class="sensor-row"><span><strong>Server</strong></span><span>${fmt(srv.current_version, srv.dev, srv.stable)}</span></div>`;
+        (res.agents || []).forEach(a => {
+          html += `<div class="sensor-row"><span><strong>Agent: ${a.vm_name}</strong> <small style="color:var(--muted)">(${a.os}/${a.arch})</small></span><span>${fmt(a.current_version, a.dev, a.stable)}</span></div>`;
+        });
+        box.innerHTML = html;
       } catch (e) { el.textContent = 'Check failed: ' + e.message; }
     }
 

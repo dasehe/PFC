@@ -50,18 +50,62 @@ func (s *Server) routes(webFS fs.FS) {
 
 	s.mux.Handle("GET /api/v1/update/check", s.auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ch := r.URL.Query().Get("channel")
-		if ch != "dev" {
-			ch = "stable"
-		}
-		rel, err := updater.Check(updater.DefaultRepo, ch)
-		if err != nil {
-			writeError(w, http.StatusBadGateway, err.Error())
+		devRel, devErr := updater.Check(updater.DefaultRepo, "dev")
+		stableRel, stableErr := updater.Check(updater.DefaultRepo, "stable")
+		if ch != "" {
+			rel := stableRel
+			err := stableErr
+			if ch == "dev" {
+				rel = devRel
+				err = devErr
+			}
+			if err != nil {
+				writeError(w, http.StatusBadGateway, err.Error())
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{
+				"current_version": s.version,
+				"channel":         ch,
+				"latest":          rel,
+				"dev":             devRel,
+				"stable":          stableRel,
+			})
 			return
 		}
+
+		type agentStatus struct {
+			VMName         string               `json:"vm_name"`
+			OS             string               `json:"os"`
+			Arch           string               `json:"arch"`
+			CurrentVersion string               `json:"current_version"`
+			Dev            *updater.ReleaseInfo `json:"dev,omitempty"`
+			Stable         *updater.ReleaseInfo `json:"stable,omitempty"`
+		}
+		var agents []agentStatus
+		for _, vm := range s.eng.Status().VMs {
+			arch := vm.Arch
+			if arch == "" {
+				arch = "amd64"
+			}
+			asset := updater.AssetName("pfc-agent", vm.OS, arch)
+			aDev, _ := updater.CheckAsset(updater.DefaultRepo, "dev", asset)
+			aStable, _ := updater.CheckAsset(updater.DefaultRepo, "stable", asset)
+			agents = append(agents, agentStatus{
+				VMName:         vm.VMName,
+				OS:             vm.OS,
+				Arch:           arch,
+				CurrentVersion: vm.Version,
+				Dev:            aDev,
+				Stable:         aStable,
+			})
+		}
 		writeJSON(w, http.StatusOK, map[string]any{
-			"current_version": s.version,
-			"channel":         ch,
-			"latest":          rel,
+			"server": map[string]any{
+				"current_version": s.version,
+				"dev":             devRel,
+				"stable":          stableRel,
+			},
+			"agents": agents,
 		})
 	})))
 
