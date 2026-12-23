@@ -9,7 +9,14 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"syscall"
 )
+
+func hiddenCmd(name string, args ...string) *exec.Cmd {
+	c := exec.Command(name, args...)
+	c.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	return c
+}
 
 // CollectAll gathers guest sensors and individual GPU info on Windows
 // across AMD, NVIDIA, Intel, and LibreHardwareMonitor/OpenHardwareMonitor.
@@ -30,7 +37,7 @@ func CollectAll() ([]SensorReading, []GPUInfo) {
 
 	// 2. NVIDIA GPU telemetry via nvidia-smi (PATH or default NVSMI install dir).
 	if nvCmd := findNvidiaSMI(); nvCmd != "" {
-		if cmdOut, err := exec.Command(nvCmd, "--query-gpu=name,temperature.gpu,fan.speed", "--format=csv,noheader,nounits").Output(); err == nil {
+		if cmdOut, err := hiddenCmd(nvCmd, "--query-gpu=name,temperature.gpu,fan.speed", "--format=csv,noheader,nounits").Output(); err == nil {
 			for i, line := range strings.Split(strings.TrimSpace(string(cmdOut)), "\n") {
 				parts := strings.Split(line, ",")
 				if len(parts) < 2 {
@@ -91,7 +98,7 @@ if ($sensors.Count -eq 0) {
 }
 [PSCustomObject]@{ gpu_names = $gpuNames; sensors = $sensors } | ConvertTo-Json -Compress -Depth 4
 `
-	if raw, err := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command", psScript).Output(); err == nil {
+	if raw, err := hiddenCmd("powershell", "-NoProfile", "-NonInteractive", "-Command", psScript).Output(); err == nil {
 		var psRes struct {
 			GPUNames []string        `json:"gpu_names"`
 			Sensors  []SensorReading `json:"sensors"`

@@ -82,6 +82,9 @@
         <button onclick="deleteProfile()" style="color:var(--red)" title="Delete selected Profile">×</button>
       </span>
       <button onclick="toggleCustomize()" title="Show, hide, and reorder dashboard panels">Layout</button>
+      <button onclick="exportConfig()" title="Download full configuration (profiles, modes, curves, fans, VMs) as JSON">Export JSON</button>
+      <button onclick="document.getElementById('importFile').click()" title="Import configuration from a JSON file">Import JSON</button>
+      <input id="importFile" type="file" accept=".json,application/json" style="display:none" onchange="importConfig(this)" />
       <button class="save" onclick="saveConfig()" title="Persist curves, fans, VMs, and layout to /etc/pfc/config.json">Save Config</button>
     </div>
   </header>
@@ -307,6 +310,37 @@
       await api('/api/v1/config', { method: 'PUT', body: JSON.stringify(cfg) });
       setPill('ok', 'Config Saved');
       setTimeout(() => setPill('ok', 'Connected'), 1500);
+    }
+
+    function exportConfig() {
+      if (!cfg) return;
+      const copy = JSON.parse(JSON.stringify(cfg));
+      if (copy.server) delete copy.server.auth_token;
+      const blob = new Blob([JSON.stringify(copy, null, 2)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `pfc-config-${new Date().toISOString().slice(0,10)}.json`;
+      a.click();
+      URL.revokeObjectURL(a.href);
+    }
+
+    async function importConfig(input) {
+      const file = input.files?.[0];
+      if (!file) return;
+      try {
+        const parsed = JSON.parse(await file.text());
+        if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.curves)) {
+          throw new Error('Invalid PFC JSON configuration');
+        }
+        await api('/api/v1/config', { method: 'PUT', body: JSON.stringify(parsed) });
+        await connect();
+        setPill('ok', 'Config Imported');
+        setTimeout(() => setPill('ok', 'Connected'), 2000);
+      } catch (e) {
+        alert('Import failed: ' + e.message);
+      } finally {
+        input.value = '';
+      }
     }
 
     function renderAll() {
