@@ -4,24 +4,26 @@ package telemetry
 
 import (
 	"fmt"
-	"sync"
 	"syscall"
 	"unsafe"
 )
 
 var (
-	kernel32     = syscall.NewLazyDLL("kernel32.dll")
+	kernel32      = syscall.NewLazyDLL("kernel32.dll")
 	procGlobAlloc = kernel32.NewProc("GlobalAlloc")
 
-	adlDLL               = syscall.NewLazyDLL("atiadlxx.dll")
-	adl2MainCreate       = adlDLL.NewProc("ADL2_Main_Control_Create")
-	adl2MainDestroy      = adlDLL.NewProc("ADL2_Main_Control_Destroy")
-	adl2NumAdapters      = adlDLL.NewProc("ADL2_Adapter_NumberOfAdapters_Get")
-	adl2ODNTempGet       = adlDLL.NewProc("ADL2_OverdriveN_Temperature_Get")
-	adl2OD5TempGet       = adlDLL.NewProc("ADL2_Overdrive5_Temperature_Get")
+	adlDLL            = syscall.NewLazyDLL("atiadlxx.dll")
+	adl2MainCreate    = adlDLL.NewProc("ADL2_Main_Control_Create")
+	adl2MainDestroy   = adlDLL.NewProc("ADL2_Main_Control_Destroy")
+	adl2NumAdapters   = adlDLL.NewProc("ADL2_Adapter_NumberOfAdapters_Get")
+	adl2PMLogDataGet  = adlDLL.NewProc("ADL2_New_QueryPMLogData_Get")
+	adl2ODNTempGet    = adlDLL.NewProc("ADL2_OverdriveN_Temperature_Get")
+	adl2OD5TempGet    = adlDLL.NewProc("ADL2_Overdrive5_Temperature_Get")
 
-	adlMallocOnce sync.Once
-	adlMallocCB   uintptr
+	adlMallocCB = syscall.NewCallback(func(size int32) uintptr {
+		ptr, _, _ := procGlobAlloc.Call(0x0040, uintptr(size))
+		return ptr
+	})
 )
 
 type adlTemperature struct {
@@ -29,23 +31,29 @@ type adlTemperature struct {
 	Temperature int32
 }
 
-func getADLMalloc() uintptr {
-	adlMallocOnce.Do(func() {
-		adlMallocCB = syscall.NewCallback(func(size int32) uintptr {
-			ptr, _, _ := procGlobAlloc.Call(0x0040, uintptr(size))
-			return ptr
-		})
-	})
-	return adlMallocCB
+type adlSingleSensorData struct {
+	Supported int32
+	Value     int32
 }
 
-// collectAMDGPUTemps reads GPU edge temperatures via atiadlxx.dll (AMD Adrenalin).
+type adlPMLogDataOutput struct {
+	Size    int32
+	Sensors [256]adlSingleSensorData
+}
+
+const (
+	adlPMLogTempEdge    = 1
+	adlPMLogTempHotspot = 15
+)
+
+// collectAMDGPUTemps reads GPU temperatures via atiadlxx.dll (AMD Adrenalin).
 func collectAMDGPUTemps() []SensorReading {
 	if err := adlDLL.Load(); err != nil {
 		return nil
 	}
 	var ctx uintptr
-	r, _, _ := adl2MainCreate.Call(getADLMalloc(), 1, uintptr(unsafe.Pointer(&ctx)))
+	// 0 = enumerate all adapters (required when running in Windows Session 0 as SYSTEM)
+	r, _, _ := adl2MainCreate.Call(adlMallocCB, 0, uintptr(unsafe.Pointer(&ctx)))
 	if r != 0 || ctx == 0 {
 		return nil
 	}
@@ -58,16 +66,35 @@ func collectAMDGPUTemps() []SensorReading {
 	}
 
 	var out []SensorReading
-	seen := map[int32]bool{}
 	for i := int32(0); i < numAdapters; i++ {
-		if seen[i] {
-			continue
+		if adl2PMLogDataGet.Find() == nil {
+			var pm adlPMLogDataOutput
+			pm.Size = int32(unsafe.Sizeof(pm))
+			r, _, _ := adl2PMLogDataGet.Call(ctx, uintptr(i), uintptr(unsafe.Pointer(&pm)))
+			if r == 0 {
+				edge := pm.Sensors[adlPMLogTempEdge]
+				if edge.Supported != 0 && edge.Value > 0 && edge.Value < 150 {
+					out = append(out, SensorReading{
+						ID:    "gpu_edge",
+						Label: "AMD GPU Edge",
+						TempC: float64(edge.Value),
+					})
+					hs := pm.Sensors[adlPMLogTempHotspot]
+					if hs.Supported != 0 && hs.Value > 0 && hs.Value < 150 {
+						out = append(out, SensorReading{
+							ID:    "gpu_hotspot",
+							Label: "AMD GPU Hotspot",
+							TempC: float64(hs.Value),
+						})
+					}
+					return out
+				}
+			}
 		}
+
 		var tempMilli int32
 		ok := false
-
 		if adl2ODNTempGet.Find() == nil {
-			// iTemperatureType = 1 (GPU Edge temperature in millidegrees C)
 			r, _, _ := adl2ODNTempGet.Call(ctx, uintptr(i), 1, uintptr(unsafe.Pointer(&tempMilli)))
 			if r == 0 && tempMilli > 0 && tempMilli < 150000 {
 				ok = true
@@ -82,19 +109,15 @@ func collectAMDGPUTemps() []SensorReading {
 			}
 		}
 		if ok {
-			seen[i] = true
-			id := "gpu_edge"
-			label := "AMD GPU Edge"
-			if len(out) > 0 {
-				id = fmt.Sprintf("gpu_edge_%d", len(out))
-				label = fmt.Sprintf("AMD GPU %d Edge", len(out))
-			}
 			out = append(out, SensorReading{
-				ID:    id,
-				Label: label,
+				ID:    fmt.Sprintf("gpu_edge_%d", len(out)),
+				Label: "AMD GPU Edge",
 				TempC: float64(tempMilli) / 1000.0,
 			})
-			break // primary GPU adapter reported once (ADL exposes multiple display heads per GPU)
+			if len(out) == 1 {
+				out[0].ID = "gpu_edge"
+			}
+			return out
 		}
 	}
 	return out
