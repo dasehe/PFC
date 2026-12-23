@@ -72,7 +72,7 @@ func main() {
 		if !cfg.Enabled {
 			return nil, nil
 		}
-		sensors := telemetry.CollectSensors()
+		sensors, gpus := telemetry.CollectAll()
 		payload := map[string]any{
 			"vm_name":         cfg.VMName,
 			"os":              runtime.GOOS,
@@ -81,6 +81,7 @@ func main() {
 			"ttl_seconds":     cfg.TTLSeconds,
 			"desired_profile": cfg.DesiredProfile,
 			"sensors":         sensors,
+			"gpus":            gpus,
 		}
 		body, _ := json.Marshal(payload)
 		url := strings.TrimRight(cfg.ServerURL, "/") + "/api/v1/telemetry"
