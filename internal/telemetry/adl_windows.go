@@ -232,11 +232,13 @@ func setAMDGPUFan(mode string, pwmPct int) error {
 				speedIndices := []int{20, 22, 24, 26, 28}
 				if mode == "auto" {
 					set.Table[15] = adlOD8SingleSet{Reset: 1}
+					set.Table[19] = adlOD8SingleSet{Reset: 1}
 					for _, idx := range speedIndices {
 						set.Table[idx] = adlOD8SingleSet{Reset: 1}
 					}
 				} else {
-					set.Table[15] = adlOD8SingleSet{Value: 0, Requested: 1} // disable Zero-RPM
+					set.Table[15] = adlOD8SingleSet{Value: 0, Requested: 1}  // disable Zero-RPM
+					set.Table[19] = adlOD8SingleSet{Value: 25, Requested: 1} // ensure Temp1 <= idle temp
 					for _, idx := range speedIndices {
 						set.Table[idx] = adlOD8SingleSet{Value: int32(pwmPct), Requested: 1}
 					}

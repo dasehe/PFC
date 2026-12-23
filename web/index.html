@@ -146,6 +146,7 @@
 
       <div class="card" data-sec="fansCard">
         <h2>Configured Fans</h2>
+        <div id="calibrateBox" class="card" style="display:none;background:#0d1117;border-color:var(--amber);margin-bottom:10px"></div>
         <div id="fansGrid" class="fan-grid"></div>
       </div>
 
@@ -443,6 +444,7 @@
       });
       renderGPUs();
       renderIdentifyBox();
+      renderCalibrateBox();
     }
 
     let lastGPUKeys = '';
@@ -489,14 +491,14 @@
             <div class="field"><span>Temperature</span><span id="gtemp-${safeId}"><strong>${g.temp_edge_c.toFixed(1)} °C</strong>${hs}</span></div>
             <div class="field"><span>GPU Fan</span><strong id="gfan-${safeId}">${fanLabel}</strong></div>
             <div class="field"><span>Fan Mode</span>
-              <select id="gmode-${safeId}">
+              <select id="gmode-${safeId}" onchange="toggleGPUFields('${safeId}')">
                 <option value="auto" ${ctrl.mode==='auto'?'selected':''}>Auto / Zero-RPM</option>
-                <option value="fixed" ${ctrl.mode==='fixed'?'selected':''}>Fixed %</option>
+                <option value="fixed" ${ctrl.mode==='fixed'?'selected':''}>Manual</option>
                 <option value="curve" ${ctrl.mode==='curve'?'selected':''}>Curve</option>
               </select>
             </div>
-            <div class="field"><span>Fixed %</span><input id="gfix-${safeId}" type="number" min="0" max="100" value="${ctrl.fixed_pwm}" /></div>
-            <div class="field"><span>Curve</span>
+            <div class="field" id="gfixrow-${safeId}" style="display:${ctrl.mode==='fixed'?'flex':'none'}"><span>Fixed %</span><input id="gfix-${safeId}" type="number" min="0" max="100" value="${ctrl.fixed_pwm}" /></div>
+            <div class="field" id="gcurverow-${safeId}" style="display:${ctrl.mode==='curve'?'flex':'none'}"><span>Curve</span>
               <select id="gcurve-${safeId}">
                 ${(cfg?.curves || []).map(c => `<option value="${c.id}" ${c.id===ctrl.curve_id?'selected':''}>${c.name}</option>`).join('')}
               </select>
@@ -505,6 +507,12 @@
           </div>
         `;
       }).join('');
+    }
+
+    function toggleGPUFields(safeId) {
+      const m = document.getElementById('gmode-' + safeId).value;
+      document.getElementById('gfixrow-' + safeId).style.display = m === 'fixed' ? 'flex' : 'none';
+      document.getElementById('gcurverow-' + safeId).style.display = m === 'curve' ? 'flex' : 'none';
     }
 
     async function applyGPUControl(id, name, safeId) {
@@ -634,7 +642,9 @@
 
     function renderFans() {
       const grid = document.getElementById('fansGrid');
-      grid.innerHTML = cfg.fans.map((f, idx) => `
+      grid.innerHTML = cfg.fans.map((f, idx) => {
+        const fMode = f.mode || 'curve';
+        return `
         <div class="fan-card">
           <div class="fan-head">
             <input value="${f.name}" onchange="cfg.fans[${idx}].name=this.value" style="font-weight:700;width:150px" />
@@ -643,25 +653,62 @@
           <div class="bar"><div id="bar-${f.id}" style="width:0%"></div></div>
           <div class="field"><span>Target PWM</span><strong id="pwm-${f.id}">--%</strong></div>
           <div class="field"><span>Enabled</span><input type="checkbox" ${f.enabled ? 'checked' : ''} onchange="cfg.fans[${idx}].enabled=this.checked" style="width:auto" /></div>
-          <div class="field"><span>Curve</span>
+          <div class="field"><span>Mode</span>
+            <select onchange="cfg.fans[${idx}].mode=this.value;renderFans()">
+              <option value="curve" ${fMode==='curve'?'selected':''}>Curve</option>
+              <option value="manual" ${fMode==='manual'?'selected':''}>Manual</option>
+            </select>
+          </div>
+          <div class="field" style="display:${fMode==='curve'?'flex':'none'}"><span>Curve</span>
             <select onchange="cfg.fans[${idx}].curve_id=this.value">
               ${cfg.curves.map(c => `<option value="${c.id}" ${c.id === f.curve_id ? 'selected' : ''}>${c.name}</option>`).join('')}
             </select>
           </div>
+          <div class="field" style="display:${fMode==='manual'?'flex':'none'}"><span>Fixed %</span><input type="number" min="0" max="100" value="${f.manual_pwm}" onchange="cfg.fans[${idx}].manual_pwm=+this.value" /></div>
           <div class="field"><span>Min / Max %</span>
             <span>
               <input type="number" min="0" max="100" value="${f.min_pwm}" onchange="cfg.fans[${idx}].min_pwm=+this.value" style="width:60px" />
               <input type="number" min="0" max="100" value="${f.max_pwm}" onchange="cfg.fans[${idx}].max_pwm=+this.value" style="width:60px" />
             </span>
           </div>
-          <div class="field"><span>Manual %</span><input type="number" min="0" max="100" value="${f.manual_pwm}" onchange="cfg.fans[${idx}].manual_pwm=+this.value" /></div>
+          <div class="field"><span>Start / Stop %</span>
+            <span>
+              <input type="number" min="0" max="100" value="${f.start_pwm||0}" onchange="cfg.fans[${idx}].start_pwm=+this.value" style="width:60px" title="Start kickstart %" />
+              <input type="number" min="0" max="100" value="${f.stop_pwm||0}" onchange="cfg.fans[${idx}].stop_pwm=+this.value" style="width:60px" title="Min spin %" />
+            </span>
+          </div>
           <div class="controls">
+            <button onclick="calibrateFan('${f.id}')" style="padding:3px 7px;font-size:0.75rem">Calibrate</button>
             <button onclick="moveFan(${idx},-1)" style="padding:3px 7px;font-size:0.75rem">▲</button>
             <button onclick="moveFan(${idx},1)" style="padding:3px 7px;font-size:0.75rem">▼</button>
             <button class="danger" onclick="cfg.fans.splice(${idx},1);renderAll()">Remove</button>
           </div>
         </div>
-      `).join('') || '<span class="hint">No fans configured yet. Add a PWM channel from the left panel.</span>';
+      `}).join('') || '<span class="hint">No fans configured yet. Add a PWM channel from the left panel.</span>';
+    }
+
+    async function calibrateFan(fanId) {
+      await api('/api/v1/fans/calibrate', { method: 'POST', body: JSON.stringify({ fan_id: fanId }) });
+      await pollStatus();
+    }
+
+    let lastCalDone = false;
+    function renderCalibrateBox() {
+      const box = document.getElementById('calibrateBox');
+      const cal = statusData?.calibrate;
+      if (!cal || (!cal.active && !cal.done)) {
+        box.style.display = 'none';
+        return;
+      }
+      if (cal.done && !lastCalDone) {
+        lastCalDone = true;
+        api('/api/v1/config').then(c => { cfg = c; renderFans(); });
+      }
+      if (cal.active) lastCalDone = false;
+      box.style.display = 'block';
+      box.innerHTML = cal.active
+        ? `<strong>Calibrating ${cal.fan_id}</strong> (${cal.phase}): ${cal.current_pwm}% → ${cal.current_rpm} RPM`
+        : `<strong>Calibration complete (${cal.fan_id})</strong>: Start = <strong>${cal.start_pwm}%</strong> · Stop = <strong>${cal.stop_pwm}%</strong>`;
     }
 
     function moveFan(idx, delta) {

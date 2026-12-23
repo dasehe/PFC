@@ -33,10 +33,23 @@ type VMTelemetry struct {
 }
 
 type fanRuntimeState struct {
-	lastTargetPWM float64
-	lastTempC     float64
-	currentPWM    int
-	hasState      bool
+	lastTargetPWM  float64
+	lastTempC      float64
+	currentPWM     int
+	kickstartUntil time.Time
+	hasState       bool
+}
+
+// CalibrateState tracks an active Start/Stop PWM calibration run.
+type CalibrateState struct {
+	Active     bool   `json:"active"`
+	FanID      string `json:"fan_id"`
+	Phase      string `json:"phase"`
+	CurrentPWM int    `json:"current_pwm"`
+	CurrentRPM int    `json:"current_rpm"`
+	StopPWM    int    `json:"stop_pwm"`
+	StartPWM   int    `json:"start_pwm"`
+	Done       bool   `json:"done"`
 }
 
 // FanStatus summarizes live state for a configured fan.
@@ -73,6 +86,7 @@ type StatusSnapshot struct {
 	ActiveProfile string                 `json:"active_profile"`
 	FailSafe      bool                   `json:"fail_safe"`
 	Identify      *IdentifyState         `json:"identify,omitempty"`
+	Calibrate     *CalibrateState        `json:"calibrate,omitempty"`
 	Temps         []hwmon.TempSensor     `json:"temps"`
 	Fans          []FanStatus            `json:"fans"`
 	VMs           map[string]VMTelemetry `json:"vms"`
@@ -89,6 +103,7 @@ type Engine struct {
 	fanState   map[string]*fanRuntimeState
 	gpuTargets map[string]GPUFanDirective // "vm:<vm>:<gpu_id>" -> directive
 	identify   *IdentifyState
+	calibrate  *CalibrateState
 	lastSnap   *hwmon.Snapshot
 	lastStatus StatusSnapshot
 	lastStep   time.Time
@@ -261,6 +276,101 @@ func (e *Engine) Status() StatusSnapshot {
 	return e.lastStatus
 }
 
+// StartCalibrate runs an asynchronous Start/Stop PWM calibration for a fan.
+func (e *Engine) StartCalibrate(fanID string) error {
+	e.mu.Lock()
+	var target *config.FanConfig
+	for i := range e.cfg.Fans {
+		if e.cfg.Fans[i].ID == fanID {
+			f := e.cfg.Fans[i]
+			target = &f
+			break
+		}
+	}
+	if target == nil {
+		e.mu.Unlock()
+		return fmt.Errorf("fan %q not found", fanID)
+	}
+	if e.calibrate != nil && e.calibrate.Active {
+		e.mu.Unlock()
+		return fmt.Errorf("calibration already running")
+	}
+	e.calibrate = &CalibrateState{Active: true, FanID: fanID, Phase: "spin-up", CurrentPWM: 50}
+	e.mu.Unlock()
+
+	go func(fan config.FanConfig) {
+		readRPM := func() int {
+			snap, err := e.hw.Discover()
+			if err != nil {
+				return 0
+			}
+			for _, f := range snap.Fans {
+				if f.Driver == fan.Driver && f.DevicePath == fan.DevicePath && f.PWMChannel == fan.PWMChannel {
+					return f.RPM
+				}
+			}
+			return 0
+		}
+		setCal := func(phase string, pwm int) int {
+			_ = e.hw.SetPWMPercent(fan.Driver, fan.DevicePath, fan.PWMChannel, pwm)
+			time.Sleep(2200 * time.Millisecond)
+			rpm := readRPM()
+			e.mu.Lock()
+			if e.calibrate != nil {
+				e.calibrate.Phase = phase
+				e.calibrate.CurrentPWM = pwm
+				e.calibrate.CurrentRPM = rpm
+			}
+			e.mu.Unlock()
+			return rpm
+		}
+
+		// 1. Spin up to 50%
+		setCal("spin-up", 50)
+
+		// 2. Find StopPWM (step down 45% -> 0%)
+		stopPWM := 0
+		for p := 45; p >= 0; p -= 5 {
+			rpm := setCal("finding-stop", p)
+			if rpm == 0 {
+				stopPWM = p + 5
+				break
+			}
+		}
+
+		// 3. Ensure stopped at 0%, then step up 10% -> 100% to find StartPWM
+		setCal("stopping", 0)
+		startPWM := 30
+		for p := 10; p <= 100; p += 5 {
+			rpm := setCal("finding-start", p)
+			if rpm > 0 {
+				startPWM = p
+				break
+			}
+		}
+
+		e.mu.Lock()
+		for i := range e.cfg.Fans {
+			if e.cfg.Fans[i].ID == fan.ID {
+				e.cfg.Fans[i].StopPWM = stopPWM
+				e.cfg.Fans[i].StartPWM = startPWM
+				break
+			}
+		}
+		_ = config.Save(e.cfgPath, e.cfg)
+		if e.calibrate != nil {
+			e.calibrate.StopPWM = stopPWM
+			e.calibrate.StartPWM = startPWM
+			e.calibrate.Phase = "done"
+			e.calibrate.Active = false
+			e.calibrate.Done = true
+		}
+		e.mu.Unlock()
+	}(*target)
+
+	return nil
+}
+
 // StartIdentify pulses a single PWM channel at testPWM for duration while keeping other fans quiet.
 func (e *Engine) StartIdentify(driver, devPath string, pwmChannel, testPWM int, duration time.Duration, now time.Time) {
 	if duration <= 0 {
@@ -415,6 +525,12 @@ func (e *Engine) Step(now time.Time) {
 			continue
 		}
 
+		if e.calibrate != nil && e.calibrate.Active && e.calibrate.FanID == fan.ID {
+			fs.TargetPWM = e.calibrate.CurrentPWM
+			statuses = append(statuses, fs)
+			continue
+		}
+
 		if e.identify != nil && !failSafe {
 			if fan.Driver == e.identify.Driver && fan.DevicePath == e.identify.DevicePath && fan.PWMChannel == e.identify.PWMChannel {
 				targetPWM := e.identify.TestPWM
@@ -444,7 +560,7 @@ func (e *Engine) Step(now time.Time) {
 		targetPWM := fan.MinPWM
 		if failSafe {
 			targetPWM = 100
-		} else if e.cfg.Mode == config.ModeManual {
+		} else if e.cfg.Mode == config.ModeManual || fan.Mode == "manual" {
 			targetPWM = clampPWM(fan.ManualPWM, fan.MinPWM, fan.MaxPWM)
 		} else if curve, ok := curvesByID[fan.CurveID]; ok {
 			tempC, hasTemp := resolveCurveTemp(curve, hostTemps, activeVMs, e.cfg.Mode == config.ModeVMAssisted)
@@ -455,7 +571,27 @@ func (e *Engine) Step(now time.Time) {
 					e.fanState[fan.ID] = st
 				}
 				targetPWM = evalCurveWithSmoothing(curve, tempC, st, dt)
+				if fan.StopPWM > 0 && targetPWM > 0 && targetPWM < fan.StopPWM {
+					targetPWM = fan.StopPWM
+				}
 				targetPWM = clampPWM(targetPWM, fan.MinPWM, fan.MaxPWM)
+			}
+		}
+
+		// Kickstart from 0 RPM if StartPWM is configured.
+		if !failSafe && targetPWM > 0 && fan.StartPWM > targetPWM {
+			st := e.fanState[fan.ID]
+			if st == nil {
+				st = &fanRuntimeState{}
+				e.fanState[fan.ID] = st
+			}
+			if fs.RPM == 0 && st.kickstartUntil.IsZero() {
+				st.kickstartUntil = now.Add(2 * time.Second)
+			}
+			if now.Before(st.kickstartUntil) {
+				targetPWM = fan.StartPWM
+			} else if fs.RPM > 0 {
+				st.kickstartUntil = time.Time{}
 			}
 		}
 
@@ -504,11 +640,18 @@ func (e *Engine) Step(now time.Time) {
 		idCopy = &c
 	}
 
+	var calCopy *CalibrateState
+	if e.calibrate != nil {
+		c := *e.calibrate
+		calCopy = &c
+	}
+
 	e.lastStatus = StatusSnapshot{
 		Mode:          e.cfg.Mode,
 		ActiveProfile: e.cfg.ActiveProfile,
 		FailSafe:      failSafe,
 		Identify:      idCopy,
+		Calibrate:     calCopy,
 		Temps:         e.lastSnap.Temps,
 		Fans:          statuses,
 		VMs:           activeVMs,

@@ -181,6 +181,21 @@ func (s *Server) routes(webFS fs.FS) {
 		writeJSON(w, http.StatusOK, map[string]string{"active_profile": id})
 	})))
 
+	s.mux.Handle("POST /api/v1/fans/calibrate", s.auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			FanID string `json:"fan_id"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.FanID == "" {
+			writeError(w, http.StatusBadRequest, "fan_id is required")
+			return
+		}
+		if err := s.eng.StartCalibrate(body.FanID); err != nil {
+			writeError(w, http.StatusConflict, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"status": "calibrating", "fan_id": body.FanID})
+	})))
+
 	s.mux.Handle("POST /api/v1/fans/identify", s.auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Driver     string `json:"driver"`

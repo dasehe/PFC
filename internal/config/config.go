@@ -66,17 +66,20 @@ type ServerConfig struct {
 }
 
 type FanConfig struct {
-	ID           string `json:"id"`
-	Name         string `json:"name"`
-	Driver       string `json:"driver"`
-	DevicePath   string `json:"device_path"`
-	PWMChannel   int    `json:"pwm_channel"`
-	FanChannel   int    `json:"fan_channel"`
-	MinPWM       int    `json:"min_pwm"`
-	MaxPWM       int    `json:"max_pwm"`
-	CurveID      string `json:"curve_id"`
-	ManualPWM    int    `json:"manual_pwm"`
-	Enabled      bool   `json:"enabled"`
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Driver     string `json:"driver"`
+	DevicePath string `json:"device_path"`
+	PWMChannel int    `json:"pwm_channel"`
+	FanChannel int    `json:"fan_channel"`
+	Mode       string `json:"mode,omitempty"` // "curve" (default) or "manual"
+	MinPWM     int    `json:"min_pwm"`
+	MaxPWM     int    `json:"max_pwm"`
+	StartPWM   int    `json:"start_pwm,omitempty"` // kickstart % from 0 RPM
+	StopPWM    int    `json:"stop_pwm,omitempty"`  // minimum % to keep spinning
+	CurveID    string `json:"curve_id"`
+	ManualPWM  int    `json:"manual_pwm"`
+	Enabled    bool   `json:"enabled"`
 }
 
 type SensorRef struct {
