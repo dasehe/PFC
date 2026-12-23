@@ -19,6 +19,12 @@ var (
 	adl2PMLogDataGet  = adlDLL.NewProc("ADL2_New_QueryPMLogData_Get")
 	adl2ODNTempGet    = adlDLL.NewProc("ADL2_OverdriveN_Temperature_Get")
 	adl2OD5TempGet    = adlDLL.NewProc("ADL2_Overdrive5_Temperature_Get")
+	adl2ODNFanGet     = adlDLL.NewProc("ADL2_OverdriveN_FanControl_Get")
+	adl2ODNFanSet     = adlDLL.NewProc("ADL2_OverdriveN_FanControl_Set")
+	adl2OD6FanSet     = adlDLL.NewProc("ADL2_Overdrive6_FanSpeed_Set")
+	adl2OD6FanReset   = adlDLL.NewProc("ADL2_Overdrive6_FanSpeed_Reset")
+	adl2OD5FanSet     = adlDLL.NewProc("ADL2_Overdrive5_FanSpeed_Set")
+	adl2OD5FanDefault = adlDLL.NewProc("ADL2_Overdrive5_FanSpeedToDefault_Set")
 
 	adlMallocCB = syscall.NewCallback(func(size int32) uintptr {
 		ptr, _, _ := procGlobAlloc.Call(0x0040, uintptr(size))
@@ -145,4 +151,101 @@ func collectAMDGPUTemps() ([]SensorReading, []GPUInfo) {
 		}
 	}
 	return out, gpus
+}
+
+type adlODNFanControl struct {
+	Mode               int32
+	FanControlMode     int32
+	CurrentFanSpeedMod int32
+	CurrentFanSpeed    int32
+	TargetFanSpeed     int32
+	TargetTemperature  int32
+	MinPerfClock       int32
+	MinFanLimit        int32
+}
+
+type adlOD6FanSpeedValue struct {
+	SpeedType int32 // 1 = percent
+	FanSpeed  int32
+	ExtData   int32
+}
+
+type adlFanSpeedValue struct {
+	Size      int32
+	SpeedType int32 // 1 = percent
+	FanSpeed  int32
+	Flags     int32
+}
+
+// setAMDGPUFan sets AMD GPU fan to "auto" (Zero-RPM/driver default) or "manual" (pwmPct).
+func setAMDGPUFan(mode string, pwmPct int) error {
+	if err := adlDLL.Load(); err != nil {
+		return err
+	}
+	var ctx uintptr
+	r, _, _ := adl2MainCreate.Call(adlMallocCB, 0, uintptr(unsafe.Pointer(&ctx)))
+	if r != 0 || ctx == 0 {
+		return fmt.Errorf("adl2 create failed: %d", int32(r))
+	}
+	defer adl2MainDestroy.Call(ctx)
+
+	var numAdapters int32
+	r, _, _ = adl2NumAdapters.Call(ctx, uintptr(unsafe.Pointer(&numAdapters)))
+	if r != 0 || numAdapters <= 0 {
+		return fmt.Errorf("no adl adapters")
+	}
+
+	if pwmPct < 0 {
+		pwmPct = 0
+	}
+	if pwmPct > 100 {
+		pwmPct = 100
+	}
+
+	for i := int32(0); i < numAdapters; i++ {
+		if adl2ODNFanGet.Find() == nil && adl2ODNFanSet.Find() == nil {
+			var fc adlODNFanControl
+			if r, _, _ := adl2ODNFanGet.Call(ctx, uintptr(i), uintptr(unsafe.Pointer(&fc))); r == 0 {
+				if mode == "auto" {
+					fc.Mode = 0
+					fc.FanControlMode = 0
+				} else {
+					fc.Mode = 1
+					fc.FanControlMode = 1
+					fc.CurrentFanSpeedMod = 1
+					fc.TargetFanSpeed = int32(pwmPct)
+				}
+				if r2, _, _ := adl2ODNFanSet.Call(ctx, uintptr(i), uintptr(unsafe.Pointer(&fc))); r2 == 0 {
+					return nil
+				}
+			}
+		}
+
+		if mode == "auto" {
+			if adl2OD6FanReset.Find() == nil {
+				if r, _, _ := adl2OD6FanReset.Call(ctx, uintptr(i)); r == 0 {
+					return nil
+				}
+			}
+			if adl2OD5FanDefault.Find() == nil {
+				if r, _, _ := adl2OD5FanDefault.Call(ctx, uintptr(i), 0); r == 0 {
+					return nil
+				}
+			}
+		} else {
+			if adl2OD6FanSet.Find() == nil {
+				v := adlOD6FanSpeedValue{SpeedType: 1, FanSpeed: int32(pwmPct)}
+				if r, _, _ := adl2OD6FanSet.Call(ctx, uintptr(i), uintptr(unsafe.Pointer(&v))); r == 0 {
+					return nil
+				}
+			}
+			if adl2OD5FanSet.Find() == nil {
+				v := adlFanSpeedValue{Size: int32(unsafe.Sizeof(adlFanSpeedValue{})), SpeedType: 1, FanSpeed: int32(pwmPct)}
+				if r, _, _ := adl2OD5FanSet.Call(ctx, uintptr(i), 0, uintptr(unsafe.Pointer(&v))); r == 0 {
+					return nil
+				}
+			}
+		}
+	}
+	return fmt.Errorf("gpu fan control not supported by active ADL Overdrive interface")
 }

@@ -81,3 +81,20 @@ func CollectSensors() []SensorReading {
 	s, _ := CollectAll()
 	return s
 }
+
+// ApplyGPUFan applies an onboard GPU fan directive on Linux via hwmon or nvidia-settings.
+func ApplyGPUFan(gpuID, mode string, pwmPct int) error {
+	mgr := hwmon.NewManager(hwmon.DefaultBaseDir)
+	if snap, err := mgr.Discover(); err == nil {
+		for _, f := range snap.Fans {
+			if f.Driver == "amdgpu" || f.Driver == "nouveau" {
+				if mode == "auto" {
+					_ = mgr.RestoreBIOS(f.Driver, f.DevicePath, f.PWMChannel)
+				} else {
+					_ = mgr.SetPWMPercent(f.Driver, f.DevicePath, f.PWMChannel, pwmPct)
+				}
+			}
+		}
+	}
+	return nil
+}

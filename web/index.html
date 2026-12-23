@@ -292,31 +292,78 @@
       renderIdentifyBox();
     }
 
+    let lastGPUKeys = '';
     function renderGPUs() {
       const grid = document.getElementById('gpusGrid');
       const items = [];
       Object.values(statusData?.vms || {}).forEach(vm => {
-        (vm.gpus || []).forEach(g => items.push({ location: `VM: ${vm.vm_name}`, ...g }));
+        (vm.gpus || []).forEach(g => items.push({ key: `vm:${vm.vm_name}:${g.id}`, location: `VM: ${vm.vm_name}`, ...g }));
       });
       if (!items.length) {
+        lastGPUKeys = '';
         grid.innerHTML = '<span class="hint">No active GPUs reported (check VM agent or host hwmon)</span>';
         return;
       }
+      const keys = items.map(i => i.key).join(',');
+      if (keys === lastGPUKeys) {
+        items.forEach(g => {
+          const safeId = g.key.replace(/[^a-zA-Z0-9_-]/g, '_');
+          const hs = g.temp_hotspot_c ? ` · Hotspot: <strong>${g.temp_hotspot_c.toFixed(0)} °C</strong>` : '';
+          const fanLabel = g.fan_rpm > 0 || g.fan_pct > 0 ? `${g.fan_rpm} RPM (${g.fan_pct}%)` : '0 RPM (Zero-RPM / Auto)';
+          const tEl = document.getElementById('gtemp-' + safeId);
+          const fEl = document.getElementById('gfan-' + safeId);
+          const bEl = document.getElementById('gbar-' + safeId);
+          if (tEl) tEl.innerHTML = `<strong>${g.temp_edge_c.toFixed(1)} °C</strong>${hs}`;
+          if (fEl) fEl.textContent = fanLabel;
+          if (bEl) bEl.style.width = (g.fan_pct || 0) + '%';
+        });
+        return;
+      }
+      lastGPUKeys = keys;
+      const gpuCtrls = cfg?.gpu_controls || [];
       grid.innerHTML = items.map(g => {
         const hs = g.temp_hotspot_c ? ` · Hotspot: <strong>${g.temp_hotspot_c.toFixed(0)} °C</strong>` : '';
         const fanLabel = g.fan_rpm > 0 || g.fan_pct > 0 ? `${g.fan_rpm} RPM (${g.fan_pct}%)` : '0 RPM (Zero-RPM / Auto)';
+        const ctrl = gpuCtrls.find(c => c.id === g.key) || { id: g.key, name: g.name, mode: 'auto', fixed_pwm: 50, curve_id: cfg?.curves?.[0]?.id || '', min_pwm: 0, max_pwm: 100 };
+        const safeId = g.key.replace(/[^a-zA-Z0-9_-]/g, '_');
         return `
           <div class="fan-card">
             <div class="fan-head">
               <strong>${g.name}</strong>
               <span class="pill ok">${g.location}</span>
             </div>
-            <div class="bar"><div style="width:${g.fan_pct || 0}%;background:var(--amber)"></div></div>
-            <div class="field"><span>Temperature</span><span><strong>${g.temp_edge_c.toFixed(1)} °C</strong>${hs}</span></div>
-            <div class="field"><span>GPU Fan</span><strong>${fanLabel}</strong></div>
+            <div class="bar"><div id="gbar-${safeId}" style="width:${g.fan_pct || 0}%;background:var(--amber)"></div></div>
+            <div class="field"><span>Temperature</span><span id="gtemp-${safeId}"><strong>${g.temp_edge_c.toFixed(1)} °C</strong>${hs}</span></div>
+            <div class="field"><span>GPU Fan</span><strong id="gfan-${safeId}">${fanLabel}</strong></div>
+            <div class="field"><span>Fan Mode</span>
+              <select id="gmode-${safeId}">
+                <option value="auto" ${ctrl.mode==='auto'?'selected':''}>Auto / Zero-RPM</option>
+                <option value="fixed" ${ctrl.mode==='fixed'?'selected':''}>Fixed %</option>
+                <option value="curve" ${ctrl.mode==='curve'?'selected':''}>Curve</option>
+              </select>
+            </div>
+            <div class="field"><span>Fixed %</span><input id="gfix-${safeId}" type="number" min="0" max="100" value="${ctrl.fixed_pwm}" /></div>
+            <div class="field"><span>Curve</span>
+              <select id="gcurve-${safeId}">
+                ${(cfg?.curves || []).map(c => `<option value="${c.id}" ${c.id===ctrl.curve_id?'selected':''}>${c.name}</option>`).join('')}
+              </select>
+            </div>
+            <button class="primary" onclick="applyGPUControl('${g.key}','${g.name.replace(/'/g,'')}','${safeId}')">Apply GPU Fan</button>
           </div>
         `;
       }).join('');
+    }
+
+    async function applyGPUControl(id, name, safeId) {
+      const mode = document.getElementById('gmode-' + safeId).value;
+      const fixed_pwm = +document.getElementById('gfix-' + safeId).value;
+      const curve_id = document.getElementById('gcurve-' + safeId).value;
+      const ctrl = { id, name, mode, fixed_pwm, curve_id, min_pwm: 0, max_pwm: 100 };
+      await api('/api/v1/gpus/control', { method: 'POST', body: JSON.stringify(ctrl) });
+      cfg.gpu_controls = (cfg.gpu_controls || []).filter(c => c.id !== id);
+      cfg.gpu_controls.push(ctrl);
+      setPill('ok', 'GPU Fan Applied');
+      setTimeout(() => setPill('ok', 'Connected'), 1500);
     }
 
     function renderDiscovered() {

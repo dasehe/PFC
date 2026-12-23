@@ -64,10 +64,16 @@ func main() {
 		cfg.VMName = *vmName
 	}
 
+	type gpuDirective struct {
+		Mode string `json:"mode"`
+		PWM  int    `json:"pwm"`
+	}
+	lastGPU := map[string]gpuDirective{}
+
 	client := &http.Client{Timeout: 4 * time.Second}
-	send := func() (*updater.ReleaseInfo, error) {
+	send := func() (*updater.ReleaseInfo, map[string]gpuDirective, error) {
 		if !cfg.Enabled {
-			return nil, nil
+			return nil, nil, nil
 		}
 		sensors, gpus := telemetry.CollectAll()
 		payload := map[string]any{
@@ -84,7 +90,7 @@ func main() {
 		url := strings.TrimRight(cfg.ServerURL, "/") + "/api/v1/telemetry"
 		req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(body))
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		req.Header.Set("Content-Type", "application/json")
 		if cfg.AuthToken != "" {
@@ -92,21 +98,22 @@ func main() {
 		}
 		resp, err := client.Do(req)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		defer resp.Body.Close()
 		if resp.StatusCode >= 300 {
-			return nil, fmt.Errorf("server returned %s", resp.Status)
+			return nil, nil, fmt.Errorf("server returned %s", resp.Status)
 		}
 		var ack struct {
-			Update *updater.ReleaseInfo `json:"update"`
+			Update     *updater.ReleaseInfo    `json:"update"`
+			GPUTargets map[string]gpuDirective `json:"gpu_targets"`
 		}
 		_ = json.NewDecoder(resp.Body).Decode(&ack)
-		return ack.Update, nil
+		return ack.Update, ack.GPUTargets, nil
 	}
 
 	if *once {
-		if _, err := send(); err != nil {
+		if _, _, err := send(); err != nil {
 			log.Fatalf("send telemetry: %v", err)
 		}
 		log.Println("telemetry sent successfully")
@@ -119,10 +126,19 @@ func main() {
 	log.Printf("pfc-agent %s started (vm=%s, os=%s/%s, server=%s, enabled=%v)", Version, cfg.VMName, runtime.GOOS, runtime.GOARCH, cfg.ServerURL, cfg.Enabled)
 
 	handleTick := func() {
-		upd, err := send()
+		upd, gpuTargets, err := send()
 		if err != nil {
 			log.Printf("telemetry error: %v", err)
 			return
+		}
+		for gpuID, dir := range gpuTargets {
+			if prev, ok := lastGPU[gpuID]; !ok || prev.Mode != dir.Mode || prev.PWM != dir.PWM {
+				if err := telemetry.ApplyGPUFan(gpuID, dir.Mode, dir.PWM); err != nil {
+					log.Printf("gpu fan (%s) error: %v", gpuID, err)
+				} else {
+					lastGPU[gpuID] = dir
+				}
+			}
 		}
 		if upd != nil && upd.TagName != "" && upd.TagName != Version {
 			log.Printf("applying agent update %s -> %s...", Version, upd.TagName)

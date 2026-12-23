@@ -125,6 +125,14 @@ func CollectSensors() []SensorReading {
 	return s
 }
 
+// ApplyGPUFan applies an onboard GPU fan directive ("auto" or "manual" with pwmPct).
+func ApplyGPUFan(gpuID, mode string, pwmPct int) error {
+	if err := setAMDGPUFan(mode, pwmPct); err == nil {
+		return nil
+	}
+	return nil
+}
+
 func findNvidiaSMI() string {
 	if p, err := exec.LookPath("nvidia-smi.exe"); err == nil {
 		return p

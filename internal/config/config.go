@@ -21,14 +21,26 @@ const (
 
 // Config holds the full persistent configuration for pfc-server.
 type Config struct {
-	Server        ServerConfig    `json:"server"`
-	Mode          Mode            `json:"mode"`
-	ActiveProfile string          `json:"active_profile"`
-	CriticalTempC float64         `json:"critical_temp_c"`
-	PollIntervalS int             `json:"poll_interval_s"`
-	Fans          []FanConfig     `json:"fans"`
-	Curves        []CurveConfig   `json:"curves"`
-	Profiles      []ProfileConfig `json:"profiles"`
+	Server        ServerConfig       `json:"server"`
+	Mode          Mode               `json:"mode"`
+	ActiveProfile string             `json:"active_profile"`
+	CriticalTempC float64            `json:"critical_temp_c"`
+	PollIntervalS int                `json:"poll_interval_s"`
+	Fans          []FanConfig        `json:"fans"`
+	GPUControls   []GPUControlConfig `json:"gpu_controls,omitempty"`
+	Curves        []CurveConfig      `json:"curves"`
+	Profiles      []ProfileConfig    `json:"profiles"`
+}
+
+// GPUControlConfig defines fan control for a host or VM-passthrough GPU.
+type GPUControlConfig struct {
+	ID       string `json:"id"`        // e.g. "vm:vDSH:gpu0"
+	Name     string `json:"name"`      // friendly display name
+	Mode     string `json:"mode"`      // "auto" (Zero-RPM/driver), "fixed", or "curve"
+	FixedPWM int    `json:"fixed_pwm"` // 0..100
+	CurveID  string `json:"curve_id"`
+	MinPWM   int    `json:"min_pwm"`
+	MaxPWM   int    `json:"max_pwm"`
 }
 
 type ServerConfig struct {

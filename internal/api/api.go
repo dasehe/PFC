@@ -208,6 +208,24 @@ func (s *Server) routes(webFS fs.FS) {
 		writeJSON(w, http.StatusOK, s.eng.Status().Identify)
 	})))
 
+	s.mux.Handle("POST /api/v1/gpus/control", s.auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var ctrl config.GPUControlConfig
+		if err := json.NewDecoder(r.Body).Decode(&ctrl); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if ctrl.ID == "" {
+			writeError(w, http.StatusBadRequest, "id is required")
+			return
+		}
+		if err := s.eng.SetGPUControl(ctrl); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		s.eng.Step(time.Now())
+		writeJSON(w, http.StatusOK, ctrl)
+	})))
+
 	s.mux.Handle("POST /api/v1/telemetry", s.auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			VMName         string              `json:"vm_name"`
@@ -231,6 +249,9 @@ func (s *Server) routes(webFS fs.FS) {
 		s.eng.IngestTelemetry(body.VMName, body.OS, body.Arch, body.Version, body.DesiredProfile, ttl, body.Sensors, body.GPUs, time.Now())
 
 		resp := map[string]any{"status": "accepted"}
+		if gt := s.eng.GPUTargetsForVM(body.VMName); len(gt) > 0 {
+			resp["gpu_targets"] = gt
+		}
 		arch := body.Arch
 		if arch == "" {
 			arch = "amd64"

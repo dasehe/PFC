@@ -61,6 +61,12 @@ type IdentifyState struct {
 	ExpiresAt   time.Time `json:"expires_at"`
 }
 
+// GPUFanDirective is sent to a VM agent to control an onboard GPU fan.
+type GPUFanDirective struct {
+	Mode string `json:"mode"` // "auto" or "manual"
+	PWM  int    `json:"pwm"`  // 0..100
+}
+
 // StatusSnapshot is returned by GET /api/v1/status.
 type StatusSnapshot struct {
 	Mode          config.Mode            `json:"mode"`
@@ -81,6 +87,7 @@ type Engine struct {
 	hw         *hwmon.Manager
 	vms        map[string]VMTelemetry
 	fanState   map[string]*fanRuntimeState
+	gpuTargets map[string]GPUFanDirective // "vm:<vm>:<gpu_id>" -> directive
 	identify   *IdentifyState
 	lastSnap   *hwmon.Snapshot
 	lastStatus StatusSnapshot
@@ -89,11 +96,12 @@ type Engine struct {
 
 func New(cfg *config.Config, cfgPath string, hw *hwmon.Manager) *Engine {
 	return &Engine{
-		cfg:      cfg,
-		cfgPath:  cfgPath,
-		hw:       hw,
-		vms:      map[string]VMTelemetry{},
-		fanState: map[string]*fanRuntimeState{},
+		cfg:        cfg,
+		cfgPath:    cfgPath,
+		hw:         hw,
+		vms:        map[string]VMTelemetry{},
+		fanState:   map[string]*fanRuntimeState{},
+		gpuTargets: map[string]GPUFanDirective{},
 	}
 }
 
@@ -157,6 +165,38 @@ func (e *Engine) UpdateConfig(next *config.Config) error {
 		next.Server.AuthToken = e.cfg.Server.AuthToken
 	}
 	e.cfg = next
+	return config.Save(e.cfgPath, e.cfg)
+}
+
+// GPUTargetsForVM returns the active GPU fan directives for a given VM.
+func (e *Engine) GPUTargetsForVM(vmName string) map[string]GPUFanDirective {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	prefix := "vm:" + vmName + ":"
+	out := map[string]GPUFanDirective{}
+	for k, v := range e.gpuTargets {
+		if len(k) > len(prefix) && k[:len(prefix)] == prefix {
+			out[k[len(prefix):]] = v
+		}
+	}
+	return out
+}
+
+// SetGPUControl updates or creates a GPUControlConfig and persists it.
+func (e *Engine) SetGPUControl(ctrl config.GPUControlConfig) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	found := false
+	for i := range e.cfg.GPUControls {
+		if e.cfg.GPUControls[i].ID == ctrl.ID {
+			e.cfg.GPUControls[i] = ctrl
+			found = true
+			break
+		}
+	}
+	if !found {
+		e.cfg.GPUControls = append(e.cfg.GPUControls, ctrl)
+	}
 	return config.Save(e.cfgPath, e.cfg)
 }
 
@@ -380,6 +420,34 @@ func (e *Engine) Step(now time.Time) {
 	if e.identify != nil && !failSafe && !e.isConfiguredFanLocked(e.identify.Driver, e.identify.DevicePath, e.identify.PWMChannel) {
 		_ = e.hw.SetPWMPercent(e.identify.Driver, e.identify.DevicePath, e.identify.PWMChannel, e.identify.TestPWM)
 	}
+
+	// Compute GPU fan directives (auto/Zero-RPM, fixed, or curve).
+	newGPUTargets := map[string]GPUFanDirective{}
+	for _, gc := range e.cfg.GPUControls {
+		if failSafe {
+			newGPUTargets[gc.ID] = GPUFanDirective{Mode: "manual", PWM: 100}
+			continue
+		}
+		switch gc.Mode {
+		case "fixed":
+			newGPUTargets[gc.ID] = GPUFanDirective{Mode: "manual", PWM: clampPWM(gc.FixedPWM, 0, 100)}
+		case "curve":
+			if curve, ok := curvesByID[gc.CurveID]; ok {
+				if tempC, hasTemp := resolveCurveTemp(curve, hostTemps, activeVMs, true); hasTemp {
+					st := e.fanState["gpu:"+gc.ID]
+					if st == nil {
+						st = &fanRuntimeState{}
+						e.fanState["gpu:"+gc.ID] = st
+					}
+					pwm := evalCurveWithSmoothing(curve, tempC, st, dt)
+					newGPUTargets[gc.ID] = GPUFanDirective{Mode: "manual", PWM: clampPWM(pwm, gc.MinPWM, gc.MaxPWM)}
+				}
+			}
+		default:
+			newGPUTargets[gc.ID] = GPUFanDirective{Mode: "auto", PWM: 0}
+		}
+	}
+	e.gpuTargets = newGPUTargets
 
 	var idCopy *IdentifyState
 	if e.identify != nil {
