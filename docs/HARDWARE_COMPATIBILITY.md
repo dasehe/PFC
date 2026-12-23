@@ -10,7 +10,7 @@ PFC relies on the Linux kernel's standard `hwmon` subsystem (`/sys/class/hwmon/`
 | AMD Ryzen CPUs | `k10temp`, `zenpower` | Package (`Tctl`/`Tdie`) and CCD temperatures |
 | Intel Core / Xeon CPUs | `coretemp` | Package and per-core temperatures |
 | ASUS / ASRock / MSI Super I/O | `nct6775`, `nct6798` | Multiple PWM channels (`pwm1..N`), `SYSTIN`, `CPUTIN` |
-| Gigabyte Super I/O | `it87` | May require `acpi_enforce_resources=lax` on some boards |
+| Gigabyte Super I/O | `it87` | Newer B550/X570 boards (e.g., IT8688E) may require `it87-dkms` or `acpi_enforce_resources=lax` |
 | Dell OptiPlex / Precision / PowerEdge | `dell_smm_hwmon` | Exposes `fan*` and `pwm*`; some BIOSes require EC unlock or `pwm1_enable=1` verification |
 | NVMe SSDs | `nvme` | Composite and controller temperatures |
 | Enterprise Servers (future) | `ipmitool` / IPMI | Optional backend for BMC-controlled server fans |
