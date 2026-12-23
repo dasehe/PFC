@@ -22,6 +22,8 @@ type VMSensor struct {
 type VMTelemetry struct {
 	VMName         string     `json:"vm_name"`
 	OS             string     `json:"os"`
+	Arch           string     `json:"arch,omitempty"`
+	Version        string     `json:"version,omitempty"`
 	DesiredProfile string     `json:"desired_profile,omitempty"`
 	Sensors        []VMSensor `json:"sensors"`
 	UpdatedAt      time.Time  `json:"updated_at"`
@@ -80,7 +82,7 @@ func New(cfg *config.Config, cfgPath string, hw *hwmon.Manager) *Engine {
 }
 
 // IngestTelemetry stores VM metrics with a TTL watchdog.
-func (e *Engine) IngestTelemetry(vmName, osName, desiredProfile string, ttl time.Duration, sensors []VMSensor, now time.Time) {
+func (e *Engine) IngestTelemetry(vmName, osName, arch, version, desiredProfile string, ttl time.Duration, sensors []VMSensor, now time.Time) {
 	if ttl <= 0 {
 		ttl = 10 * time.Second
 	}
@@ -89,6 +91,8 @@ func (e *Engine) IngestTelemetry(vmName, osName, desiredProfile string, ttl time
 	e.vms[vmName] = VMTelemetry{
 		VMName:         vmName,
 		OS:             osName,
+		Arch:           arch,
+		Version:        version,
 		DesiredProfile: desiredProfile,
 		Sensors:        sensors,
 		UpdatedAt:      now,

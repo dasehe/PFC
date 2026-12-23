@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/dasehe/pfc/internal/config"
@@ -15,20 +16,23 @@ import (
 )
 
 type Server struct {
-	eng     *engine.Engine
-	hw      *hwmon.Manager
-	mux     *http.ServeMux
-	version string
-	onExit  func()
+	eng          *engine.Engine
+	hw           *hwmon.Manager
+	mux          *http.ServeMux
+	version      string
+	onExit       func()
+	agentMu      sync.RWMutex
+	agentTargets map[string]*updater.ReleaseInfo // "os/arch" -> target release
 }
 
 func NewServer(eng *engine.Engine, hw *hwmon.Manager, webFS fs.FS, version string, onExit func()) *Server {
 	s := &Server{
-		eng:     eng,
-		hw:      hw,
-		mux:     http.NewServeMux(),
-		version: version,
-		onExit:  onExit,
+		eng:          eng,
+		hw:           hw,
+		mux:          http.NewServeMux(),
+		version:      version,
+		onExit:       onExit,
+		agentTargets: map[string]*updater.ReleaseInfo{},
 	}
 	s.routes(webFS)
 	return s
@@ -63,11 +67,39 @@ func (s *Server) routes(webFS fs.FS) {
 	s.mux.Handle("POST /api/v1/update", s.auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Channel string `json:"channel"`
+			Target  string `json:"target"` // "server", "agents", or "all" (default)
 		}
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		if body.Channel != "dev" {
 			body.Channel = "stable"
 		}
+		if body.Target == "" {
+			body.Target = "all"
+		}
+
+		updatedAgents := map[string]string{}
+		if body.Target == "agents" || body.Target == "all" {
+			vms := s.eng.Status().VMs
+			s.agentMu.Lock()
+			for _, vm := range vms {
+				arch := vm.Arch
+				if arch == "" {
+					arch = "amd64"
+				}
+				asset := updater.AssetName("pfc-agent", vm.OS, arch)
+				if rel, err := updater.CheckAsset(updater.DefaultRepo, body.Channel, asset); err == nil {
+					s.agentTargets[vm.OS+"/"+arch] = rel
+					updatedAgents[vm.VMName] = rel.TagName
+				}
+			}
+			s.agentMu.Unlock()
+		}
+
+		if body.Target == "agents" {
+			writeJSON(w, http.StatusOK, map[string]any{"agent_targets": updatedAgents, "restarting": false})
+			return
+		}
+
 		rel, err := updater.Check(updater.DefaultRepo, body.Channel)
 		if err != nil {
 			writeError(w, http.StatusBadGateway, err.Error())
@@ -77,7 +109,7 @@ func (s *Server) routes(webFS fs.FS) {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"updated_to": rel.TagName, "restarting": true})
+		writeJSON(w, http.StatusOK, map[string]any{"updated_to": rel.TagName, "agent_targets": updatedAgents, "restarting": true})
 		if s.onExit != nil {
 			go func() {
 				time.Sleep(500 * time.Millisecond)
@@ -152,6 +184,8 @@ func (s *Server) routes(webFS fs.FS) {
 		var body struct {
 			VMName         string            `json:"vm_name"`
 			OS             string            `json:"os"`
+			Arch           string            `json:"arch"`
+			Version        string            `json:"version"`
 			TTLSeconds     int               `json:"ttl_seconds"`
 			DesiredProfile string            `json:"desired_profile"`
 			Sensors        []engine.VMSensor `json:"sensors"`
@@ -165,8 +199,20 @@ func (s *Server) routes(webFS fs.FS) {
 			return
 		}
 		ttl := time.Duration(body.TTLSeconds) * time.Second
-		s.eng.IngestTelemetry(body.VMName, body.OS, body.DesiredProfile, ttl, body.Sensors, time.Now())
-		writeJSON(w, http.StatusOK, map[string]string{"status": "accepted"})
+		s.eng.IngestTelemetry(body.VMName, body.OS, body.Arch, body.Version, body.DesiredProfile, ttl, body.Sensors, time.Now())
+
+		resp := map[string]any{"status": "accepted"}
+		arch := body.Arch
+		if arch == "" {
+			arch = "amd64"
+		}
+		s.agentMu.RLock()
+		target := s.agentTargets[body.OS+"/"+arch]
+		s.agentMu.RUnlock()
+		if target != nil && target.TagName != "" && target.TagName != body.Version {
+			resp["update"] = target
+		}
+		writeJSON(w, http.StatusOK, resp)
 	})))
 
 	if webFS != nil {

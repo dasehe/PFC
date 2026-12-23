@@ -90,7 +90,7 @@
         <div id="discoveredFans"><span class="hint">Connect to discover hardware...</span></div>
       </div>
       <div class="card">
-        <h2>Server Updates</h2>
+        <h2>Updates (Server &amp; Agents)</h2>
         <div class="field">
           <span>Channel</span>
           <select id="updateChannel">
@@ -98,9 +98,17 @@
             <option value="stable">Stable (Releases)</option>
           </select>
         </div>
+        <div class="field">
+          <span>Target</span>
+          <select id="updateTarget">
+            <option value="all">Server + Agents</option>
+            <option value="server">Server Only</option>
+            <option value="agents">Agents Only</option>
+          </select>
+        </div>
         <div class="controls" style="margin-top:8px">
           <button onclick="checkUpdate()">Check</button>
-          <button class="primary" onclick="applyUpdate()">Update &amp; Restart</button>
+          <button class="primary" onclick="applyUpdate()">Update</button>
         </div>
         <div id="updateStatus" class="hint"></div>
       </div>
@@ -180,12 +188,18 @@
 
     async function applyUpdate() {
       const ch = document.getElementById('updateChannel').value;
+      const target = document.getElementById('updateTarget').value;
       const el = document.getElementById('updateStatus');
       el.textContent = 'Downloading & applying update...';
       try {
-        const res = await api('/api/v1/update', { method: 'POST', body: JSON.stringify({ channel: ch }) });
-        el.textContent = `Updated to ${res.updated_to}, restarting...`;
-        setTimeout(connect, 3500);
+        const res = await api('/api/v1/update', { method: 'POST', body: JSON.stringify({ channel: ch, target }) });
+        const agentCount = Object.keys(res.agent_targets || {}).length;
+        if (res.restarting) {
+          el.textContent = `Server -> ${res.updated_to} (restarting)${agentCount ? `, ${agentCount} agent(s) queued` : ''}`;
+          setTimeout(connect, 3500);
+        } else {
+          el.textContent = `Queued update for ${agentCount} connected agent(s).`;
+        }
       } catch (e) {
         el.textContent = 'Update failed: ' + e.message;
       }
@@ -251,8 +265,9 @@
       const vs = document.getElementById('vmSensors');
       const vms = Object.values(statusData.vms || {});
       vs.innerHTML = vms.map(vm => {
+        const meta = `<div class="sensor-row"><span><strong>${vm.vm_name}</strong> <small style="color:var(--muted)">(${vm.os}${vm.arch ? '/' + vm.arch : ''})</small></span><span class="pill ok">${vm.version || 'connected'}</span></div>`;
         const rows = (vm.sensors || []).map(s => `<div class="sensor-row"><span>${vm.vm_name} · ${s.label || s.id}</span><span class="sensor-temp">${s.temp_c.toFixed(1)} °C</span></div>`).join('');
-        return rows || `<div class="sensor-row"><span>${vm.vm_name} (${vm.os})</span><span class="pill ok">online</span></div>`;
+        return meta + rows;
       }).join('') || '<span class="hint">No active VM telemetry</span>';
 
       (statusData.fans || []).forEach(f => {

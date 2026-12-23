@@ -88,7 +88,7 @@ func TestEngineVMAssistedWithTTLFallbackAndFailSafe(t *testing.T) {
 	t0 := time.Now()
 
 	// VM reports 80C -> fan should target 90%
-	eng.IngestTelemetry("gaming", "windows", "", 5*time.Second, []VMSensor{{ID: "gpu_edge", TempC: 80}}, t0)
+	eng.IngestTelemetry("gaming", "windows", "amd64", "v0.1.0", "", 5*time.Second, []VMSensor{{ID: "gpu_edge", TempC: 80}}, t0)
 	eng.Step(t0)
 	if st := eng.Status(); st.Fans[0].TargetPWM != 90 {
 		t.Fatalf("expected 90%% from VM temp, got %d%%", st.Fans[0].TargetPWM)

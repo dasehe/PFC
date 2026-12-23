@@ -4,17 +4,48 @@ package telemetry
 
 import (
 	"encoding/json"
+	"os"
 	"os/exec"
 	"strconv"
 	"strings"
 )
 
-// CollectSensors gathers guest GPU and thermal zone temperatures on Windows
-// without external CGo dependencies.
+// CollectSensors gathers guest GPU and thermal temperatures on Windows
+// across AMD, NVIDIA, Intel, and LibreHardwareMonitor/OpenHardwareMonitor.
 func CollectSensors() []SensorReading {
 	var out []SensorReading
+	hasGPUEdge := false
 
-	// 1. Try LibreHardwareMonitor / OpenHardwareMonitor WMI if running.
+	// 1. Native AMD GPU temperature via atiadlxx.dll if present.
+	for _, s := range collectAMDGPUTemps() {
+		if s.ID == "gpu_edge" {
+			hasGPUEdge = true
+		}
+		out = append(out, s)
+	}
+
+	// 2. NVIDIA GPU temperature via nvidia-smi (PATH or default NVSMI install dir).
+	if nvCmd := findNvidiaSMI(); nvCmd != "" {
+		if cmdOut, err := exec.Command(nvCmd, "--query-gpu=temperature.gpu", "--format=csv,noheader,nounits").Output(); err == nil {
+			for i, line := range strings.Split(strings.TrimSpace(string(cmdOut)), "\n") {
+				if v, err := strconv.ParseFloat(strings.TrimSpace(line), 64); err == nil {
+					id := "nvidia_gpu" + strconv.Itoa(i)
+					if i == 0 && !hasGPUEdge {
+						id = "gpu_edge"
+						hasGPUEdge = true
+					}
+					out = append(out, SensorReading{
+						ID:    id,
+						Label: "NVIDIA GPU " + strconv.Itoa(i),
+						TempC: v,
+					})
+				}
+			}
+		}
+	}
+
+	// 3. LibreHardwareMonitor / OpenHardwareMonitor WMI (covers Intel Arc, motherboards, NVMe, etc.)
+	// or fallback to ACPI thermal zones.
 	psScript := `
 $res = @()
 foreach ($ns in @('root\LibreHardwareMonitor','root\OpenHardwareMonitor')) {
@@ -41,33 +72,39 @@ $res | ConvertTo-Json -Compress
 `
 	if raw, err := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command", psScript).Output(); err == nil {
 		trimmed := strings.TrimSpace(string(raw))
+		var list []SensorReading
 		if strings.HasPrefix(trimmed, "[") {
-			var list []SensorReading
-			if json.Unmarshal([]byte(trimmed), &list) == nil {
-				out = append(out, list...)
-			}
+			_ = json.Unmarshal([]byte(trimmed), &list)
 		} else if strings.HasPrefix(trimmed, "{") {
 			var single SensorReading
 			if json.Unmarshal([]byte(trimmed), &single) == nil {
-				out = append(out, single)
+				list = append(list, single)
 			}
+		}
+		for _, s := range list {
+			if !hasGPUEdge && strings.Contains(strings.ToLower(s.Label), "gpu") &&
+				(strings.Contains(strings.ToLower(s.Label), "core") || strings.Contains(strings.ToLower(s.Label), "edge")) {
+				s.ID = "gpu_edge"
+				hasGPUEdge = true
+			}
+			out = append(out, s)
 		}
 	}
 
-	// 2. Native AMD GPU temperature via atiadlxx.dll if present.
-	out = append(out, collectAMDGPUTemps()...)
-
-	// 3. Fallback / supplement with nvidia-smi if available.
-	if cmdOut, err := exec.Command("nvidia-smi", "--query-gpu=temperature.gpu", "--format=csv,noheader,nounits").Output(); err == nil {
-		for i, line := range strings.Split(strings.TrimSpace(string(cmdOut)), "\n") {
-			if v, err := strconv.ParseFloat(strings.TrimSpace(line), 64); err == nil {
-				out = append(out, SensorReading{
-					ID:    "nvidia_gpu" + strconv.Itoa(i),
-					Label: "NVIDIA GPU " + strconv.Itoa(i),
-					TempC: v,
-				})
-			}
-		}
-	}
 	return out
+}
+
+func findNvidiaSMI() string {
+	if p, err := exec.LookPath("nvidia-smi.exe"); err == nil {
+		return p
+	}
+	for _, candidate := range []string{
+		`C:\Program Files\NVIDIA Corporation\NVSMI\nvidia-smi.exe`,
+		`C:\Windows\System32\nvidia-smi.exe`,
+	} {
+		if _, err := os.Stat(candidate); err == nil {
+			return candidate
+		}
+	}
+	return ""
 }

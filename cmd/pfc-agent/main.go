@@ -16,7 +16,11 @@ import (
 	"time"
 
 	"github.com/dasehe/pfc/internal/telemetry"
+	"github.com/dasehe/pfc/internal/updater"
 )
+
+// Version is injected at build time via -ldflags "-X main.Version=...".
+var Version = "v0.0.0-dev"
 
 func defaultConfigPath() string {
 	if runtime.GOOS == "windows" {
@@ -26,6 +30,8 @@ func defaultConfigPath() string {
 }
 
 func main() {
+	updater.CleanupOld()
+
 	cfgPath := flag.String("config", defaultConfigPath(), "Path to agent JSON configuration")
 	serverURL := flag.String("server", "", "Override pfc-server URL")
 	token := flag.String("token", "", "Override Bearer auth token")
@@ -59,14 +65,16 @@ func main() {
 	}
 
 	client := &http.Client{Timeout: 4 * time.Second}
-	send := func() error {
+	send := func() (*updater.ReleaseInfo, error) {
 		if !cfg.Enabled {
-			return nil
+			return nil, nil
 		}
 		sensors := telemetry.CollectSensors()
 		payload := map[string]any{
 			"vm_name":         cfg.VMName,
 			"os":              runtime.GOOS,
+			"arch":            runtime.GOARCH,
+			"version":         Version,
 			"ttl_seconds":     cfg.TTLSeconds,
 			"desired_profile": cfg.DesiredProfile,
 			"sensors":         sensors,
@@ -75,7 +83,7 @@ func main() {
 		url := strings.TrimRight(cfg.ServerURL, "/") + "/api/v1/telemetry"
 		req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(body))
 		if err != nil {
-			return err
+			return nil, err
 		}
 		req.Header.Set("Content-Type", "application/json")
 		if cfg.AuthToken != "" {
@@ -83,17 +91,21 @@ func main() {
 		}
 		resp, err := client.Do(req)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		defer resp.Body.Close()
 		if resp.StatusCode >= 300 {
-			return fmt.Errorf("server returned %s", resp.Status)
+			return nil, fmt.Errorf("server returned %s", resp.Status)
 		}
-		return nil
+		var ack struct {
+			Update *updater.ReleaseInfo `json:"update"`
+		}
+		_ = json.NewDecoder(resp.Body).Decode(&ack)
+		return ack.Update, nil
 	}
 
 	if *once {
-		if err := send(); err != nil {
+		if _, err := send(); err != nil {
 			log.Fatalf("send telemetry: %v", err)
 		}
 		log.Println("telemetry sent successfully")
@@ -103,10 +115,27 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	log.Printf("pfc-agent started (vm=%s, os=%s, server=%s, enabled=%v)", cfg.VMName, runtime.GOOS, cfg.ServerURL, cfg.Enabled)
-	if err := send(); err != nil {
-		log.Printf("telemetry error: %v", err)
+	log.Printf("pfc-agent %s started (vm=%s, os=%s/%s, server=%s, enabled=%v)", Version, cfg.VMName, runtime.GOOS, runtime.GOARCH, cfg.ServerURL, cfg.Enabled)
+
+	handleTick := func() {
+		upd, err := send()
+		if err != nil {
+			log.Printf("telemetry error: %v", err)
+			return
+		}
+		if upd != nil && upd.TagName != "" && upd.TagName != Version {
+			log.Printf("applying agent update %s -> %s...", Version, upd.TagName)
+			if err := updater.Apply(upd); err != nil {
+				log.Printf("agent update failed: %v", err)
+				return
+			}
+			log.Printf("agent updated to %s, restarting...", upd.TagName)
+			updater.RestartSelf()
+			os.Exit(0)
+		}
 	}
+
+	handleTick()
 
 	ticker := time.NewTicker(time.Duration(cfg.IntervalS) * time.Second)
 	defer ticker.Stop()
@@ -116,9 +145,7 @@ func main() {
 			log.Println("pfc-agent stopping")
 			return
 		case <-ticker.C:
-			if err := send(); err != nil {
-				log.Printf("telemetry error: %v", err)
-			}
+			handleTick()
 		}
 	}
 }

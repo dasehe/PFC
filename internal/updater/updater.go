@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -19,6 +20,7 @@ type ReleaseInfo struct {
 	Prerelease bool   `json:"prerelease"`
 	HTMLURL    string `json:"html_url"`
 	AssetURL   string `json:"asset_url"`
+	AssetName  string `json:"asset_name,omitempty"`
 }
 
 type ghRelease struct {
@@ -32,8 +34,22 @@ type ghRelease struct {
 	} `json:"assets"`
 }
 
-// Check queries GitHub Releases for the latest release matching channel ("dev" or "stable").
+// AssetName returns the release asset filename for a binary ("pfc-server" or "pfc-agent").
+func AssetName(binary, goos, goarch string) string {
+	name := fmt.Sprintf("%s-%s-%s", binary, goos, goarch)
+	if goos == "windows" {
+		name += ".exe"
+	}
+	return name
+}
+
+// Check queries GitHub Releases for the latest pfc-server release matching channel ("dev" or "stable").
 func Check(repo, channel string) (*ReleaseInfo, error) {
+	return CheckAsset(repo, channel, AssetName("pfc-server", runtime.GOOS, runtime.GOARCH))
+}
+
+// CheckAsset queries GitHub Releases for a specific asset matching channel ("dev" or "stable").
+func CheckAsset(repo, channel, wantAsset string) (*ReleaseInfo, error) {
 	if repo == "" {
 		repo = DefaultRepo
 	}
@@ -60,7 +76,6 @@ func Check(repo, channel string) (*ReleaseInfo, error) {
 		return nil, err
 	}
 
-	wantAsset := fmt.Sprintf("pfc-server-%s-%s", runtime.GOOS, runtime.GOARCH)
 	for _, rel := range releases {
 		if rel.Draft {
 			continue
@@ -75,11 +90,19 @@ func Check(repo, channel string) (*ReleaseInfo, error) {
 					Prerelease: rel.Prerelease,
 					HTMLURL:    rel.HTMLURL,
 					AssetURL:   a.BrowserDownloadURL,
+					AssetName:  a.Name,
 				}, nil
 			}
 		}
 	}
 	return nil, fmt.Errorf("no %s release found with asset %s", channel, wantAsset)
+}
+
+// CleanupOld removes any leftover .old executable from a prior Windows self-update.
+func CleanupOld() {
+	if exePath, err := os.Executable(); err == nil {
+		_ = os.Remove(exePath + ".old")
+	}
 }
 
 // Apply downloads the release asset and atomically replaces the running executable.
@@ -126,19 +149,44 @@ func Apply(rel *ReleaseInfo) error {
 		return fmt.Errorf("downloaded binary unexpectedly small (%d bytes)", n)
 	}
 
-	// Verify ELF magic on Linux.
+	hdr := make([]byte, 4)
+	if rf, err := os.Open(tmpPath); err == nil {
+		_, _ = rf.Read(hdr)
+		_ = rf.Close()
+	}
+
 	if runtime.GOOS == "linux" {
-		hdr := make([]byte, 4)
-		rf, err := os.Open(tmpPath)
-		if err == nil {
-			_, _ = rf.Read(hdr)
-			_ = rf.Close()
-		}
 		if !strings.HasPrefix(string(hdr), "\x7fELF") {
 			_ = os.Remove(tmpPath)
 			return fmt.Errorf("downloaded file is not a valid ELF binary")
 		}
+		return os.Rename(tmpPath, exePath)
+	}
+
+	if runtime.GOOS == "windows" {
+		if !strings.HasPrefix(string(hdr), "MZ") {
+			_ = os.Remove(tmpPath)
+			return fmt.Errorf("downloaded file is not a valid PE executable")
+		}
+		oldPath := exePath + ".old"
+		_ = os.Remove(oldPath)
+		if err := os.Rename(exePath, oldPath); err != nil {
+			_ = os.Remove(tmpPath)
+			return fmt.Errorf("rename running exe: %w", err)
+		}
+		if err := os.Rename(tmpPath, exePath); err != nil {
+			_ = os.Rename(oldPath, exePath)
+			return fmt.Errorf("promote new exe: %w", err)
+		}
+		return nil
 	}
 
 	return os.Rename(tmpPath, exePath)
+}
+
+// RestartSelf triggers a background restart on Windows via Scheduled Task (or exits for systemd on Linux).
+func RestartSelf() {
+	if runtime.GOOS == "windows" {
+		_ = exec.Command("cmd", "/c", "ping -n 2 127.0.0.1 >nul & schtasks /run /tn PFC-Agent").Start()
+	}
 }
