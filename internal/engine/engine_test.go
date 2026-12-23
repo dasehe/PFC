@@ -1,0 +1,109 @@
+package engine
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/dasehe/pfc/internal/config"
+	"github.com/dasehe/pfc/internal/hwmon"
+)
+
+func TestInterpolateHysteresisAndRamp(t *testing.T) {
+	curve := config.CurveConfig{
+		HysteresisC:   3.0,
+		RampUpPctPerS: 20.0,
+		RampDnPctPerS: 5.0,
+		Points: []config.CurvePoint{
+			{TempC: 40, PWM: 30},
+			{TempC: 60, PWM: 70},
+		},
+	}
+
+	if got := interpolateCurve(curve.Points, 50); got != 50 {
+		t.Fatalf("expected midpoint 50, got %d", got)
+	}
+
+	st := &fanRuntimeState{}
+	// Initial step at 60C -> 70%
+	if got := evalCurveWithSmoothing(curve, 60, st, 1.0); got != 70 {
+		t.Fatalf("expected initial 70, got %d", got)
+	}
+	// Temp drops only 1.5C (< 3C hysteresis) -> holds 70%
+	if got := evalCurveWithSmoothing(curve, 58.5, st, 1.0); got != 70 {
+		t.Fatalf("expected hysteresis hold 70, got %d", got)
+	}
+	// Temp drops 20C to 40C (target 30%) -> ramp down limited to 5%/s -> 65%
+	if got := evalCurveWithSmoothing(curve, 40, st, 1.0); got != 65 {
+		t.Fatalf("expected ramp-down 65, got %d", got)
+	}
+}
+
+func TestEngineVMAssistedWithTTLFallbackAndFailSafe(t *testing.T) {
+	tmp := t.TempDir()
+	hw0 := filepath.Join(tmp, "hwmon0")
+	if err := os.MkdirAll(hw0, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(hw0, "name"), []byte("nct6798\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(hw0, "temp1_input"), []byte("40000\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(hw0, "fan1_input"), []byte("1000\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(hw0, "pwm1"), []byte("64\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(hw0, "pwm1_enable"), []byte("2\n"), 0o644)
+
+	cfg := config.DefaultConfig()
+	cfg.Mode = config.ModeVMAssisted
+	cfg.CriticalTempC = 85
+	cfg.Fans = []config.FanConfig{
+		{
+			ID:         "case1",
+			Name:       "Case 1",
+			Driver:     "nct6798",
+			DevicePath: "hwmon0",
+			PWMChannel: 1,
+			FanChannel: 1,
+			MinPWM:     20,
+			MaxPWM:     100,
+			CurveID:    "mix",
+			Enabled:    true,
+		},
+	}
+	cfg.Curves = []config.CurveConfig{
+		{
+			ID:          "mix",
+			CombineMode: "max",
+			Sources: []config.SensorRef{
+				{Source: "host", SensorID: "nct6798:hwmon0:temp1"},
+				{Source: "vm:gaming", SensorID: "gpu_edge"},
+			},
+			Points: []config.CurvePoint{
+				{TempC: 40, PWM: 30},
+				{TempC: 80, PWM: 90},
+			},
+		},
+	}
+
+	eng := New(cfg, filepath.Join(tmp, "config.json"), hwmon.NewManager(tmp))
+	t0 := time.Now()
+
+	// VM reports 80C -> fan should target 90%
+	eng.IngestTelemetry("gaming", "windows", "", 5*time.Second, []VMSensor{{ID: "gpu_edge", TempC: 80}}, t0)
+	eng.Step(t0)
+	if st := eng.Status(); st.Fans[0].TargetPWM != 90 {
+		t.Fatalf("expected 90%% from VM temp, got %d%%", st.Fans[0].TargetPWM)
+	}
+
+	// After TTL expires, falls back to host 40C -> 30%
+	eng.Step(t0.Add(6 * time.Second))
+	if st := eng.Status(); st.Fans[0].TargetPWM != 30 || len(st.VMs) != 0 {
+		t.Fatalf("expected fallback to 30%% and 0 VMs, got %d%% (vms=%d)", st.Fans[0].TargetPWM, len(st.VMs))
+	}
+
+	// Critical temp fail-safe -> 100%
+	_ = os.WriteFile(filepath.Join(hw0, "temp1_input"), []byte("88000\n"), 0o644)
+	eng.Step(t0.Add(7 * time.Second))
+	if st := eng.Status(); !st.FailSafe || st.Fans[0].TargetPWM != 100 {
+		t.Fatalf("expected fail-safe 100%%, got failSafe=%v pwm=%d", st.FailSafe, st.Fans[0].TargetPWM)
+	}
+}

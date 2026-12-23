@@ -1,0 +1,401 @@
+package engine
+
+import (
+	"fmt"
+	"math"
+	"sort"
+	"sync"
+	"time"
+
+	"github.com/dasehe/pfc/internal/config"
+	"github.com/dasehe/pfc/internal/hwmon"
+)
+
+// VMSensor represents a single temperature metric reported by a VM agent.
+type VMSensor struct {
+	ID    string  `json:"id"`
+	Label string  `json:"label"`
+	TempC float64 `json:"temp_c"`
+}
+
+// VMTelemetry represents the latest heartbeat from a VM agent.
+type VMTelemetry struct {
+	VMName         string     `json:"vm_name"`
+	OS             string     `json:"os"`
+	DesiredProfile string     `json:"desired_profile,omitempty"`
+	Sensors        []VMSensor `json:"sensors"`
+	UpdatedAt      time.Time  `json:"updated_at"`
+	ExpiresAt      time.Time  `json:"expires_at"`
+}
+
+type fanRuntimeState struct {
+	lastTargetPWM float64
+	lastTempC     float64
+	currentPWM    int
+	hasState      bool
+}
+
+// FanStatus summarizes live state for a configured fan.
+type FanStatus struct {
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	RPM        int    `json:"rpm"`
+	TargetPWM  int    `json:"target_pwm"`
+	CurveID    string `json:"curve_id"`
+	LastError  string `json:"last_error,omitempty"`
+}
+
+// StatusSnapshot is returned by GET /api/v1/status.
+type StatusSnapshot struct {
+	Mode          config.Mode            `json:"mode"`
+	ActiveProfile string                 `json:"active_profile"`
+	FailSafe      bool                   `json:"fail_safe"`
+	Temps         []hwmon.TempSensor     `json:"temps"`
+	Fans          []FanStatus            `json:"fans"`
+	VMs           map[string]VMTelemetry `json:"vms"`
+	UpdatedAt     time.Time              `json:"updated_at"`
+}
+
+// Engine executes fan curves, hysteresis, ramp smoothing, and VM TTL watchdog.
+type Engine struct {
+	mu         sync.RWMutex
+	cfg        *config.Config
+	cfgPath    string
+	hw         *hwmon.Manager
+	vms        map[string]VMTelemetry
+	fanState   map[string]*fanRuntimeState
+	lastSnap   *hwmon.Snapshot
+	lastStatus StatusSnapshot
+	lastStep   time.Time
+}
+
+func New(cfg *config.Config, cfgPath string, hw *hwmon.Manager) *Engine {
+	return &Engine{
+		cfg:      cfg,
+		cfgPath:  cfgPath,
+		hw:       hw,
+		vms:      map[string]VMTelemetry{},
+		fanState: map[string]*fanRuntimeState{},
+	}
+}
+
+// IngestTelemetry stores VM metrics with a TTL watchdog.
+func (e *Engine) IngestTelemetry(vmName, osName, desiredProfile string, ttl time.Duration, sensors []VMSensor, now time.Time) {
+	if ttl <= 0 {
+		ttl = 10 * time.Second
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.vms[vmName] = VMTelemetry{
+		VMName:         vmName,
+		OS:             osName,
+		DesiredProfile: desiredProfile,
+		Sensors:        sensors,
+		UpdatedAt:      now,
+		ExpiresAt:      now.Add(ttl),
+	}
+}
+
+// SetMode changes the active operating mode and persists it.
+func (e *Engine) SetMode(mode config.Mode) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.cfg.Mode = mode
+	if mode == config.ModeBIOS {
+		for _, f := range e.cfg.Fans {
+			_ = e.hw.RestoreBIOS(f.Driver, f.DevicePath, f.PWMChannel)
+		}
+	}
+	return config.Save(e.cfgPath, e.cfg)
+}
+
+// ActivateProfile switches mode and fan->curve mappings to a named profile.
+func (e *Engine) ActivateProfile(profileID string) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, p := range e.cfg.Profiles {
+		if p.ID == profileID {
+			e.cfg.ActiveProfile = p.ID
+			e.cfg.Mode = p.Mode
+			for i := range e.cfg.Fans {
+				if cid, ok := p.FanCurves[e.cfg.Fans[i].ID]; ok {
+					e.cfg.Fans[i].CurveID = cid
+				}
+			}
+			return config.Save(e.cfgPath, e.cfg)
+		}
+	}
+	return fmt.Errorf("profile %q not found", profileID)
+}
+
+// UpdateConfig replaces the running config and persists it.
+func (e *Engine) UpdateConfig(next *config.Config) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if next.Server.AuthToken == "" {
+		next.Server.AuthToken = e.cfg.Server.AuthToken
+	}
+	e.cfg = next
+	return config.Save(e.cfgPath, e.cfg)
+}
+
+func (e *Engine) Config() config.Config {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return *e.cfg
+}
+
+func (e *Engine) Status() StatusSnapshot {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.lastStatus
+}
+
+// Step runs one control loop iteration.
+func (e *Engine) Step(now time.Time) {
+	snap, err := e.hw.Discover()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
+	dt := 1.0
+	if !e.lastStep.IsZero() {
+		dt = now.Sub(e.lastStep).Seconds()
+		if dt <= 0 {
+			dt = 0.1
+		}
+	}
+	e.lastStep = now
+
+	if err == nil {
+		e.lastSnap = snap
+	} else if e.lastSnap == nil {
+		e.lastSnap = &hwmon.Snapshot{}
+	}
+
+	// Prune expired VM telemetry.
+	activeVMs := map[string]VMTelemetry{}
+	for name, vm := range e.vms {
+		if now.Before(vm.ExpiresAt) {
+			activeVMs[name] = vm
+		}
+	}
+	e.vms = activeVMs
+
+	hostTemps := map[string]float64{}
+	maxTemp := 0.0
+	for _, t := range e.lastSnap.Temps {
+		hostTemps[t.ID] = t.TempC
+		if t.TempC > maxTemp {
+			maxTemp = t.TempC
+		}
+	}
+	if e.cfg.Mode == config.ModeVMAssisted {
+		for _, vm := range activeVMs {
+			for _, s := range vm.Sensors {
+				if s.TempC > maxTemp {
+					maxTemp = s.TempC
+				}
+			}
+		}
+	}
+
+	failSafe := maxTemp >= e.cfg.CriticalTempC
+
+	rpmByFanID := map[string]int{}
+	for _, f := range e.lastSnap.Fans {
+		rpmByFanID[fmt.Sprintf("%s:%s:%d", f.Driver, f.DevicePath, f.PWMChannel)] = f.RPM
+	}
+
+	curvesByID := map[string]config.CurveConfig{}
+	for _, c := range e.cfg.Curves {
+		curvesByID[c.ID] = c
+	}
+
+	statuses := make([]FanStatus, 0, len(e.cfg.Fans))
+	for _, fan := range e.cfg.Fans {
+		fs := FanStatus{
+			ID:      fan.ID,
+			Name:    fan.Name,
+			RPM:     rpmByFanID[fmt.Sprintf("%s:%s:%d", fan.Driver, fan.DevicePath, fan.PWMChannel)],
+			CurveID: fan.CurveID,
+		}
+		if !fan.Enabled {
+			statuses = append(statuses, fs)
+			continue
+		}
+
+		if e.cfg.Mode == config.ModeBIOS && !failSafe {
+			if err := e.hw.RestoreBIOS(fan.Driver, fan.DevicePath, fan.PWMChannel); err != nil {
+				fs.LastError = err.Error()
+			}
+			statuses = append(statuses, fs)
+			continue
+		}
+
+		targetPWM := fan.MinPWM
+		if failSafe {
+			targetPWM = 100
+		} else if e.cfg.Mode == config.ModeManual {
+			targetPWM = clampPWM(fan.ManualPWM, fan.MinPWM, fan.MaxPWM)
+		} else if curve, ok := curvesByID[fan.CurveID]; ok {
+			tempC, hasTemp := resolveCurveTemp(curve, hostTemps, activeVMs, e.cfg.Mode == config.ModeVMAssisted)
+			if hasTemp {
+				st := e.fanState[fan.ID]
+				if st == nil {
+					st = &fanRuntimeState{}
+					e.fanState[fan.ID] = st
+				}
+				targetPWM = evalCurveWithSmoothing(curve, tempC, st, dt)
+				targetPWM = clampPWM(targetPWM, fan.MinPWM, fan.MaxPWM)
+			}
+		}
+
+		fs.TargetPWM = targetPWM
+		if err := e.hw.SetPWMPercent(fan.Driver, fan.DevicePath, fan.PWMChannel, targetPWM); err != nil {
+			fs.LastError = err.Error()
+		}
+		statuses = append(statuses, fs)
+	}
+
+	e.lastStatus = StatusSnapshot{
+		Mode:          e.cfg.Mode,
+		ActiveProfile: e.cfg.ActiveProfile,
+		FailSafe:      failSafe,
+		Temps:         e.lastSnap.Temps,
+		Fans:          statuses,
+		VMs:           activeVMs,
+		UpdatedAt:     now,
+	}
+}
+
+// Shutdown restores BIOS control on all configured fans.
+func (e *Engine) Shutdown() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, f := range e.cfg.Fans {
+		if f.Enabled {
+			_ = e.hw.RestoreBIOS(f.Driver, f.DevicePath, f.PWMChannel)
+		}
+	}
+}
+
+func resolveCurveTemp(curve config.CurveConfig, hostTemps map[string]float64, vms map[string]VMTelemetry, allowVM bool) (float64, bool) {
+	var vals []float64
+	for _, src := range curve.Sources {
+		if src.Source == "host" {
+			if v, ok := hostTemps[src.SensorID]; ok {
+				vals = append(vals, v)
+			}
+		} else if allowVM && len(src.Source) > 3 && src.Source[:3] == "vm:" {
+			vmName := src.Source[3:]
+			if vm, ok := vms[vmName]; ok {
+				for _, s := range vm.Sensors {
+					if s.ID == src.SensorID {
+						vals = append(vals, s.TempC)
+					}
+				}
+			}
+		}
+	}
+	if len(vals) == 0 {
+		return 0, false
+	}
+	if curve.CombineMode == "avg" {
+		sum := 0.0
+		for _, v := range vals {
+			sum += v
+		}
+		return sum / float64(len(vals)), true
+	}
+	m := vals[0]
+	for _, v := range vals[1:] {
+		if v > m {
+			m = v
+		}
+	}
+	return m, true
+}
+
+func evalCurveWithSmoothing(curve config.CurveConfig, tempC float64, st *fanRuntimeState, dt float64) int {
+	rawTarget := float64(interpolateCurve(curve.Points, tempC))
+
+	if !st.hasState {
+		st.hasState = true
+		st.lastTempC = tempC
+		st.lastTargetPWM = rawTarget
+		st.currentPWM = int(math.Round(rawTarget))
+		return st.currentPWM
+	}
+
+	// Hysteresis: only lower target if temp dropped by at least HysteresisC.
+	if rawTarget < st.lastTargetPWM && (st.lastTempC-tempC) < curve.HysteresisC {
+		rawTarget = st.lastTargetPWM
+	} else {
+		st.lastTempC = tempC
+		st.lastTargetPWM = rawTarget
+	}
+
+	// Ramp-up / ramp-down rate limiting.
+	cur := float64(st.currentPWM)
+	diff := rawTarget - cur
+	if diff > 0 && curve.RampUpPctPerS > 0 {
+		maxStep := curve.RampUpPctPerS * dt
+		if diff > maxStep {
+			cur += maxStep
+		} else {
+			cur = rawTarget
+		}
+	} else if diff < 0 && curve.RampDnPctPerS > 0 {
+		maxStep := curve.RampDnPctPerS * dt
+		if -diff > maxStep {
+			cur -= maxStep
+		} else {
+			cur = rawTarget
+		}
+	} else {
+		cur = rawTarget
+	}
+
+	st.currentPWM = int(math.Round(cur))
+	return st.currentPWM
+}
+
+func interpolateCurve(points []config.CurvePoint, tempC float64) int {
+	if len(points) == 0 {
+		return 50
+	}
+	sorted := make([]config.CurvePoint, len(points))
+	copy(sorted, points)
+	sort.Slice(sorted, func(i, j int) bool { return sorted[i].TempC < sorted[j].TempC })
+
+	if tempC <= sorted[0].TempC {
+		return sorted[0].PWM
+	}
+	if tempC >= sorted[len(sorted)-1].TempC {
+		return sorted[len(sorted)-1].PWM
+	}
+	for i := 1; i < len(sorted); i++ {
+		if tempC <= sorted[i].TempC {
+			p0, p1 := sorted[i-1], sorted[i]
+			if p1.TempC == p0.TempC {
+				return p1.PWM
+			}
+			ratio := (tempC - p0.TempC) / (p1.TempC - p0.TempC)
+			return int(math.Round(float64(p0.PWM) + ratio*float64(p1.PWM-p0.PWM)))
+		}
+	}
+	return sorted[len(sorted)-1].PWM
+}
+
+func clampPWM(v, minV, maxV int) int {
+	if maxV <= 0 {
+		maxV = 100
+	}
+	if v < minV {
+		return minV
+	}
+	if v > maxV {
+		return maxV
+	}
+	return v
+}
