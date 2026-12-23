@@ -380,7 +380,12 @@ func (s *Server) routes(webFS fs.FS) {
 	})))
 
 	if webFS != nil {
-		s.mux.Handle("/", http.FileServer(http.FS(webFS)))
+		fsHandler := http.FileServer(http.FS(webFS))
+		s.mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate")
+			w.Header().Set("Pragma", "no-cache")
+			fsHandler.ServeHTTP(w, r)
+		})
 	}
 }
 

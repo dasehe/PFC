@@ -1038,8 +1038,16 @@
         const res = await api('/api/v1/update', { method: 'POST', body: JSON.stringify({ channel: ch, target }) });
         const agentCount = Object.keys(res.agent_targets || {}).length;
         if (res.restarting) {
-          el.textContent = `Server -> ${res.updated_to} (restarting)${agentCount ? `, ${agentCount} agent(s) queued` : ''}`;
-          setTimeout(connect, 3500);
+          el.textContent = `Server -> ${res.updated_to} (restarting, page will reload)...${agentCount ? ` · ${agentCount} agent(s) queued` : ''}`;
+          const waitOnline = setInterval(async () => {
+            try {
+              const h = await fetch('/api/v1/health?_=' + Date.now(), { cache: 'no-store' });
+              if (h.ok) {
+                clearInterval(waitOnline);
+                window.location.replace(window.location.pathname + '?v=' + Date.now());
+              }
+            } catch {}
+          }, 700);
         } else {
           el.textContent = `Queued update for ${agentCount} connected agent(s).`;
         }
