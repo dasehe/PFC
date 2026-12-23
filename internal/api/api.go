@@ -180,6 +180,33 @@ func (s *Server) routes(webFS fs.FS) {
 		writeJSON(w, http.StatusOK, map[string]string{"active_profile": id})
 	})))
 
+	s.mux.Handle("POST /api/v1/fans/identify", s.auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Driver     string `json:"driver"`
+			DevicePath string `json:"device_path"`
+			PWMChannel int    `json:"pwm_channel"`
+			TestPWM    int    `json:"test_pwm"`
+			DurationS  int    `json:"duration_s"`
+			Stop       bool   `json:"stop"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if body.Stop {
+			s.eng.StopIdentify()
+			writeJSON(w, http.StatusOK, map[string]string{"status": "stopped"})
+			return
+		}
+		if body.Driver == "" || body.PWMChannel <= 0 {
+			writeError(w, http.StatusBadRequest, "driver and pwm_channel are required")
+			return
+		}
+		dur := time.Duration(body.DurationS) * time.Second
+		s.eng.StartIdentify(body.Driver, body.DevicePath, body.PWMChannel, body.TestPWM, dur, time.Now())
+		writeJSON(w, http.StatusOK, s.eng.Status().Identify)
+	})))
+
 	s.mux.Handle("POST /api/v1/telemetry", s.auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			VMName         string            `json:"vm_name"`

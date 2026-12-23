@@ -107,3 +107,33 @@ func TestEngineVMAssistedWithTTLFallbackAndFailSafe(t *testing.T) {
 		t.Fatalf("expected fail-safe 100%%, got failSafe=%v pwm=%d", st.FailSafe, st.Fans[0].TargetPWM)
 	}
 }
+
+func TestIdentifyPulseAndExpiry(t *testing.T) {
+	tmp := t.TempDir()
+	hw0 := filepath.Join(tmp, "hwmon0")
+	_ = os.MkdirAll(hw0, 0o755)
+	_ = os.WriteFile(filepath.Join(hw0, "name"), []byte("nct6798\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(hw0, "temp1_input"), []byte("40000\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(hw0, "fan1_input"), []byte("1200\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(hw0, "pwm1"), []byte("64\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(hw0, "pwm1_enable"), []byte("2\n"), 0o644)
+
+	cfg := config.DefaultConfig()
+	cfg.Mode = config.ModeHost
+	cfg.Fans = []config.FanConfig{{
+		ID: "f1", Name: "Fan 1", Driver: "nct6798", DevicePath: "hwmon0",
+		PWMChannel: 1, FanChannel: 1, MinPWM: 25, MaxPWM: 100, Enabled: true,
+	}}
+	eng := New(cfg, filepath.Join(tmp, "config.json"), hwmon.NewManager(tmp))
+	t0 := time.Now()
+	eng.Step(t0)
+
+	eng.StartIdentify("nct6798", "hwmon0", 1, 95, 5*time.Second, t0)
+	if st := eng.Status(); st.Identify == nil || st.Fans[0].TargetPWM != 95 {
+		t.Fatalf("expected identify 95%%, got %+v", st)
+	}
+	eng.Step(t0.Add(6 * time.Second))
+	if st := eng.Status(); st.Identify != nil || st.Fans[0].TargetPWM != 25 {
+		t.Fatalf("expected identify expired and restored to 25%%, got %+v", st)
+	}
+}

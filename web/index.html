@@ -86,7 +86,11 @@
         <div id="vmSensors"><span class="hint">No active VM telemetry</span></div>
       </div>
       <div class="card">
-        <h2>Discovered PWM Channels</h2>
+        <h2>
+          <span>Discovered PWM Channels</span>
+          <button class="primary" onclick="startWizard()" style="font-size:0.75rem;padding:4px 8px">Auto-Identify All</button>
+        </h2>
+        <div id="identifyBox" class="card" style="display:none;background:#0d1117;border-color:var(--accent);margin-bottom:10px"></div>
         <div id="discoveredFans"><span class="hint">Connect to discover hardware...</span></div>
       </div>
       <div class="card">
@@ -143,6 +147,7 @@
     const tokenEl = document.getElementById('token');
     tokenEl.value = localStorage.getItem('pfc_token') || '';
     let cfg = null, hw = null, statusData = null, pollTimer = null;
+    let wizard = null;
 
     async function api(path, opts = {}) {
       const tok = tokenEl.value.trim();
@@ -278,17 +283,110 @@
         if (pwmEl) pwmEl.textContent = f.target_pwm + '%';
         if (barEl) barEl.style.width = f.target_pwm + '%';
       });
+      renderIdentifyBox();
     }
 
     function renderDiscovered() {
       const el = document.getElementById('discoveredFans');
       el.innerHTML = (hw?.fans || []).map(f => {
-        const exists = cfg.fans.some(cf => cf.driver === f.driver && cf.device_path === f.device_path && cf.pwm_channel === f.pwm_channel);
-        return `<div class="sensor-row">
-          <span>${f.label} <small style="color:var(--muted)">(pwm${f.pwm_channel})</small></span>
-          ${f.pwm_channel > 0 && !exists ? `<button onclick='addFan(${JSON.stringify(f)})'>+ Add</button>` : `<span class="pill">${exists ? 'Added' : 'RPM only'}</span>`}
+        const existing = cfg.fans.find(cf => cf.driver === f.driver && cf.device_path === f.device_path && cf.pwm_channel === f.pwm_channel);
+        return `<div class="sensor-row" style="align-items:center;gap:6px">
+          <span>${existing ? existing.name : f.label} <small style="color:var(--muted)">(pwm${f.pwm_channel} · ${f.rpm} RPM)</small></span>
+          <span style="display:flex;gap:4px">
+            ${f.pwm_channel > 0 ? `<button onclick='identifyOne(${JSON.stringify(f)})' style="padding:3px 7px;font-size:0.75rem">Test</button>` : ''}
+            ${f.pwm_channel > 0 && !existing ? `<button onclick='addFan(${JSON.stringify(f)})' style="padding:3px 7px;font-size:0.75rem">+ Add</button>` : `<span class="pill">${existing ? 'Added' : 'RPM only'}</span>`}
+          </span>
         </div>`;
       }).join('') || '<span class="hint">None</span>';
+    }
+
+    async function identifyOne(f) {
+      wizard = null;
+      await api('/api/v1/fans/identify', {
+        method: 'POST',
+        body: JSON.stringify({ driver: f.driver, device_path: f.device_path, pwm_channel: f.pwm_channel, test_pwm: 90, duration_s: 10 })
+      });
+      await pollStatus();
+    }
+
+    async function stopIdentify() {
+      wizard = null;
+      await api('/api/v1/fans/identify', { method: 'POST', body: JSON.stringify({ stop: true }) });
+      await pollStatus();
+    }
+
+    async function startWizard() {
+      const list = (hw?.fans || []).filter(f => f.pwm_channel > 0);
+      if (!list.length) return;
+      wizard = { list, idx: 0 };
+      await runWizardStep();
+    }
+
+    async function runWizardStep() {
+      if (!wizard || wizard.idx >= wizard.list.length) {
+        await stopIdentify();
+        return;
+      }
+      const f = wizard.list[wizard.idx];
+      await api('/api/v1/fans/identify', {
+        method: 'POST',
+        body: JSON.stringify({ driver: f.driver, device_path: f.device_path, pwm_channel: f.pwm_channel, test_pwm: 95, duration_s: 20 })
+      });
+      await pollStatus();
+    }
+
+    async function saveWizardAlias() {
+      const id = statusData?.identify;
+      if (!id) return;
+      const alias = document.getElementById('wizAlias')?.value?.trim();
+      if (alias) {
+        let existing = cfg.fans.find(cf => cf.driver === id.driver && cf.device_path === id.device_path && cf.pwm_channel === id.pwm_channel);
+        if (!existing) {
+          existing = {
+            id: `${id.driver}-pwm${id.pwm_channel}`, name: alias, driver: id.driver, device_path: id.device_path,
+            pwm_channel: id.pwm_channel, fan_channel: id.pwm_channel, min_pwm: 25, max_pwm: 100,
+            curve_id: cfg.curves[0]?.id || '', manual_pwm: 50, enabled: true
+          };
+          cfg.fans.push(existing);
+        } else {
+          existing.name = alias;
+        }
+        await saveConfig();
+        renderAll();
+      }
+      if (wizard) {
+        wizard.idx++;
+        await runWizardStep();
+      } else {
+        await stopIdentify();
+      }
+    }
+
+    function renderIdentifyBox() {
+      const box = document.getElementById('identifyBox');
+      const id = statusData?.identify;
+      if (!id || !id.active) {
+        box.style.display = 'none';
+        return;
+      }
+      const existing = cfg.fans.find(cf => cf.driver === id.driver && cf.device_path === id.device_path && cf.pwm_channel === id.pwm_channel);
+      const delta = id.current_rpm - id.baseline_rpm;
+      const noFan = id.baseline_rpm === 0 && id.current_rpm === 0;
+      const stepLabel = wizard ? `Step ${wizard.idx + 1}/${wizard.list.length} · ` : '';
+      box.style.display = 'block';
+      box.innerHTML = `
+        <div style="font-size:0.85rem;font-weight:700;margin-bottom:4px">${stepLabel}Testing ${id.driver} pwm${id.pwm_channel} @ ${id.test_pwm}%</div>
+        <div class="hint" style="margin-bottom:8px">
+          RPM: <strong>${id.baseline_rpm}</strong> → <strong>${id.current_rpm}</strong> (${delta >= 0 ? '+' : ''}${delta} RPM)
+          ${noFan ? ' · <span style="color:var(--amber)">0 RPM (no fan / unconnected)</span>' : ''}
+        </div>
+        <div class="controls">
+          <input id="wizAlias" placeholder="Friendly name (e.g. Front Intake)" value="${existing ? existing.name : ''}" style="flex:1;min-width:140px" />
+          <button class="save" onclick="saveWizardAlias()">${wizard ? 'Save & Next' : 'Save Alias'}</button>
+          ${wizard ? `<button onclick="wizard.idx++;runWizardStep()">Skip</button>` : ''}
+          <button class="danger" onclick="stopIdentify()">Stop</button>
+        </div>
+      `;
     }
 
     function addFan(f) {

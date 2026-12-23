@@ -47,11 +47,24 @@ type FanStatus struct {
 	LastError  string `json:"last_error,omitempty"`
 }
 
+// IdentifyState tracks an active single-fan identification pulse.
+type IdentifyState struct {
+	Active      bool      `json:"active"`
+	Driver      string    `json:"driver"`
+	DevicePath  string    `json:"device_path"`
+	PWMChannel  int       `json:"pwm_channel"`
+	TestPWM     int       `json:"test_pwm"`
+	BaselineRPM int       `json:"baseline_rpm"`
+	CurrentRPM  int       `json:"current_rpm"`
+	ExpiresAt   time.Time `json:"expires_at"`
+}
+
 // StatusSnapshot is returned by GET /api/v1/status.
 type StatusSnapshot struct {
 	Mode          config.Mode            `json:"mode"`
 	ActiveProfile string                 `json:"active_profile"`
 	FailSafe      bool                   `json:"fail_safe"`
+	Identify      *IdentifyState         `json:"identify,omitempty"`
 	Temps         []hwmon.TempSensor     `json:"temps"`
 	Fans          []FanStatus            `json:"fans"`
 	VMs           map[string]VMTelemetry `json:"vms"`
@@ -66,6 +79,7 @@ type Engine struct {
 	hw         *hwmon.Manager
 	vms        map[string]VMTelemetry
 	fanState   map[string]*fanRuntimeState
+	identify   *IdentifyState
 	lastSnap   *hwmon.Snapshot
 	lastStatus StatusSnapshot
 	lastStep   time.Time
@@ -155,6 +169,62 @@ func (e *Engine) Status() StatusSnapshot {
 	return e.lastStatus
 }
 
+// StartIdentify pulses a single PWM channel at testPWM for duration while keeping other fans quiet.
+func (e *Engine) StartIdentify(driver, devPath string, pwmChannel, testPWM int, duration time.Duration, now time.Time) {
+	if duration <= 0 {
+		duration = 10 * time.Second
+	}
+	if testPWM < 0 {
+		testPWM = 0
+	}
+	if testPWM > 100 {
+		testPWM = 100
+	}
+	e.mu.Lock()
+	baseRPM := 0
+	if e.lastSnap != nil {
+		for _, f := range e.lastSnap.Fans {
+			if f.Driver == driver && f.DevicePath == devPath && f.PWMChannel == pwmChannel {
+				baseRPM = f.RPM
+				break
+			}
+		}
+	}
+	e.identify = &IdentifyState{
+		Active:      true,
+		Driver:      driver,
+		DevicePath:  devPath,
+		PWMChannel:  pwmChannel,
+		TestPWM:     testPWM,
+		BaselineRPM: baseRPM,
+		CurrentRPM:  baseRPM,
+		ExpiresAt:   now.Add(duration),
+	}
+	e.mu.Unlock()
+	e.Step(now)
+}
+
+// StopIdentify cancels any active fan identification pulse.
+func (e *Engine) StopIdentify() {
+	e.mu.Lock()
+	prev := e.identify
+	e.identify = nil
+	if prev != nil && !e.isConfiguredFanLocked(prev.Driver, prev.DevicePath, prev.PWMChannel) {
+		_ = e.hw.RestoreBIOS(prev.Driver, prev.DevicePath, prev.PWMChannel)
+	}
+	e.mu.Unlock()
+	e.Step(time.Now())
+}
+
+func (e *Engine) isConfiguredFanLocked(driver, devPath string, pwmCh int) bool {
+	for _, f := range e.cfg.Fans {
+		if f.Enabled && f.Driver == driver && f.DevicePath == devPath && f.PWMChannel == pwmCh {
+			return true
+		}
+	}
+	return false
+}
+
 // Step runs one control loop iteration.
 func (e *Engine) Step(now time.Time) {
 	snap, err := e.hw.Discover()
@@ -224,9 +294,20 @@ func (e *Engine) Step(now time.Time) {
 
 	failSafe := maxTemp >= e.cfg.CriticalTempC
 
+	if e.identify != nil && (!now.Before(e.identify.ExpiresAt) || failSafe) {
+		prev := e.identify
+		e.identify = nil
+		if !e.isConfiguredFanLocked(prev.Driver, prev.DevicePath, prev.PWMChannel) {
+			_ = e.hw.RestoreBIOS(prev.Driver, prev.DevicePath, prev.PWMChannel)
+		}
+	}
+
 	rpmByFanID := map[string]int{}
 	for _, f := range e.lastSnap.Fans {
 		rpmByFanID[fmt.Sprintf("%s:%s:%d", f.Driver, f.DevicePath, f.PWMChannel)] = f.RPM
+		if e.identify != nil && f.Driver == e.identify.Driver && f.DevicePath == e.identify.DevicePath && f.PWMChannel == e.identify.PWMChannel {
+			e.identify.CurrentRPM = f.RPM
+		}
 	}
 
 	statuses := make([]FanStatus, 0, len(e.cfg.Fans))
@@ -238,6 +319,24 @@ func (e *Engine) Step(now time.Time) {
 			CurveID: fan.CurveID,
 		}
 		if !fan.Enabled {
+			statuses = append(statuses, fs)
+			continue
+		}
+
+		if e.identify != nil && !failSafe {
+			if fan.Driver == e.identify.Driver && fan.DevicePath == e.identify.DevicePath && fan.PWMChannel == e.identify.PWMChannel {
+				targetPWM := e.identify.TestPWM
+				fs.TargetPWM = targetPWM
+				if err := e.hw.SetPWMPercent(fan.Driver, fan.DevicePath, fan.PWMChannel, targetPWM); err != nil {
+					fs.LastError = err.Error()
+				}
+			} else {
+				targetPWM := fan.MinPWM
+				fs.TargetPWM = targetPWM
+				if err := e.hw.SetPWMPercent(fan.Driver, fan.DevicePath, fan.PWMChannel, targetPWM); err != nil {
+					fs.LastError = err.Error()
+				}
+			}
 			statuses = append(statuses, fs)
 			continue
 		}
@@ -275,10 +374,21 @@ func (e *Engine) Step(now time.Time) {
 		statuses = append(statuses, fs)
 	}
 
+	if e.identify != nil && !failSafe && !e.isConfiguredFanLocked(e.identify.Driver, e.identify.DevicePath, e.identify.PWMChannel) {
+		_ = e.hw.SetPWMPercent(e.identify.Driver, e.identify.DevicePath, e.identify.PWMChannel, e.identify.TestPWM)
+	}
+
+	var idCopy *IdentifyState
+	if e.identify != nil {
+		c := *e.identify
+		idCopy = &c
+	}
+
 	e.lastStatus = StatusSnapshot{
 		Mode:          e.cfg.Mode,
 		ActiveProfile: e.cfg.ActiveProfile,
 		FailSafe:      failSafe,
+		Identify:      idCopy,
 		Temps:         e.lastSnap.Temps,
 		Fans:          statuses,
 		VMs:           activeVMs,
