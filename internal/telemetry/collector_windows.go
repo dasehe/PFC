@@ -127,6 +127,9 @@ func CollectSensors() []SensorReading {
 
 // ApplyGPUFan applies an onboard GPU fan directive ("auto" or "manual" with pwmPct).
 func ApplyGPUFan(gpuID, mode string, pwmPct int) error {
+	if err := setADLXGPUFan(mode, pwmPct); err == nil {
+		return nil
+	}
 	return setAMDGPUFan(mode, pwmPct)
 }
 
