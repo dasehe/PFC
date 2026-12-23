@@ -9,6 +9,7 @@ import (
 
 	"github.com/dasehe/pfc/internal/config"
 	"github.com/dasehe/pfc/internal/hwmon"
+	"github.com/dasehe/pfc/internal/telemetry"
 )
 
 // VMSensor represents a single temperature metric reported by a VM agent.
@@ -20,14 +21,15 @@ type VMSensor struct {
 
 // VMTelemetry represents the latest heartbeat from a VM agent.
 type VMTelemetry struct {
-	VMName         string     `json:"vm_name"`
-	OS             string     `json:"os"`
-	Arch           string     `json:"arch,omitempty"`
-	Version        string     `json:"version,omitempty"`
-	DesiredProfile string     `json:"desired_profile,omitempty"`
-	Sensors        []VMSensor `json:"sensors"`
-	UpdatedAt      time.Time  `json:"updated_at"`
-	ExpiresAt      time.Time  `json:"expires_at"`
+	VMName         string              `json:"vm_name"`
+	OS             string              `json:"os"`
+	Arch           string              `json:"arch,omitempty"`
+	Version        string              `json:"version,omitempty"`
+	DesiredProfile string              `json:"desired_profile,omitempty"`
+	Sensors        []VMSensor          `json:"sensors"`
+	GPUs           []telemetry.GPUInfo `json:"gpus,omitempty"`
+	UpdatedAt      time.Time           `json:"updated_at"`
+	ExpiresAt      time.Time           `json:"expires_at"`
 }
 
 type fanRuntimeState struct {
@@ -96,7 +98,7 @@ func New(cfg *config.Config, cfgPath string, hw *hwmon.Manager) *Engine {
 }
 
 // IngestTelemetry stores VM metrics with a TTL watchdog.
-func (e *Engine) IngestTelemetry(vmName, osName, arch, version, desiredProfile string, ttl time.Duration, sensors []VMSensor, now time.Time) {
+func (e *Engine) IngestTelemetry(vmName, osName, arch, version, desiredProfile string, ttl time.Duration, sensors []VMSensor, gpus []telemetry.GPUInfo, now time.Time) {
 	if ttl <= 0 {
 		ttl = 10 * time.Second
 	}
@@ -109,6 +111,7 @@ func (e *Engine) IngestTelemetry(vmName, osName, arch, version, desiredProfile s
 		Version:        version,
 		DesiredProfile: desiredProfile,
 		Sensors:        sensors,
+		GPUs:           gpus,
 		UpdatedAt:      now,
 		ExpiresAt:      now.Add(ttl),
 	}

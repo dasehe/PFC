@@ -10,10 +10,11 @@ import (
 	"github.com/dasehe/pfc/internal/hwmon"
 )
 
-// CollectSensors gathers guest GPU and CPU temperatures on Linux across
+// CollectAll gathers guest sensors and individual GPU info on Linux across
 // AMD (amdgpu/k10temp), Intel (i915/xe/coretemp), and NVIDIA (nvidia-smi/nouveau).
-func CollectSensors() []SensorReading {
+func CollectAll() ([]SensorReading, []GPUInfo) {
 	var out []SensorReading
+	var gpus []GPUInfo
 	hasGPUEdge := false
 	hasCPU := false
 
@@ -25,6 +26,12 @@ func CollectSensors() []SensorReading {
 				(strings.Contains(strings.ToLower(t.Label), "edge") || t.Channel == 1) {
 				id = "gpu_edge"
 				hasGPUEdge = true
+				gpus = append(gpus, GPUInfo{
+					ID:        t.Driver + "0",
+					Name:      strings.ToUpper(t.Driver) + " GPU",
+					Vendor:    t.Driver,
+					TempEdgeC: t.TempC,
+				})
 			} else if !hasCPU && (t.Driver == "k10temp" || t.Driver == "coretemp" || t.Driver == "zenpower") && t.Channel == 1 {
 				id = "cpu_temp"
 				hasCPU = true
@@ -37,21 +44,40 @@ func CollectSensors() []SensorReading {
 		}
 	}
 
-	if cmdOut, err := exec.Command("nvidia-smi", "--query-gpu=temperature.gpu", "--format=csv,noheader,nounits").Output(); err == nil {
+	if cmdOut, err := exec.Command("nvidia-smi", "--query-gpu=name,temperature.gpu,fan.speed", "--format=csv,noheader,nounits").Output(); err == nil {
 		for i, line := range strings.Split(strings.TrimSpace(string(cmdOut)), "\n") {
-			if v, err := strconv.ParseFloat(strings.TrimSpace(line), 64); err == nil {
-				id := "nvidia_gpu" + strconv.Itoa(i)
-				if i == 0 && !hasGPUEdge {
-					id = "gpu_edge"
-					hasGPUEdge = true
-				}
-				out = append(out, SensorReading{
-					ID:    id,
-					Label: "NVIDIA GPU " + strconv.Itoa(i),
-					TempC: v,
-				})
+			parts := strings.Split(line, ",")
+			if len(parts) < 2 {
+				continue
 			}
+			name := strings.TrimSpace(parts[0])
+			temp, err := strconv.ParseFloat(strings.TrimSpace(parts[1]), 64)
+			if err != nil {
+				continue
+			}
+			fanPct := 0
+			if len(parts) >= 3 {
+				fanPct, _ = strconv.Atoi(strings.TrimSpace(parts[2]))
+			}
+			id := "nvidia_gpu" + strconv.Itoa(i)
+			if i == 0 && !hasGPUEdge {
+				id = "gpu_edge"
+				hasGPUEdge = true
+			}
+			out = append(out, SensorReading{ID: id, Label: name, TempC: temp})
+			gpus = append(gpus, GPUInfo{
+				ID:        "nv" + strconv.Itoa(i),
+				Name:      name,
+				Vendor:    "NVIDIA",
+				TempEdgeC: temp,
+				FanPct:    fanPct,
+			})
 		}
 	}
-	return out
+	return out, gpus
+}
+
+func CollectSensors() []SensorReading {
+	s, _ := CollectAll()
+	return s
 }

@@ -120,6 +120,11 @@
 
     <section>
       <div class="card">
+        <h2>GPUs (Host &amp; Passthrough VMs)</h2>
+        <div id="gpusGrid" class="fan-grid"><span class="hint">No GPUs detected yet</span></div>
+      </div>
+
+      <div class="card">
         <h2>Configured Fans</h2>
         <div id="fansGrid" class="fan-grid"></div>
       </div>
@@ -283,7 +288,35 @@
         if (pwmEl) pwmEl.textContent = f.target_pwm + '%';
         if (barEl) barEl.style.width = f.target_pwm + '%';
       });
+      renderGPUs();
       renderIdentifyBox();
+    }
+
+    function renderGPUs() {
+      const grid = document.getElementById('gpusGrid');
+      const items = [];
+      Object.values(statusData?.vms || {}).forEach(vm => {
+        (vm.gpus || []).forEach(g => items.push({ location: `VM: ${vm.vm_name}`, ...g }));
+      });
+      if (!items.length) {
+        grid.innerHTML = '<span class="hint">No active GPUs reported (check VM agent or host hwmon)</span>';
+        return;
+      }
+      grid.innerHTML = items.map(g => {
+        const hs = g.temp_hotspot_c ? ` · Hotspot: <strong>${g.temp_hotspot_c.toFixed(0)} °C</strong>` : '';
+        const fanLabel = g.fan_rpm > 0 || g.fan_pct > 0 ? `${g.fan_rpm} RPM (${g.fan_pct}%)` : '0 RPM (Zero-RPM / Auto)';
+        return `
+          <div class="fan-card">
+            <div class="fan-head">
+              <strong>${g.name}</strong>
+              <span class="pill ok">${g.location}</span>
+            </div>
+            <div class="bar"><div style="width:${g.fan_pct || 0}%;background:var(--amber)"></div></div>
+            <div class="field"><span>Temperature</span><span><strong>${g.temp_edge_c.toFixed(1)} °C</strong>${hs}</span></div>
+            <div class="field"><span>GPU Fan</span><strong>${fanLabel}</strong></div>
+          </div>
+        `;
+      }).join('');
     }
 
     function renderDiscovered() {

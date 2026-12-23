@@ -10,88 +10,119 @@ import (
 	"strings"
 )
 
-// CollectSensors gathers guest GPU and thermal temperatures on Windows
+// CollectAll gathers guest sensors and individual GPU info on Windows
 // across AMD, NVIDIA, Intel, and LibreHardwareMonitor/OpenHardwareMonitor.
-func CollectSensors() []SensorReading {
+func CollectAll() ([]SensorReading, []GPUInfo) {
 	var out []SensorReading
+	var gpus []GPUInfo
 	hasGPUEdge := false
 
-	// 1. Native AMD GPU temperature via atiadlxx.dll if present.
-	for _, s := range collectAMDGPUTemps() {
+	// 1. Native AMD GPU telemetry via atiadlxx.dll if present.
+	amdSensors, amdGPUs := collectAMDGPUTemps()
+	for _, s := range amdSensors {
 		if s.ID == "gpu_edge" {
 			hasGPUEdge = true
 		}
 		out = append(out, s)
 	}
+	gpus = append(gpus, amdGPUs...)
 
-	// 2. NVIDIA GPU temperature via nvidia-smi (PATH or default NVSMI install dir).
+	// 2. NVIDIA GPU telemetry via nvidia-smi (PATH or default NVSMI install dir).
 	if nvCmd := findNvidiaSMI(); nvCmd != "" {
-		if cmdOut, err := exec.Command(nvCmd, "--query-gpu=temperature.gpu", "--format=csv,noheader,nounits").Output(); err == nil {
+		if cmdOut, err := exec.Command(nvCmd, "--query-gpu=name,temperature.gpu,fan.speed", "--format=csv,noheader,nounits").Output(); err == nil {
 			for i, line := range strings.Split(strings.TrimSpace(string(cmdOut)), "\n") {
-				if v, err := strconv.ParseFloat(strings.TrimSpace(line), 64); err == nil {
-					id := "nvidia_gpu" + strconv.Itoa(i)
-					if i == 0 && !hasGPUEdge {
-						id = "gpu_edge"
-						hasGPUEdge = true
-					}
-					out = append(out, SensorReading{
-						ID:    id,
-						Label: "NVIDIA GPU " + strconv.Itoa(i),
-						TempC: v,
-					})
+				parts := strings.Split(line, ",")
+				if len(parts) < 2 {
+					continue
 				}
+				name := strings.TrimSpace(parts[0])
+				temp, err := strconv.ParseFloat(strings.TrimSpace(parts[1]), 64)
+				if err != nil {
+					continue
+				}
+				fanPct := 0
+				if len(parts) >= 3 {
+					fanPct, _ = strconv.Atoi(strings.TrimSpace(parts[2]))
+				}
+				id := "nvidia_gpu" + strconv.Itoa(i)
+				if i == 0 && !hasGPUEdge {
+					id = "gpu_edge"
+					hasGPUEdge = true
+				}
+				out = append(out, SensorReading{ID: id, Label: name, TempC: temp})
+				gpus = append(gpus, GPUInfo{
+					ID:        "nv" + strconv.Itoa(i),
+					Name:      name,
+					Vendor:    "NVIDIA",
+					TempEdgeC: temp,
+					FanPct:    fanPct,
+				})
 			}
 		}
 	}
 
-	// 3. LibreHardwareMonitor / OpenHardwareMonitor WMI (covers Intel Arc, motherboards, NVMe, etc.)
-	// or fallback to ACPI thermal zones.
+	// 3. Query physical GPU names from WMI + LibreHardwareMonitor/OpenHardwareMonitor if running.
 	psScript := `
-$res = @()
+$gpuNames = @()
+try {
+  $gpuNames = @(Get-CimInstance Win32_VideoController -ErrorAction Stop | Where-Object { $_.Name -notmatch 'Virtual|Microsoft Basic|QXL|Red Hat' } | Select-Object -ExpandProperty Name)
+} catch {}
+$sensors = @()
 foreach ($ns in @('root\LibreHardwareMonitor','root\OpenHardwareMonitor')) {
   try {
     $items = Get-CimInstance -Namespace $ns -ClassName Sensor -Filter "SensorType='Temperature'" -ErrorAction Stop
     foreach ($i in $items) {
-      $res += [PSCustomObject]@{ id = ($i.Identifier -replace '[^a-zA-Z0-9_]','_'); label = $i.Name; temp_c = [double]$i.Value }
+      $sensors += [PSCustomObject]@{ id = ($i.Identifier -replace '[^a-zA-Z0-9_]','_'); label = $i.Name; temp_c = [double]$i.Value }
     }
-    if ($res.Count -gt 0) { break }
+    if ($sensors.Count -gt 0) { break }
   } catch {}
 }
-if ($res.Count -eq 0) {
+if ($sensors.Count -eq 0) {
   try {
     $tz = Get-CimInstance -Namespace root\WMI -ClassName MSAcpi_ThermalZoneTemperature -ErrorAction Stop
     $idx = 0
     foreach ($z in $tz) {
       $c = [math]::Round(($z.CurrentTemperature / 10.0) - 273.15, 1)
-      $res += [PSCustomObject]@{ id = "acpi_tz_$idx"; label = "Thermal Zone $idx"; temp_c = $c }
+      $sensors += [PSCustomObject]@{ id = "acpi_tz_$idx"; label = "Thermal Zone $idx"; temp_c = $c }
       $idx++
     }
   } catch {}
 }
-$res | ConvertTo-Json -Compress
+[PSCustomObject]@{ gpu_names = $gpuNames; sensors = $sensors } | ConvertTo-Json -Compress -Depth 4
 `
 	if raw, err := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command", psScript).Output(); err == nil {
-		trimmed := strings.TrimSpace(string(raw))
-		var list []SensorReading
-		if strings.HasPrefix(trimmed, "[") {
-			_ = json.Unmarshal([]byte(trimmed), &list)
-		} else if strings.HasPrefix(trimmed, "{") {
-			var single SensorReading
-			if json.Unmarshal([]byte(trimmed), &single) == nil {
-				list = append(list, single)
-			}
+		var psRes struct {
+			GPUNames []string        `json:"gpu_names"`
+			Sensors  []SensorReading `json:"sensors"`
 		}
-		for _, s := range list {
-			if !hasGPUEdge && strings.Contains(strings.ToLower(s.Label), "gpu") &&
-				(strings.Contains(strings.ToLower(s.Label), "core") || strings.Contains(strings.ToLower(s.Label), "edge")) {
-				s.ID = "gpu_edge"
-				hasGPUEdge = true
+		if json.Unmarshal([]byte(strings.TrimSpace(string(raw))), &psRes) == nil {
+			if len(psRes.GPUNames) > 0 && len(gpus) > 0 && gpus[0].Vendor == "AMD" {
+				gpus[0].Name = psRes.GPUNames[0]
 			}
-			out = append(out, s)
+			for _, s := range psRes.Sensors {
+				if !hasGPUEdge && strings.Contains(strings.ToLower(s.Label), "gpu") &&
+					(strings.Contains(strings.ToLower(s.Label), "core") || strings.Contains(strings.ToLower(s.Label), "edge")) {
+					s.ID = "gpu_edge"
+					hasGPUEdge = true
+					if len(gpus) == 0 {
+						name := "GPU"
+						if len(psRes.GPUNames) > 0 {
+							name = psRes.GPUNames[0]
+						}
+						gpus = append(gpus, GPUInfo{ID: "gpu0", Name: name, Vendor: "Unknown", TempEdgeC: s.TempC})
+					}
+				}
+				out = append(out, s)
+			}
 		}
 	}
 
-	return out
+	return out, gpus
+}
+
+func CollectSensors() []SensorReading {
+	s, _ := CollectAll()
+	return s
 }
 
 func findNvidiaSMI() string {

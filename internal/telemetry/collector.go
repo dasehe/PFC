@@ -14,6 +14,17 @@ type SensorReading struct {
 	TempC float64 `json:"temp_c"`
 }
 
+// GPUInfo describes an individually identified GPU (host or VM passthrough).
+type GPUInfo struct {
+	ID           string  `json:"id"`
+	Name         string  `json:"name"`
+	Vendor       string  `json:"vendor"`
+	TempEdgeC    float64 `json:"temp_edge_c"`
+	TempHotspotC float64 `json:"temp_hotspot_c,omitempty"`
+	FanRPM       int     `json:"fan_rpm"`
+	FanPct       int     `json:"fan_pct"`
+}
+
 // AgentConfig holds local VM agent settings.
 type AgentConfig struct {
 	ServerURL      string `json:"server_url"`

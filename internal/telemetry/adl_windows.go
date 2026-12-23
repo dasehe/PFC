@@ -43,29 +43,32 @@ type adlPMLogDataOutput struct {
 
 const (
 	adlPMLogTempEdge    = 8
+	adlPMLogFanRPM      = 14
+	adlPMLogFanPct      = 15
 	adlPMLogTempHotspot = 27
 )
 
-// collectAMDGPUTemps reads GPU temperatures via atiadlxx.dll (AMD Adrenalin).
-func collectAMDGPUTemps() []SensorReading {
+// collectAMDGPUTemps reads GPU temperatures and fan telemetry via atiadlxx.dll (AMD Adrenalin).
+func collectAMDGPUTemps() ([]SensorReading, []GPUInfo) {
 	if err := adlDLL.Load(); err != nil {
-		return nil
+		return nil, nil
 	}
 	var ctx uintptr
 	// 0 = enumerate all adapters (required when running in Windows Session 0 as SYSTEM)
 	r, _, _ := adl2MainCreate.Call(adlMallocCB, 0, uintptr(unsafe.Pointer(&ctx)))
 	if r != 0 || ctx == 0 {
-		return nil
+		return nil, nil
 	}
 	defer adl2MainDestroy.Call(ctx)
 
 	var numAdapters int32
 	r, _, _ = adl2NumAdapters.Call(ctx, uintptr(unsafe.Pointer(&numAdapters)))
 	if r != 0 || numAdapters <= 0 {
-		return nil
+		return nil, nil
 	}
 
 	var out []SensorReading
+	var gpus []GPUInfo
 	for i := int32(0); i < numAdapters; i++ {
 		if adl2PMLogDataGet.Find() == nil {
 			var pm adlPMLogDataOutput
@@ -79,15 +82,29 @@ func collectAMDGPUTemps() []SensorReading {
 						Label: "AMD GPU Edge",
 						TempC: float64(edge.Value),
 					})
+					gpu := GPUInfo{
+						ID:        "gpu0",
+						Name:      "AMD Radeon GPU",
+						Vendor:    "AMD",
+						TempEdgeC: float64(edge.Value),
+					}
 					hs := pm.Sensors[adlPMLogTempHotspot]
 					if hs.Supported != 0 && hs.Value > 0 && hs.Value < 150 {
+						gpu.TempHotspotC = float64(hs.Value)
 						out = append(out, SensorReading{
 							ID:    "gpu_hotspot",
 							Label: "AMD GPU Hotspot",
 							TempC: float64(hs.Value),
 						})
 					}
-					return out
+					if fRPM := pm.Sensors[adlPMLogFanRPM]; fRPM.Supported != 0 && fRPM.Value >= 0 {
+						gpu.FanRPM = int(fRPM.Value)
+					}
+					if fPct := pm.Sensors[adlPMLogFanPct]; fPct.Supported != 0 && fPct.Value >= 0 {
+						gpu.FanPct = int(fPct.Value)
+					}
+					gpus = append(gpus, gpu)
+					return out, gpus
 				}
 			}
 		}
@@ -109,16 +126,23 @@ func collectAMDGPUTemps() []SensorReading {
 			}
 		}
 		if ok {
+			tempC := float64(tempMilli) / 1000.0
 			out = append(out, SensorReading{
 				ID:    fmt.Sprintf("gpu_edge_%d", len(out)),
 				Label: "AMD GPU Edge",
-				TempC: float64(tempMilli) / 1000.0,
+				TempC: tempC,
 			})
 			if len(out) == 1 {
 				out[0].ID = "gpu_edge"
 			}
-			return out
+			gpus = append(gpus, GPUInfo{
+				ID:        "gpu0",
+				Name:      "AMD Radeon GPU",
+				Vendor:    "AMD",
+				TempEdgeC: tempC,
+			})
+			return out, gpus
 		}
 	}
-	return out
+	return out, gpus
 }

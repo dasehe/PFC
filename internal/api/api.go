@@ -12,6 +12,7 @@ import (
 	"github.com/dasehe/pfc/internal/config"
 	"github.com/dasehe/pfc/internal/engine"
 	"github.com/dasehe/pfc/internal/hwmon"
+	"github.com/dasehe/pfc/internal/telemetry"
 	"github.com/dasehe/pfc/internal/updater"
 )
 
@@ -209,13 +210,14 @@ func (s *Server) routes(webFS fs.FS) {
 
 	s.mux.Handle("POST /api/v1/telemetry", s.auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
-			VMName         string            `json:"vm_name"`
-			OS             string            `json:"os"`
-			Arch           string            `json:"arch"`
-			Version        string            `json:"version"`
-			TTLSeconds     int               `json:"ttl_seconds"`
-			DesiredProfile string            `json:"desired_profile"`
-			Sensors        []engine.VMSensor `json:"sensors"`
+			VMName         string              `json:"vm_name"`
+			OS             string              `json:"os"`
+			Arch           string              `json:"arch"`
+			Version        string              `json:"version"`
+			TTLSeconds     int                 `json:"ttl_seconds"`
+			DesiredProfile string              `json:"desired_profile"`
+			Sensors        []engine.VMSensor   `json:"sensors"`
+			GPUs           []telemetry.GPUInfo `json:"gpus"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
@@ -226,7 +228,7 @@ func (s *Server) routes(webFS fs.FS) {
 			return
 		}
 		ttl := time.Duration(body.TTLSeconds) * time.Second
-		s.eng.IngestTelemetry(body.VMName, body.OS, body.Arch, body.Version, body.DesiredProfile, ttl, body.Sensors, time.Now())
+		s.eng.IngestTelemetry(body.VMName, body.OS, body.Arch, body.Version, body.DesiredProfile, ttl, body.Sensors, body.GPUs, time.Now())
 
 		resp := map[string]any{"status": "accepted"}
 		arch := body.Arch
