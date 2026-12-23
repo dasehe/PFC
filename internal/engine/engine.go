@@ -311,14 +311,18 @@ func (e *Engine) StartCalibrate(fanID string) error {
 			}
 			return 0
 		}
-		setCal := func(phase string, pwm int) int {
+		setCal := func(phase string, pwm int, wait time.Duration) int {
 			_ = e.hw.SetPWMPercent(fan.Driver, fan.DevicePath, fan.PWMChannel, pwm)
-			time.Sleep(2200 * time.Millisecond)
-			rpm := readRPM()
 			e.mu.Lock()
 			if e.calibrate != nil {
 				e.calibrate.Phase = phase
 				e.calibrate.CurrentPWM = pwm
+			}
+			e.mu.Unlock()
+			time.Sleep(wait)
+			rpm := readRPM()
+			e.mu.Lock()
+			if e.calibrate != nil {
 				e.calibrate.CurrentRPM = rpm
 			}
 			e.mu.Unlock()
@@ -326,24 +330,47 @@ func (e *Engine) StartCalibrate(fanID string) error {
 		}
 
 		// 1. Spin up to 50%
-		setCal("spin-up", 50)
+		setCal("spin-up", 50, 3*time.Second)
 
-		// 2. Find StopPWM (step down 45% -> 0%)
-		stopPWM := 0
+		// 2. Coarse sweep down (45% -> 0% in 5% steps, 4s settle for inertia)
+		coarseStall := 0
 		for p := 45; p >= 0; p -= 5 {
-			rpm := setCal("finding-stop", p)
-			if rpm == 0 {
-				stopPWM = p + 5
+			if setCal("finding-stop-coarse", p, 4*time.Second) == 0 {
+				coarseStall = p
 				break
 			}
 		}
 
-		// 3. Ensure stopped at 0%, then step up 10% -> 100% to find StartPWM
-		setCal("stopping", 0)
+		// 3. Fine 1% sweep around coarseStall (re-spin to 50%, then test coarseStall+8 down to coarseStall)
+		stopPWM := coarseStall + 5
+		if stopPWM > 100 {
+			stopPWM = 100
+		}
+		setCal("re-spin", 50, 3*time.Second)
+		hi := coarseStall + 8
+		if hi > 50 {
+			hi = 50
+		}
+		lo := coarseStall - 2
+		if lo < 0 {
+			lo = 0
+		}
+		for p := hi; p >= lo; p-- {
+			if setCal("finding-stop-fine", p, 4500*time.Millisecond) == 0 {
+				stopPWM = p + 1
+				break
+			}
+		}
+
+		// 4. Wait until fully stopped (RPM == 0), then step up 10% -> 100% to find StartPWM
+		for w := 0; w < 4; w++ {
+			if setCal("stopping", 0, 2500*time.Millisecond) == 0 {
+				break
+			}
+		}
 		startPWM := 30
 		for p := 10; p <= 100; p += 5 {
-			rpm := setCal("finding-start", p)
-			if rpm > 0 {
+			if setCal("finding-start", p, 3500*time.Millisecond) > 0 {
 				startPWM = p
 				break
 			}
