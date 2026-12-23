@@ -61,18 +61,25 @@
       <span id="failSafePill" class="pill crit" style="display:none">FAIL-SAFE 100%</span>
     </div>
     <div class="controls">
-      <input id="token" type="password" placeholder="Bearer Token" style="width:180px" />
-      <button class="primary" onclick="connect()">Connect</button>
-      <select id="modeSelect" onchange="changeMode()">
-        <option value="bios">Mode: BIOS</option>
-        <option value="host">Mode: Host Only</option>
-        <option value="vm-assisted">Mode: VM Assisted</option>
-        <option value="manual">Mode: Manual</option>
-      </select>
-      <select id="profileSelect"></select>
-      <button onclick="activateProfile()">Apply Profile</button>
-      <button onclick="toggleCustomize()">Customize UI</button>
-      <button class="save" onclick="saveConfig()">Save Config</button>
+      <span id="authGroup" style="display:flex;gap:6px;align-items:center">
+        <input id="token" type="password" placeholder="Bearer Token" style="width:150px" title="API Bearer Token (only needed when server auth is enabled)" />
+        <button class="primary" onclick="connect()">Connect</button>
+      </span>
+      <label style="font-size:0.78rem;color:var(--muted);display:flex;align-items:center;gap:5px" title="Quick preset: switches mode and fan-curve assignments">
+        Profile
+        <select id="profileSelect" onchange="activateProfile()"></select>
+      </label>
+      <label style="font-size:0.78rem;color:var(--muted);display:flex;align-items:center;gap:5px" title="Engine control mode: BIOS = motherboard auto, Host = Proxmox sensors only, VM Assisted = Host + VM GPUs, Manual = force Fixed % on all fans">
+        Mode
+        <select id="modeSelect" onchange="changeMode()">
+          <option value="bios">BIOS (Auto)</option>
+          <option value="host">Host Only (Curves)</option>
+          <option value="vm-assisted">VM + Host (Curves)</option>
+          <option value="manual">All Manual (%)</option>
+        </select>
+      </label>
+      <button onclick="toggleCustomize()" title="Show, hide, and reorder dashboard panels">Layout</button>
+      <button class="save" onclick="saveConfig()" title="Persist curves, fans, VMs, and layout to /etc/pfc/config.json">Save Config</button>
     </div>
   </header>
 
@@ -202,11 +209,13 @@
         ]);
         cfg = c; hw = h; statusData = s;
         if (health?.version) document.getElementById('verPill').textContent = health.version;
+        document.getElementById('authGroup').style.display = 'none';
         setPill('ok', 'Connected');
         renderAll();
         if (pollTimer) clearInterval(pollTimer);
         pollTimer = setInterval(pollStatus, 2000);
       } catch (e) {
+        document.getElementById('authGroup').style.display = 'flex';
         setPill('crit', 'Auth / Conn Error');
       }
     }
