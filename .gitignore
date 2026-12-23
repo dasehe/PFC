@@ -1,0 +1,21 @@
+# Binaries & build artifacts
+/bin/
+/dist/
+*.exe
+*.out
+*.test
+
+# Local configs & secrets
+config.local.yaml
+agent.local.yaml
+*.env
+*.key
+*.pem
+*.crt
+
+# OS & IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
