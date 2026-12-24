@@ -2,6 +2,7 @@ param(
     [string]$ServerUrl = "",
     [string]$Token = "",
     [string]$VmName = $env:COMPUTERNAME,
+    [switch]$NoAuth,
     [switch]$Uninstall
 )
 
@@ -23,7 +24,7 @@ if ($Uninstall) {
 }
 
 if (-not $ServerUrl) { $ServerUrl = Read-Host "Enter Proxmox PFC Server URL (e.g. http://192.168.1.100:9876)" }
-if (-not $Token) { $Token = Read-Host "Enter PFC Bearer Token" }
+if (-not $NoAuth -and -not $Token) { $Token = Read-Host "Enter PFC Agent Token (leave blank if disabled)" }
 
 New-Item -ItemType Directory -Force -Path $InstallDir, $CfgDir | Out-Null
 

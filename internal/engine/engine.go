@@ -273,7 +273,28 @@ func (e *Engine) UpdateConfig(next *config.Config) error {
 	if next.Server.AuthToken == "" {
 		next.Server.AuthToken = e.cfg.Server.AuthToken
 	}
+	if next.Server.AuthUser == "" {
+		next.Server.AuthUser = e.cfg.Server.AuthUser
+	}
+	if next.Server.AuthPasswordHash == "" {
+		next.Server.AuthPasswordHash = e.cfg.Server.AuthPasswordHash
+	}
+	if len(next.Server.Users) == 0 {
+		next.Server.Users = e.cfg.Server.Users
+	}
+	next.Server.GuestEnabled = e.cfg.Server.GuestEnabled
+	next.Server.NoAuth = e.cfg.Server.NoAuth
 	e.cfg = next
+	return config.Save(e.cfgPath, e.cfg)
+}
+
+// UpdateAuthSettings safely updates ServerConfig auth fields and persists to disk.
+func (e *Engine) UpdateAuthSettings(fn func(*config.ServerConfig) error) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if err := fn(&e.cfg.Server); err != nil {
+		return err
+	}
 	return config.Save(e.cfgPath, e.cfg)
 }
 

@@ -72,19 +72,17 @@
       <span>PFC</span>
       <span id="verPill" class="pill">v0.0.0</span>
       <span id="connPill" class="pill">Disconnected</span>
+      <select id="serverSwitch" onchange="switchSavedServer(this.value)" style="display:none;font-size:0.75rem;padding:3px 6px" title="Switch connected server"></select>
+      <button id="connectSrvBtn" onclick="openServersModal()" style="font-size:0.75rem;padding:4px 8px" title="Connect to another PFC server or manage saved servers">Connect to Server</button>
       <span id="failSafePill" class="pill crit" style="display:none">FAIL-SAFE 100%</span>
       <div class="tabs">
         <button class="tab-btn active" data-tab="monitor" onclick="switchTab('monitor')">Monitor</button>
-        <button class="tab-btn" data-tab="config" onclick="switchTab('config')">Config</button>
+        <button class="tab-btn" id="configTabBtn" data-tab="config" onclick="switchTab('config')">Config</button>
         <button class="tab-btn" data-tab="about" onclick="switchTab('about')">About</button>
       </div>
     </div>
     <div class="controls">
-      <span id="authGroup" style="display:flex;gap:6px;align-items:center">
-        <input id="token" type="password" placeholder="Bearer Token" style="width:140px" />
-        <button class="primary" onclick="connect()">Connect</button>
-      </span>
-      <label style="font-size:0.78rem;color:var(--muted);display:flex;align-items:center;gap:4px">
+      <label id="modeGroup" style="font-size:0.78rem;color:var(--muted);display:flex;align-items:center;gap:4px">
         Mode
         <select id="modeSelect" onchange="changeMode()">
           <option value="bios">BIOS Mode</option>
@@ -100,8 +98,78 @@
         <button onclick="saveProfileAs()" title="Save current settings as a new Profile">+ Save As</button>
         <button onclick="deleteProfile()" style="color:var(--red)" title="Delete selected Profile">×</button>
       </span>
+      <span id="userGroup" style="display:none;align-items:center;gap:6px">
+        <button id="userBadgeBtn" onclick="openMyAccountModal()" class="pill" style="color:var(--text);cursor:pointer;background:#21262d" title="Account &amp; Change Password">admin</button>
+        <button id="guestSignInBtn" onclick="showLogin(true, authState?.default_password)" class="primary" style="display:none;font-size:0.75rem;padding:4px 8px">Sign In</button>
+        <button id="logoutBtn" onclick="logout()" style="font-size:0.75rem;padding:4px 8px">Logout</button>
+      </span>
     </div>
   </header>
+
+  <div id="myAccountModal" style="display:none;position:fixed;inset:0;background:rgba(13,17,23,0.9);z-index:1001;align-items:center;justify-content:center;padding:16px">
+    <form class="card" onsubmit="changeOwnPassword(event)" style="width:100%;max-width:340px;padding:18px;border-color:var(--accent)">
+      <h2 style="margin-bottom:10px;cursor:default">
+        <span>My Account</span>
+        <button type="button" onclick="closeMyAccountModal()" style="font-size:0.75rem;padding:3px 8px">Close</button>
+      </h2>
+      <div class="hint" style="margin-bottom:10px">Signed in as <b id="myAcctUser"></b> (<span id="myAcctRole"></span>)</div>
+      <div style="display:flex;flex-direction:column;gap:8px">
+        <input id="myCurPass" type="password" placeholder="Current password" autocomplete="current-password" required />
+        <input id="myNewPass" type="password" placeholder="New password" autocomplete="new-password" required />
+        <input id="myNewPass2" type="password" placeholder="Confirm new password" autocomplete="new-password" required />
+        <button type="submit" class="primary">Update My Password</button>
+        <div id="myAcctMsg" class="hint"></div>
+      </div>
+    </form>
+  </div>
+
+  <div id="serversModal" style="display:none;position:fixed;inset:0;background:rgba(13,17,23,0.9);z-index:1000;align-items:center;justify-content:center;padding:16px">
+    <div class="card" style="width:100%;max-width:480px;padding:18px;border-color:var(--accent)">
+      <h2 style="margin-bottom:10px;cursor:default">
+        <span>Connect to Server</span>
+        <button onclick="closeServersModal()" style="font-size:0.75rem;padding:3px 8px">Close</button>
+      </h2>
+      <div class="hint" style="margin-bottom:10px;line-height:1.4">
+        1. Install <b>pfc-server</b> on your Proxmox host.<br/>
+        2. Enter its friendly name and URL below (e.g. <code>http://192.168.1.251:9876</code>).<br/>
+        3. Mark one server as <b>Default</b> when you have more than one saved.
+      </div>
+      <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:14px">
+        <div style="display:flex;gap:6px">
+          <input id="srvName" type="text" placeholder="Name (e.g. vserver01)" style="flex:1" />
+          <input id="srvUrl" type="text" placeholder="http://192.168.1.251:9876" style="flex:1.6" />
+        </div>
+        <label style="display:flex;align-items:center;gap:6px;font-size:0.8rem;color:var(--muted);cursor:pointer">
+          <input id="srvDefault" type="checkbox" />
+          Set as default server
+        </label>
+        <div class="controls">
+          <button class="primary" onclick="addServer(true)">Save &amp; Connect</button>
+          <button onclick="addServer(false)">Save Only</button>
+        </div>
+        <div id="srvErr" class="hint" style="color:var(--red);display:none"></div>
+      </div>
+      <div style="font-size:0.78rem;color:var(--muted);margin-bottom:6px"><b>Saved Servers</b></div>
+      <div id="savedServersList" style="display:flex;flex-direction:column;gap:6px"></div>
+    </div>
+  </div>
+
+  <div id="loginOverlay" style="display:none;position:fixed;inset:0;background:rgba(13,17,23,0.96);z-index:999;align-items:center;justify-content:center;padding:16px">
+    <form class="card" onsubmit="submitLogin(event)" style="width:100%;max-width:340px;padding:20px;border-color:var(--accent)">
+      <h2 style="margin-bottom:14px;cursor:default"><span>PFC Sign In</span></h2>
+      <div style="display:flex;flex-direction:column;gap:10px">
+        <label style="font-size:0.8rem;color:var(--muted)">Username
+          <input id="loginUser" type="text" autocomplete="username" style="width:100%;margin-top:4px" required />
+        </label>
+        <label style="font-size:0.8rem;color:var(--muted)">Password
+          <input id="loginPass" type="password" autocomplete="current-password" style="width:100%;margin-top:4px" required />
+        </label>
+        <div id="loginHint" class="hint" style="display:none;color:var(--amber)">Default login: <b>admin</b> / <b>admin</b></div>
+        <div id="loginErr" class="hint" style="display:none;color:var(--red)"></div>
+        <button type="submit" class="primary" style="width:100%;padding:8px">Sign In</button>
+      </div>
+    </form>
+  </div>
 
   <!-- TAB 1: MONITOR (Default view for watching & adjusting cooling) -->
   <div id="tab-monitor" class="tab-view active">
@@ -207,6 +275,51 @@
         <div id="customizeList" class="controls"></div>
       </div>
     </div>
+
+    <div class="card" data-sec="securityCard">
+      <h2 onclick="toggleCollapse('securityCard', event)">
+        <span>▾ Security &amp; Agent Token</span>
+        <span id="secTokenBadge" class="pill" style="font-size:0.72rem">Token Required</span>
+      </h2>
+      <div class="card-body">
+        <div id="defaultPassWarn" class="hint" style="display:none;color:var(--amber);margin-bottom:10px">
+          Default UI password (<b>admin / admin</b>) is active. Please change it below.
+        </div>
+        <div class="grid-two">
+          <div>
+            <div style="font-size:0.8rem;color:var(--muted);margin-bottom:6px"><b>Access &amp; Agent Token</b></div>
+            <label style="display:flex;align-items:center;gap:8px;font-size:0.84rem;margin-bottom:8px;cursor:pointer">
+              <input id="secNoAuth" type="checkbox" />
+              Disable Agent Token (allow VM agents without token)
+            </label>
+            <label style="display:flex;align-items:center;gap:8px;font-size:0.84rem;margin-bottom:10px;cursor:pointer">
+              <input id="secGuestEnabled" type="checkbox" />
+              Enable Guest Mode (Monitor view without login)
+            </label>
+            <div class="controls">
+              <button class="primary" onclick="saveSecuritySettings()">Save Access Settings</button>
+              <button onclick="regenerateAgentToken()" style="font-size:0.76rem">Regenerate Agent Token</button>
+            </div>
+            <div id="secMsg" class="hint" style="margin-top:6px"></div>
+            <div id="secNewTokenBox" class="hint" style="display:none;margin-top:6px;word-break:break-all;color:var(--green)"></div>
+          </div>
+          <div>
+            <div style="font-size:0.8rem;color:var(--muted);margin-bottom:6px"><b>Users &amp; Permissions</b></div>
+            <div id="usersList" style="display:flex;flex-direction:column;gap:6px;margin-bottom:8px"></div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              <input id="newUserName" type="text" placeholder="Username" style="flex:1;min-width:100px" />
+              <input id="newUserPass" type="password" placeholder="Password" autocomplete="new-password" style="flex:1;min-width:100px" />
+              <select id="newUserRole">
+                <option value="user">user (monitor)</option>
+                <option value="admin">admin (full)</option>
+              </select>
+              <button class="primary" onclick="createUser()">+ Add User</button>
+            </div>
+            <div id="usersMsg" class="hint" style="margin-top:6px"></div>
+          </div>
+        </div>
+      </div>
+    </div>
   </div>
 
   <!-- TAB 3: ABOUT (Updates & Info) -->
@@ -257,14 +370,127 @@
   <button class="save floating-save" onclick="saveConfig()" title="Save all settings to /etc/pfc/config.json">Save Config</button>
 
   <script>
-    const tokenEl = document.getElementById('token');
-    tokenEl.value = localStorage.getItem('pfc_token') || '';
-    let cfg = null, hw = null, statusData = null, pollTimer = null, wizard = null;
+    let cfg = null, hw = null, statusData = null, pollTimer = null, wizard = null, authState = null, serverHost = '';
     let showHiddenSensors = false, lastGPUKeys = '', lastCalDone = false;
+
+    function normUrl(u) { return (u || '').trim().replace(/\/+$/, ''); }
+    function getSavedServers() {
+      try { return JSON.parse(localStorage.getItem('pfc_servers') || '[]'); } catch { return []; }
+    }
+    function setSavedServers(list) { localStorage.setItem('pfc_servers', JSON.stringify(list)); }
+    function getDefaultServerUrl() { return localStorage.getItem('pfc_default_server') || ''; }
+    function setDefaultServerUrl(u) {
+      if (u) localStorage.setItem('pfc_default_server', normUrl(u));
+      else localStorage.removeItem('pfc_default_server');
+    }
+    function currentServerLabel() {
+      const origin = normUrl(window.location.origin);
+      const found = getSavedServers().find(s => normUrl(s.url) === origin);
+      return (found && found.name) || serverHost || window.location.hostname || 'server';
+    }
+    function ensureCurrentServerSaved(host) {
+      const origin = normUrl(window.location.origin);
+      const list = getSavedServers();
+      if (!list.some(s => normUrl(s.url) === origin)) {
+        list.push({ name: host || window.location.hostname, url: origin });
+        setSavedServers(list);
+      }
+      if (!getDefaultServerUrl()) setDefaultServerUrl(origin);
+      renderServerSwitcher();
+    }
+    function renderServerSwitcher() {
+      const sel = document.getElementById('serverSwitch');
+      if (authState && !isAdmin()) { sel.style.display = 'none'; return; }
+      const list = getSavedServers();
+      const def = normUrl(getDefaultServerUrl());
+      const origin = normUrl(window.location.origin);
+      if (list.length > 1) {
+        sel.style.display = 'inline-block';
+        sel.innerHTML = list.map(s => {
+          const u = normUrl(s.url);
+          const star = u === def ? '★ ' : '';
+          return `<option value="${u}" ${u === origin ? 'selected' : ''}>${star}${s.name} (${u.replace(/^https?:\/\//,'')})</option>`;
+        }).join('');
+      } else {
+        sel.style.display = 'none';
+      }
+    }
+    function switchSavedServer(url) {
+      const u = normUrl(url);
+      if (u && u !== normUrl(window.location.origin)) window.location.href = u;
+    }
+    function openServersModal() {
+      document.getElementById('srvErr').style.display = 'none';
+      renderSavedServersList();
+      document.getElementById('serversModal').style.display = 'flex';
+    }
+    function closeServersModal() {
+      document.getElementById('serversModal').style.display = 'none';
+    }
+    function renderSavedServersList() {
+      const el = document.getElementById('savedServersList');
+      const list = getSavedServers();
+      const def = normUrl(getDefaultServerUrl());
+      const origin = normUrl(window.location.origin);
+      if (!list.length) { el.innerHTML = '<span class="hint">No servers saved.</span>'; return; }
+      el.innerHTML = list.map((s, idx) => {
+        const u = normUrl(s.url);
+        const isDef = u === def;
+        const isCur = u === origin;
+        return `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;background:#0d1117;border:1px solid ${isCur ? 'var(--accent)' : 'var(--border)'};border-radius:6px">
+          <div style="min-width:0">
+            <div style="font-size:0.84rem"><b>${s.name}</b> ${isDef ? '<span class="pill ok" style="font-size:0.65rem">Default</span>' : ''} ${isCur ? '<span class="pill" style="font-size:0.65rem">Current</span>' : ''}</div>
+            <div class="hint" style="font-size:0.72rem;word-break:break-all">${u}</div>
+          </div>
+          <div style="display:flex;gap:4px;flex-shrink:0">
+            ${isCur ? '' : `<button onclick="switchSavedServer('${u}')" style="font-size:0.72rem;padding:3px 6px">Connect</button>`}
+            ${isDef ? '' : `<button onclick="makeServerDefault('${u}')" style="font-size:0.72rem;padding:3px 6px">Set Default</button>`}
+            ${isCur ? '' : `<button onclick="removeSavedServer(${idx})" style="font-size:0.72rem;padding:3px 6px;color:var(--red)">×</button>`}
+          </div>
+        </div>`;
+      }).join('');
+    }
+    function addServer(openNow) {
+      const name = document.getElementById('srvName').value.trim();
+      let url = normUrl(document.getElementById('srvUrl').value);
+      const isDef = document.getElementById('srvDefault').checked;
+      const err = document.getElementById('srvErr');
+      if (!url) { err.textContent = 'Enter a server URL (e.g. http://192.168.1.251:9876).'; err.style.display = 'block'; return; }
+      if (!/^https?:\/\//i.test(url)) url = 'http://' + url;
+      const list = getSavedServers();
+      const idx = list.findIndex(s => normUrl(s.url) === url);
+      const entry = { name: name || url.replace(/^https?:\/\//, ''), url };
+      if (idx >= 0) list[idx] = entry; else list.push(entry);
+      setSavedServers(list);
+      if (isDef || !getDefaultServerUrl()) setDefaultServerUrl(url);
+      document.getElementById('srvName').value = '';
+      document.getElementById('srvUrl').value = '';
+      document.getElementById('srvDefault').checked = false;
+      err.style.display = 'none';
+      renderServerSwitcher();
+      renderSavedServersList();
+      if (openNow && url !== normUrl(window.location.origin)) window.location.href = url;
+    }
+    function makeServerDefault(url) {
+      setDefaultServerUrl(url);
+      renderServerSwitcher();
+      renderSavedServersList();
+    }
+    function removeSavedServer(idx) {
+      const list = getSavedServers();
+      const removed = list.splice(idx, 1)[0];
+      setSavedServers(list);
+      if (removed && normUrl(removed.url) === normUrl(getDefaultServerUrl())) {
+        setDefaultServerUrl(list[0]?.url || '');
+      }
+      renderServerSwitcher();
+      renderSavedServersList();
+    }
 
     const SEC_LABELS = {
       hostSensorsCard: 'Host Sensors', vmsCard: 'VM Sensors', gpusCard: 'GPUs', fansCard: 'Configured Fans',
-      curveCard: 'Curve Editor', pwmCard: 'Discovered PWM', vmAdminCard: 'VM Management', layoutCard: 'Layout & Backup', updatesCard: 'Updates'
+      curveCard: 'Curve Editor', pwmCard: 'Discovered PWM', vmAdminCard: 'VM Management', layoutCard: 'Layout & Backup',
+      securityCard: 'Security & Token', updatesCard: 'Updates'
     };
 
     function switchTab(name) {
@@ -272,37 +498,296 @@
       document.querySelectorAll('.tab-view').forEach(v => v.classList.toggle('active', v.id === 'tab-' + name));
     }
 
+    function showLogin(show, defaultPwd = false) {
+      const ov = document.getElementById('loginOverlay');
+      ov.style.display = show ? 'flex' : 'none';
+      document.getElementById('loginHint').style.display = (show && defaultPwd) ? 'block' : 'none';
+      if (show) {
+        if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+        document.getElementById('userGroup').style.display = 'none';
+        document.getElementById('loginErr').style.display = 'none';
+        setTimeout(() => document.getElementById('loginUser').focus(), 50);
+      }
+    }
+
+    function isAdmin() { return authState?.role === 'admin'; }
+    function isGuest() { return authState?.role === 'guest'; }
+
+    function openMyAccountModal() {
+      if (isGuest()) { showLogin(true, authState?.default_password); return; }
+      document.getElementById('myAcctUser').textContent = authState?.user || '';
+      document.getElementById('myAcctRole').textContent = authState?.role || '';
+      document.getElementById('myCurPass').value = '';
+      document.getElementById('myNewPass').value = '';
+      document.getElementById('myNewPass2').value = '';
+      document.getElementById('myAcctMsg').textContent = '';
+      document.getElementById('myAccountModal').style.display = 'flex';
+    }
+    function closeMyAccountModal() {
+      document.getElementById('myAccountModal').style.display = 'none';
+    }
+    async function changeOwnPassword(e) {
+      e.preventDefault();
+      const msg = document.getElementById('myAcctMsg');
+      const cur = document.getElementById('myCurPass').value;
+      const np = document.getElementById('myNewPass').value;
+      const np2 = document.getElementById('myNewPass2').value;
+      if (np !== np2) {
+        msg.style.color = 'var(--red)';
+        msg.textContent = 'New passwords do not match.';
+        return;
+      }
+      try {
+        const res = await api('/api/v1/auth/password', {
+          method: 'PUT',
+          body: JSON.stringify({ current_password: cur, new_password: np })
+        });
+        authState.default_password = res.default_password;
+        applyAuthUI();
+        msg.style.color = 'var(--green)';
+        msg.textContent = 'Password updated.';
+        setTimeout(closeMyAccountModal, 900);
+      } catch (err) {
+        msg.style.color = 'var(--red)';
+        msg.textContent = err.message;
+      }
+    }
+
+    async function loadUsers() {
+      if (!isAdmin()) return;
+      const el = document.getElementById('usersList');
+      try {
+        const users = await api('/api/v1/auth/users');
+        el.innerHTML = users.map(u => `
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 8px;background:#0d1117;border:1px solid var(--border);border-radius:6px">
+            <span style="font-size:0.84rem"><b>${u.username}</b></span>
+            <div style="display:flex;gap:4px;align-items:center">
+              <select onchange="updateUserRole('${u.username}', this.value)" style="font-size:0.75rem;padding:2px 4px">
+                <option value="user" ${u.role === 'user' ? 'selected' : ''}>user</option>
+                <option value="admin" ${u.role === 'admin' ? 'selected' : ''}>admin</option>
+              </select>
+              <button onclick="resetUserPassword('${u.username}')" style="font-size:0.72rem;padding:2px 6px">Reset Pass</button>
+              <button onclick="deleteUser('${u.username}')" style="font-size:0.72rem;padding:2px 6px;color:var(--red)">×</button>
+            </div>
+          </div>
+        `).join('');
+      } catch (err) {
+        el.innerHTML = `<span class="hint" style="color:var(--red)">${err.message}</span>`;
+      }
+    }
+    async function createUser() {
+      const msg = document.getElementById('usersMsg');
+      const username = document.getElementById('newUserName').value.trim();
+      const password = document.getElementById('newUserPass').value;
+      const role = document.getElementById('newUserRole').value;
+      try {
+        await api('/api/v1/auth/users', { method: 'POST', body: JSON.stringify({ username, password, role }) });
+        document.getElementById('newUserName').value = '';
+        document.getElementById('newUserPass').value = '';
+        msg.style.color = 'var(--green)';
+        msg.textContent = `User "${username}" created.`;
+        loadUsers();
+      } catch (err) {
+        msg.style.color = 'var(--red)';
+        msg.textContent = err.message;
+      }
+    }
+    async function updateUserRole(username, role) {
+      const msg = document.getElementById('usersMsg');
+      try {
+        await api('/api/v1/auth/users/' + encodeURIComponent(username), { method: 'PUT', body: JSON.stringify({ role }) });
+        msg.style.color = 'var(--green)';
+        msg.textContent = `Role updated for "${username}".`;
+        loadUsers();
+      } catch (err) {
+        msg.style.color = 'var(--red)';
+        msg.textContent = err.message;
+        loadUsers();
+      }
+    }
+    async function resetUserPassword(username) {
+      const password = prompt(`New password for "${username}":`);
+      if (!password) return;
+      const msg = document.getElementById('usersMsg');
+      try {
+        await api('/api/v1/auth/users/' + encodeURIComponent(username), { method: 'PUT', body: JSON.stringify({ password }) });
+        msg.style.color = 'var(--green)';
+        msg.textContent = `Password reset for "${username}".`;
+      } catch (err) {
+        msg.style.color = 'var(--red)';
+        msg.textContent = err.message;
+      }
+    }
+    async function deleteUser(username) {
+      if (!confirm(`Delete user "${username}"?`)) return;
+      const msg = document.getElementById('usersMsg');
+      try {
+        await api('/api/v1/auth/users/' + encodeURIComponent(username), { method: 'DELETE' });
+        msg.style.color = 'var(--green)';
+        msg.textContent = `User "${username}" deleted.`;
+        loadUsers();
+      } catch (err) {
+        msg.style.color = 'var(--red)';
+        msg.textContent = err.message;
+      }
+    }
+
+    function applyAuthUI() {
+      if (!authState) return;
+      const admin = isAdmin();
+      const guest = isGuest();
+      document.getElementById('userGroup').style.display = authState.authenticated ? 'flex' : 'none';
+      const badgeBtn = document.getElementById('userBadgeBtn');
+      badgeBtn.textContent = guest ? 'Guest (Monitor)' : `${authState.user || 'user'} (${authState.role || 'user'})`;
+      badgeBtn.disabled = guest;
+      document.getElementById('guestSignInBtn').style.display = guest ? 'inline-block' : 'none';
+      document.getElementById('logoutBtn').style.display = guest ? 'none' : 'inline-block';
+
+      // Enforce read-only UI for non-admins (user / guest).
+      document.getElementById('configTabBtn').style.display = admin ? 'inline-block' : 'none';
+      document.getElementById('connectSrvBtn').style.display = admin ? 'inline-block' : 'none';
+      document.getElementById('serverSwitch').style.display = (admin && getSavedServers().length > 1) ? 'inline-block' : 'none';
+      document.getElementById('modeGroup').style.display = admin ? 'flex' : 'none';
+      document.getElementById('profileGroup').style.display = admin ? 'flex' : 'none';
+      const saveBtn = document.querySelector('.floating-save');
+      if (saveBtn) saveBtn.style.display = admin ? 'block' : 'none';
+      if (!admin && document.getElementById('tab-config').classList.contains('active')) {
+        switchTab('monitor');
+      }
+
+      if (admin) {
+        document.getElementById('secNoAuth').checked = !!authState.no_auth;
+        document.getElementById('secGuestEnabled').checked = !!authState.guest_enabled;
+        const badge = document.getElementById('secTokenBadge');
+        if (authState.no_auth) {
+          badge.textContent = 'No Token (Open)';
+          badge.className = 'pill warn';
+        } else {
+          badge.textContent = 'Token Required';
+          badge.className = 'pill ok';
+        }
+        document.getElementById('defaultPassWarn').style.display = authState.default_password ? 'block' : 'none';
+        loadUsers();
+      }
+    }
+
     async function api(path, opts = {}) {
-      const tok = tokenEl.value.trim();
-      localStorage.setItem('pfc_token', tok);
       const res = await fetch(path, {
         ...opts,
-        headers: { 'Authorization': 'Bearer ' + tok, 'Content-Type': 'application/json', ...(opts.headers || {}) }
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', ...(opts.headers || {}) }
       });
+      if (res.status === 401) {
+        showLogin(true, authState?.default_password);
+        throw new Error('Authentication required');
+      }
       if (!res.ok) throw new Error(await res.text());
       return res.json();
     }
 
+    async function submitLogin(e) {
+      e.preventDefault();
+      const errEl = document.getElementById('loginErr');
+      errEl.style.display = 'none';
+      const username = document.getElementById('loginUser').value.trim();
+      const password = document.getElementById('loginPass').value;
+      try {
+        const res = await fetch('/api/v1/auth/login', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username, password })
+        });
+        if (!res.ok) {
+          const msg = await res.json().catch(() => ({}));
+          throw new Error(msg.error || 'Invalid credentials');
+        }
+        document.getElementById('loginPass').value = '';
+        await connect();
+      } catch (err) {
+        errEl.textContent = err.message;
+        errEl.style.display = 'block';
+      }
+    }
+
+    async function logout() {
+      await fetch('/api/v1/auth/logout', { method: 'POST', credentials: 'same-origin' });
+      authState = await fetch('/api/v1/auth/status', { credentials: 'same-origin' }).then(r => r.json()).catch(() => null);
+      showLogin(true, authState?.default_password);
+      setPill('warn', 'Signed Out');
+    }
+
+    async function saveSecuritySettings() {
+      const msg = document.getElementById('secMsg');
+      msg.style.color = 'var(--muted)';
+      const no_auth = document.getElementById('secNoAuth').checked;
+      const guest_enabled = document.getElementById('secGuestEnabled').checked;
+      try {
+        const res = await api('/api/v1/auth/settings', { method: 'PUT', body: JSON.stringify({ no_auth, guest_enabled }) });
+        authState = { ...authState, ...res };
+        if (cfg?.server) {
+          cfg.server.no_auth = res.no_auth;
+          cfg.server.guest_enabled = res.guest_enabled;
+        }
+        applyAuthUI();
+        msg.style.color = 'var(--green)';
+        msg.textContent = 'Access settings saved.';
+        if (res.auth_token) {
+          const box = document.getElementById('secNewTokenBox');
+          box.style.display = 'block';
+          box.textContent = 'New Agent Token (copy now): ' + res.auth_token;
+        }
+      } catch (err) {
+        msg.style.color = 'var(--red)';
+        msg.textContent = err.message;
+      }
+    }
+
+    async function regenerateAgentToken() {
+      if (!confirm('Generate a new agent token? Existing VM agents using the old token will need to be updated.')) return;
+      try {
+        const res = await api('/api/v1/auth/settings', { method: 'PUT', body: JSON.stringify({ regenerate_token: true }) });
+        authState = { ...authState, ...res };
+        applyAuthUI();
+        const box = document.getElementById('secNewTokenBox');
+        box.style.display = 'block';
+        box.textContent = 'New Agent Token (copy now): ' + (res.auth_token || '');
+      } catch (err) {
+        alert(err.message);
+      }
+    }
+
     async function connect() {
       try {
-        const [health, c, h, s] = await Promise.all([
+        const [health, st] = await Promise.all([
           fetch('/api/v1/health').then(r => r.json()),
+          fetch('/api/v1/auth/status', { credentials: 'same-origin' }).then(r => r.json())
+        ]);
+        authState = st;
+        if (health?.host) serverHost = health.host;
+        ensureCurrentServerSaved(serverHost);
+        if (health?.version) {
+          document.getElementById('verPill').textContent = health.version;
+          document.getElementById('aboutVer').textContent = health.version;
+        }
+        if (!st.authenticated) {
+          showLogin(true, st.default_password);
+          setPill('warn', 'Sign In · ' + currentServerLabel());
+          return;
+        }
+        const [c, h, s] = await Promise.all([
           api('/api/v1/config'),
           api('/api/v1/hardware'),
           api('/api/v1/status')
         ]);
         cfg = c; hw = h; statusData = s;
-        if (health?.version) {
-          document.getElementById('verPill').textContent = health.version;
-          document.getElementById('aboutVer').textContent = health.version;
-        }
-        document.getElementById('authGroup').style.display = 'none';
-        setPill('ok', 'Connected');
+        showLogin(false);
+        applyAuthUI();
+        setPill('ok', 'Connected to ' + currentServerLabel());
         renderAll();
         if (pollTimer) clearInterval(pollTimer);
         pollTimer = setInterval(pollStatus, 2000);
       } catch (e) {
-        document.getElementById('authGroup').style.display = 'flex';
         setPill('crit', 'Auth / Conn Error');
       }
     }
@@ -356,13 +841,17 @@
     async function saveConfig() {
       await api('/api/v1/config', { method: 'PUT', body: JSON.stringify(cfg) });
       setPill('ok', 'Config Saved');
-      setTimeout(() => setPill('ok', 'Connected'), 1500);
+      setTimeout(() => setPill('ok', 'Connected to ' + currentServerLabel()), 1500);
     }
 
     function exportConfig() {
       if (!cfg) return;
       const copy = JSON.parse(JSON.stringify(cfg));
-      if (copy.server) delete copy.server.auth_token;
+      if (copy.server) {
+        delete copy.server.auth_token;
+        delete copy.server.auth_password_hash;
+        delete copy.server.users;
+      }
       const blob = new Blob([JSON.stringify(copy, null, 2)], { type: 'application/json' });
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
@@ -380,7 +869,7 @@
         await api('/api/v1/config', { method: 'PUT', body: JSON.stringify(parsed) });
         await connect();
         setPill('ok', 'Config Imported');
-        setTimeout(() => setPill('ok', 'Connected'), 2000);
+        setTimeout(() => setPill('ok', 'Connected to ' + currentServerLabel()), 2000);
       } catch (e) {
         alert('Import failed: ' + e.message);
       } finally {
@@ -522,15 +1011,32 @@
       await connect();
     }
 
-    function copyAgentCmd() {
+    async function copyAgentCmd() {
       const os = document.getElementById('newVmOS').value;
+      const vmName = (document.getElementById('newVmName').value || '').trim();
       const url = window.location.origin;
-      const cmd = os === 'windows'
-        ? `irm https://raw.githubusercontent.com/dasehe/PFC/main/scripts/install-agent.ps1 | iex`
-        : `curl -fsSL https://raw.githubusercontent.com/dasehe/PFC/main/scripts/install-agent.sh | bash -s -- --server ${url} --token <TOKEN>`;
-      navigator.clipboard?.writeText(cmd);
-      setPill('ok', 'Installer Copied');
-      setTimeout(() => setPill('ok', 'Connected'), 1500);
+      let tok = '', noAuth = !!authState?.no_auth;
+      try {
+        const res = await api('/api/v1/auth/agent-token');
+        noAuth = !!res.no_auth;
+        tok = res.auth_token || '';
+      } catch {}
+      let cmd = '';
+      if (os === 'windows') {
+        const args = [`-ServerUrl "${url}"`];
+        if (vmName) args.push(`-VmName "${vmName}"`);
+        if (noAuth || !tok) args.push('-NoAuth');
+        else args.push(`-Token "${tok}"`);
+        cmd = `irm https://raw.githubusercontent.com/dasehe/PFC/main/scripts/install-agent.ps1 -OutFile $env:TEMP\\pfc-install.ps1; & $env:TEMP\\pfc-install.ps1 ${args.join(' ')}`;
+      } else {
+        const parts = [`--server ${url}`];
+        if (vmName) parts.push(`--vm ${vmName}`);
+        if (!noAuth && tok) parts.push(`--token ${tok}`);
+        cmd = `curl -fsSL https://raw.githubusercontent.com/dasehe/PFC/main/scripts/install-agent.sh | bash -s -- ${parts.join(' ')}`;
+      }
+      await navigator.clipboard?.writeText(cmd);
+      setPill('ok', noAuth ? 'Installer Copied (no token)' : 'Installer Copied (with token)');
+      setTimeout(() => setPill('ok', 'Connected to ' + currentServerLabel()), 1800);
     }
 
     function renderLive() {
@@ -685,7 +1191,7 @@
       cfg.gpu_controls = (cfg.gpu_controls || []).filter(c => c.id !== id);
       cfg.gpu_controls.push(ctrl);
       setPill('ok', 'GPU Fan Applied');
-      setTimeout(() => setPill('ok', 'Connected'), 1500);
+      setTimeout(() => setPill('ok', 'Connected to ' + currentServerLabel()), 1500);
     }
 
     function renderDiscovered() {

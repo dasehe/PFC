@@ -126,4 +126,5 @@ systemctl enable --now pfc-server.service
 echo ""
 echo "pfc-server installed and running!"
 echo "Web UI: http://$(hostname -I | awk '{print $1}'):${PORT}"
-echo "Token:  $(grep -o '"auth_token": *"[^"]*"' "$CFG_PATH" | cut -d'"' -f4)"
+echo "UI Login: admin / admin (change in Config -> Security)"
+echo "Agent Token: $(grep -o '"auth_token": *"[^"]*"' "$CFG_PATH" | cut -d'"' -f4)"

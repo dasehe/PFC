@@ -1,7 +1,9 @@
 package api
 
 import (
+	"crypto/rand"
 	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"io/fs"
 	"net/http"
@@ -17,6 +19,12 @@ import (
 	"github.com/dasehe/pfc/internal/updater"
 )
 
+type sessionEntry struct {
+	User      string
+	Role      string
+	ExpiresAt time.Time
+}
+
 type Server struct {
 	eng          *engine.Engine
 	hw           *hwmon.Manager
@@ -25,9 +33,15 @@ type Server struct {
 	onExit       func()
 	agentMu      sync.RWMutex
 	agentTargets map[string]*updater.ReleaseInfo // "os/arch" -> target release
+	sessionMu    sync.RWMutex
+	sessions     map[string]sessionEntry
 }
 
-const agentTargetsFile = "/etc/pfc/agent_targets.json"
+const (
+	agentTargetsFile = "/etc/pfc/agent_targets.json"
+	sessionCookie    = "pfc_session"
+	sessionTTL       = 24 * time.Hour
+)
 
 func NewServer(eng *engine.Engine, hw *hwmon.Manager, webFS fs.FS, version string, onExit func()) *Server {
 	s := &Server{
@@ -37,6 +51,7 @@ func NewServer(eng *engine.Engine, hw *hwmon.Manager, webFS fs.FS, version strin
 		version:      version,
 		onExit:       onExit,
 		agentTargets: map[string]*updater.ReleaseInfo{},
+		sessions:     map[string]sessionEntry{},
 	}
 	if b, err := os.ReadFile(agentTargetsFile); err == nil {
 		_ = json.Unmarshal(b, &s.agentTargets)
@@ -51,8 +66,326 @@ func (s *Server) Handler() http.Handler {
 
 func (s *Server) routes(webFS fs.FS) {
 	s.mux.HandleFunc("GET /api/v1/health", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "version": s.version})
+		host, _ := os.Hostname()
+		writeJSON(w, http.StatusOK, map[string]string{
+			"status":  "ok",
+			"version": s.version,
+			"host":    host,
+		})
 	})
+
+	s.mux.Handle("GET /api/v1/auth/agent-token", s.requireAdmin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		srvCfg := s.eng.Config().Server
+		writeJSON(w, http.StatusOK, map[string]any{
+			"no_auth":    srvCfg.NoAuth,
+			"auth_token": srvCfg.AuthToken,
+		})
+	})))
+
+	s.mux.HandleFunc("GET /api/v1/auth/status", func(w http.ResponseWriter, r *http.Request) {
+		srvCfg := s.eng.Config().Server
+		user, role, ok := s.authenticatedUser(r)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"authenticated":    ok,
+			"user":             user,
+			"role":             role,
+			"auth_user":        user,
+			"no_auth":          srvCfg.NoAuth,
+			"guest_enabled":    srvCfg.GuestEnabled,
+			"has_token":        srvCfg.AuthToken != "",
+			"default_password": srvCfg.IsDefaultCredentials(),
+		})
+	})
+
+	s.mux.HandleFunc("POST /api/v1/auth/login", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Username string `json:"username"`
+			Password string `json:"password"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		srvCfg := s.eng.Config().Server
+		srvCfg.EnsureUsers()
+		acct, ok := srvCfg.AuthenticateUser(body.Username, body.Password)
+		if !ok {
+			writeError(w, http.StatusUnauthorized, "invalid username or password")
+			return
+		}
+		sid := s.createSession(acct.Username, acct.Role)
+		http.SetCookie(w, &http.Cookie{
+			Name:     sessionCookie,
+			Value:    sid,
+			Path:     "/",
+			HttpOnly: true,
+			SameSite: http.SameSiteLaxMode,
+			MaxAge:   int(sessionTTL.Seconds()),
+		})
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":               true,
+			"user":             acct.Username,
+			"role":             acct.Role,
+			"default_password": srvCfg.IsDefaultCredentials(),
+		})
+	})
+
+	s.mux.HandleFunc("POST /api/v1/auth/logout", func(w http.ResponseWriter, r *http.Request) {
+		if c, err := r.Cookie(sessionCookie); err == nil && c.Value != "" {
+			s.sessionMu.Lock()
+			delete(s.sessions, c.Value)
+			s.sessionMu.Unlock()
+		}
+		http.SetCookie(w, &http.Cookie{
+			Name:     sessionCookie,
+			Value:    "",
+			Path:     "/",
+			HttpOnly: true,
+			MaxAge:   -1,
+		})
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	})
+
+	// Any logged-in non-guest user can change their own password.
+	s.mux.Handle("PUT /api/v1/auth/password", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		user, role, ok := s.authenticatedUser(r)
+		if !ok || role == "guest" {
+			writeError(w, http.StatusUnauthorized, "sign in required to change password")
+			return
+		}
+		var body struct {
+			CurrentPassword string `json:"current_password"`
+			NewPassword     string `json:"new_password"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if body.NewPassword == "" {
+			writeError(w, http.StatusBadRequest, "new_password is required")
+			return
+		}
+		err := s.eng.UpdateAuthSettings(func(sc *config.ServerConfig) error {
+			sc.EnsureUsers()
+			if _, valid := sc.AuthenticateUser(user, body.CurrentPassword); !valid {
+				return os.ErrPermission
+			}
+			idx := sc.FindUser(user)
+			sc.Users[idx].PasswordHash = config.HashPassword(body.NewPassword)
+			if sc.Users[idx].Username == sc.AuthUser {
+				sc.AuthPasswordHash = sc.Users[idx].PasswordHash
+			}
+			return nil
+		})
+		if err != nil {
+			if os.IsPermission(err) {
+				writeError(w, http.StatusForbidden, "current password is incorrect")
+				return
+			}
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":               true,
+			"default_password": s.eng.Config().Server.IsDefaultCredentials(),
+		})
+	}))
+
+	s.mux.Handle("PUT /api/v1/auth/settings", s.requireAdmin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			NoAuth          *bool  `json:"no_auth"`
+			GuestEnabled    *bool  `json:"guest_enabled"`
+			RegenerateToken bool   `json:"regenerate_token"`
+			Username        string `json:"username"`
+			CurrentPassword string `json:"current_password"`
+			NewPassword     string `json:"new_password"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		curUser, _, _ := s.authenticatedUser(r)
+		var newToken string
+		err := s.eng.UpdateAuthSettings(func(sc *config.ServerConfig) error {
+			sc.EnsureUsers()
+			if body.NoAuth != nil {
+				sc.NoAuth = *body.NoAuth
+				if !sc.NoAuth && sc.AuthToken == "" {
+					sc.AuthToken = config.GenerateToken()
+					newToken = sc.AuthToken
+				}
+			}
+			if body.GuestEnabled != nil {
+				sc.GuestEnabled = *body.GuestEnabled
+			}
+			if body.RegenerateToken {
+				sc.AuthToken = config.GenerateToken()
+				newToken = sc.AuthToken
+			}
+			if body.NewPassword != "" {
+				if _, ok := sc.AuthenticateUser(curUser, body.CurrentPassword); !ok {
+					return os.ErrPermission
+				}
+				idx := sc.FindUser(curUser)
+				sc.Users[idx].PasswordHash = config.HashPassword(body.NewPassword)
+				if sc.Users[idx].Username == sc.AuthUser {
+					sc.AuthPasswordHash = sc.Users[idx].PasswordHash
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			if os.IsPermission(err) {
+				writeError(w, http.StatusForbidden, "current password is incorrect")
+				return
+			}
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		srvCfg := s.eng.Config().Server
+		resp := map[string]any{
+			"ok":               true,
+			"auth_user":        curUser,
+			"no_auth":          srvCfg.NoAuth,
+			"guest_enabled":    srvCfg.GuestEnabled,
+			"has_token":        srvCfg.AuthToken != "",
+			"default_password": srvCfg.IsDefaultCredentials(),
+		}
+		if newToken != "" {
+			resp["auth_token"] = newToken
+		}
+		writeJSON(w, http.StatusOK, resp)
+	})))
+
+	// Admin-only user management CRUD.
+	s.mux.Handle("GET /api/v1/auth/users", s.requireAdmin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		srvCfg := s.eng.Config().Server
+		srvCfg.EnsureUsers()
+		type userView struct {
+			Username string `json:"username"`
+			Role     string `json:"role"`
+		}
+		out := make([]userView, 0, len(srvCfg.Users))
+		for _, u := range srvCfg.Users {
+			out = append(out, userView{Username: u.Username, Role: u.Role})
+		}
+		writeJSON(w, http.StatusOK, out)
+	})))
+
+	s.mux.Handle("POST /api/v1/auth/users", s.requireAdmin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Username string `json:"username"`
+			Password string `json:"password"`
+			Role     string `json:"role"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		body.Username = strings.TrimSpace(body.Username)
+		if body.Username == "" || body.Password == "" {
+			writeError(w, http.StatusBadRequest, "username and password are required")
+			return
+		}
+		if body.Role != config.RoleAdmin {
+			body.Role = config.RoleUser
+		}
+		err := s.eng.UpdateAuthSettings(func(sc *config.ServerConfig) error {
+			sc.EnsureUsers()
+			if sc.FindUser(body.Username) >= 0 {
+				return os.ErrExist
+			}
+			sc.Users = append(sc.Users, config.UserAccount{
+				Username:     body.Username,
+				Role:         body.Role,
+				PasswordHash: config.HashPassword(body.Password),
+			})
+			return nil
+		})
+		if err != nil {
+			if os.IsExist(err) {
+				writeError(w, http.StatusConflict, "user already exists")
+				return
+			}
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"username": body.Username, "role": body.Role})
+	})))
+
+	s.mux.Handle("PUT /api/v1/auth/users/{username}", s.requireAdmin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		target := r.PathValue("username")
+		var body struct {
+			Role     string `json:"role"`
+			Password string `json:"password"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		var updated config.UserAccount
+		err := s.eng.UpdateAuthSettings(func(sc *config.ServerConfig) error {
+			sc.EnsureUsers()
+			idx := sc.FindUser(target)
+			if idx < 0 {
+				return os.ErrNotExist
+			}
+			if body.Role == config.RoleAdmin || body.Role == config.RoleUser {
+				if sc.Users[idx].Role == config.RoleAdmin && body.Role == config.RoleUser && sc.AdminCount() <= 1 {
+					return os.ErrInvalid
+				}
+				sc.Users[idx].Role = body.Role
+			}
+			if body.Password != "" {
+				sc.Users[idx].PasswordHash = config.HashPassword(body.Password)
+				if sc.Users[idx].Username == sc.AuthUser {
+					sc.AuthPasswordHash = sc.Users[idx].PasswordHash
+				}
+			}
+			updated = sc.Users[idx]
+			return nil
+		})
+		if err != nil {
+			switch {
+			case os.IsNotExist(err):
+				writeError(w, http.StatusNotFound, "user not found")
+			case err == os.ErrInvalid:
+				writeError(w, http.StatusConflict, "cannot demote the last admin user")
+			default:
+				writeError(w, http.StatusInternalServerError, err.Error())
+			}
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"username": updated.Username, "role": updated.Role})
+	})))
+
+	s.mux.Handle("DELETE /api/v1/auth/users/{username}", s.requireAdmin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		target := r.PathValue("username")
+		err := s.eng.UpdateAuthSettings(func(sc *config.ServerConfig) error {
+			sc.EnsureUsers()
+			idx := sc.FindUser(target)
+			if idx < 0 {
+				return os.ErrNotExist
+			}
+			if sc.Users[idx].Role == config.RoleAdmin && sc.AdminCount() <= 1 {
+				return os.ErrInvalid
+			}
+			sc.Users = append(sc.Users[:idx], sc.Users[idx+1:]...)
+			return nil
+		})
+		if err != nil {
+			switch {
+			case os.IsNotExist(err):
+				writeError(w, http.StatusNotFound, "user not found")
+			case err == os.ErrInvalid:
+				writeError(w, http.StatusConflict, "cannot delete the last admin user")
+			default:
+				writeError(w, http.StatusInternalServerError, err.Error())
+			}
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"deleted": target})
+	})))
 
 	s.mux.Handle("GET /api/v1/update/check", s.auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ch := r.URL.Query().Get("channel")
@@ -115,7 +448,7 @@ func (s *Server) routes(webFS fs.FS) {
 		})
 	})))
 
-	s.mux.Handle("POST /api/v1/update", s.auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	s.mux.Handle("POST /api/v1/update", s.requireAdmin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Channel string `json:"channel"`
 			Target  string `json:"target"` // "server", "agents", or "all" (default)
@@ -187,11 +520,13 @@ func (s *Server) routes(webFS fs.FS) {
 
 	s.mux.Handle("GET /api/v1/config", s.auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		cfg := s.eng.Config()
-		cfg.Server.AuthToken = "" // never leak token in GET config
+		cfg.Server.AuthToken = ""        // never leak token in GET config
+		cfg.Server.AuthPasswordHash = "" // never leak password hash
+		cfg.Server.Users = nil           // never leak user password hashes
 		writeJSON(w, http.StatusOK, cfg)
 	})))
 
-	s.mux.Handle("PUT /api/v1/config", s.auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	s.mux.Handle("PUT /api/v1/config", s.requireAdmin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var next config.Config
 		if err := json.NewDecoder(r.Body).Decode(&next); err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
@@ -204,7 +539,7 @@ func (s *Server) routes(webFS fs.FS) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "saved"})
 	})))
 
-	s.mux.Handle("POST /api/v1/mode", s.auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	s.mux.Handle("POST /api/v1/mode", s.requireAdmin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Mode config.Mode `json:"mode"`
 		}
@@ -225,7 +560,7 @@ func (s *Server) routes(webFS fs.FS) {
 		writeJSON(w, http.StatusOK, map[string]any{"mode": body.Mode})
 	})))
 
-	s.mux.Handle("POST /api/v1/profiles", s.auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	s.mux.Handle("POST /api/v1/profiles", s.requireAdmin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			ID   string `json:"id"`
 			Name string `json:"name"`
@@ -245,7 +580,7 @@ func (s *Server) routes(webFS fs.FS) {
 		writeJSON(w, http.StatusOK, prof)
 	})))
 
-	s.mux.Handle("DELETE /api/v1/profiles/{id}", s.auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	s.mux.Handle("DELETE /api/v1/profiles/{id}", s.requireAdmin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
 		if err := s.eng.DeleteProfile(id); err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
@@ -254,7 +589,7 @@ func (s *Server) routes(webFS fs.FS) {
 		writeJSON(w, http.StatusOK, map[string]string{"deleted": id})
 	})))
 
-	s.mux.Handle("POST /api/v1/profiles/{id}/activate", s.auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	s.mux.Handle("POST /api/v1/profiles/{id}/activate", s.requireAdmin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
 		if err := s.eng.ActivateProfile(id); err != nil {
 			writeError(w, http.StatusNotFound, err.Error())
@@ -263,7 +598,7 @@ func (s *Server) routes(webFS fs.FS) {
 		writeJSON(w, http.StatusOK, map[string]string{"active_profile": id})
 	})))
 
-	s.mux.Handle("POST /api/v1/fans/calibrate", s.auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	s.mux.Handle("POST /api/v1/fans/calibrate", s.requireAdmin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			FanID string `json:"fan_id"`
 		}
@@ -278,7 +613,7 @@ func (s *Server) routes(webFS fs.FS) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "calibrating", "fan_id": body.FanID})
 	})))
 
-	s.mux.Handle("POST /api/v1/fans/identify", s.auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	s.mux.Handle("POST /api/v1/fans/identify", s.requireAdmin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Driver     string `json:"driver"`
 			DevicePath string `json:"device_path"`
@@ -305,7 +640,7 @@ func (s *Server) routes(webFS fs.FS) {
 		writeJSON(w, http.StatusOK, s.eng.Status().Identify)
 	})))
 
-	s.mux.Handle("POST /api/v1/vms", s.auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	s.mux.Handle("POST /api/v1/vms", s.requireAdmin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var vm config.VMConfig
 		if err := json.NewDecoder(r.Body).Decode(&vm); err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
@@ -322,7 +657,7 @@ func (s *Server) routes(webFS fs.FS) {
 		writeJSON(w, http.StatusOK, vm)
 	})))
 
-	s.mux.Handle("DELETE /api/v1/vms/{name}", s.auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	s.mux.Handle("DELETE /api/v1/vms/{name}", s.requireAdmin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		name := r.PathValue("name")
 		if err := s.eng.RemoveVM(name); err != nil {
 			writeError(w, http.StatusInternalServerError, err.Error())
@@ -331,7 +666,7 @@ func (s *Server) routes(webFS fs.FS) {
 		writeJSON(w, http.StatusOK, map[string]string{"deleted": name})
 	})))
 
-	s.mux.Handle("POST /api/v1/gpus/control", s.auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	s.mux.Handle("POST /api/v1/gpus/control", s.requireAdmin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var ctrl config.GPUControlConfig
 		if err := json.NewDecoder(r.Body).Decode(&ctrl); err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
@@ -349,7 +684,7 @@ func (s *Server) routes(webFS fs.FS) {
 		writeJSON(w, http.StatusOK, ctrl)
 	})))
 
-	s.mux.Handle("POST /api/v1/telemetry", s.auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	s.mux.Handle("POST /api/v1/telemetry", s.telemetryAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			VMName         string              `json:"vm_name"`
 			OS             string              `json:"os"`
@@ -398,14 +733,82 @@ func (s *Server) routes(webFS fs.FS) {
 	}
 }
 
+func (s *Server) createSession(user, role string) string {
+	b := make([]byte, 32)
+	_, _ = rand.Read(b)
+	sid := hex.EncodeToString(b)
+	s.sessionMu.Lock()
+	s.sessions[sid] = sessionEntry{User: user, Role: role, ExpiresAt: time.Now().Add(sessionTTL)}
+	s.sessionMu.Unlock()
+	return sid
+}
+
+func (s *Server) authenticatedUser(r *http.Request) (string, string, bool) {
+	// 1. Check session cookie (Web UI login)
+	if c, err := r.Cookie(sessionCookie); err == nil && c.Value != "" {
+		s.sessionMu.RLock()
+		ent, ok := s.sessions[c.Value]
+		s.sessionMu.RUnlock()
+		if ok && time.Now().Before(ent.ExpiresAt) {
+			return ent.User, ent.Role, true
+		}
+		if ok {
+			s.sessionMu.Lock()
+			delete(s.sessions, c.Value)
+			s.sessionMu.Unlock()
+		}
+	}
+	// 2. Check Bearer token (API scripts / backwards compatibility -> admin role)
+	srvCfg := s.eng.Config().Server
+	if srvCfg.AuthToken != "" {
+		hdr := r.Header.Get("Authorization")
+		const prefix = "Bearer "
+		if strings.HasPrefix(hdr, prefix) {
+			got := strings.TrimPrefix(hdr, prefix)
+			if subtle.ConstantTimeCompare([]byte(got), []byte(srvCfg.AuthToken)) == 1 {
+				return srvCfg.AuthUser, config.RoleAdmin, true
+			}
+		}
+	}
+	// 3. Guest mode (read-only Monitor access without login)
+	if srvCfg.GuestEnabled {
+		return "guest", "guest", true
+	}
+	return "", "", false
+}
+
 func (s *Server) auth(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, _, ok := s.authenticatedUser(r); !ok {
+			writeError(w, http.StatusUnauthorized, "authentication required")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) requireAdmin(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, role, ok := s.authenticatedUser(r)
+		if !ok {
+			writeError(w, http.StatusUnauthorized, "authentication required")
+			return
+		}
+		if role != config.RoleAdmin {
+			writeError(w, http.StatusForbidden, "admin permission required")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) telemetryAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		srvCfg := s.eng.Config().Server
 		if srvCfg.NoAuth || srvCfg.AuthToken == "" {
 			next.ServeHTTP(w, r)
 			return
 		}
-		token := srvCfg.AuthToken
 		hdr := r.Header.Get("Authorization")
 		const prefix = "Bearer "
 		if !strings.HasPrefix(hdr, prefix) {
@@ -413,7 +816,7 @@ func (s *Server) auth(next http.Handler) http.Handler {
 			return
 		}
 		got := strings.TrimPrefix(hdr, prefix)
-		if subtle.ConstantTimeCompare([]byte(got), []byte(token)) != 1 {
+		if subtle.ConstantTimeCompare([]byte(got), []byte(srvCfg.AuthToken)) != 1 {
 			writeError(w, http.StatusUnauthorized, "invalid token")
 			return
 		}

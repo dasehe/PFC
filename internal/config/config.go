@@ -2,11 +2,14 @@ package config
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // Mode defines how pfc-server controls PWM channels.
@@ -61,10 +64,132 @@ type GPUControlConfig struct {
 	MaxPWM   int    `json:"max_pwm"`
 }
 
+const (
+	DefaultAuthUser = "admin"
+	DefaultAuthPass = "admin"
+	RoleAdmin       = "admin"
+	RoleUser        = "user"
+)
+
+// UserAccount stores a Web UI account and its role ("admin" or "user").
+type UserAccount struct {
+	Username     string `json:"username"`
+	Role         string `json:"role"`
+	PasswordHash string `json:"password_hash"`
+}
+
 type ServerConfig struct {
-	ListenAddr string `json:"listen_addr"`
-	AuthToken  string `json:"auth_token"`
-	NoAuth     bool   `json:"no_auth,omitempty"`
+	ListenAddr       string        `json:"listen_addr"`
+	AuthToken        string        `json:"auth_token"`
+	NoAuth           bool          `json:"no_auth,omitempty"`
+	GuestEnabled     bool          `json:"guest_enabled,omitempty"`
+	AuthUser         string        `json:"auth_user,omitempty"`
+	AuthPasswordHash string        `json:"auth_password_hash,omitempty"`
+	Users            []UserAccount `json:"users,omitempty"`
+}
+
+// EnsureUsers migrates legacy single-user fields into Users when empty.
+func (s *ServerConfig) EnsureUsers() {
+	if len(s.Users) > 0 {
+		for i := range s.Users {
+			if s.Users[i].Role != RoleAdmin && s.Users[i].Role != RoleUser {
+				s.Users[i].Role = RoleUser
+			}
+		}
+		return
+	}
+	u := s.AuthUser
+	if u == "" {
+		u = DefaultAuthUser
+	}
+	h := s.AuthPasswordHash
+	if h == "" {
+		h = HashPassword(DefaultAuthPass)
+	}
+	s.AuthUser = u
+	s.AuthPasswordHash = h
+	s.Users = []UserAccount{{Username: u, Role: RoleAdmin, PasswordHash: h}}
+}
+
+// FindUser returns the index of username in Users, or -1 if missing.
+func (s ServerConfig) FindUser(username string) int {
+	for i, u := range s.Users {
+		if subtle.ConstantTimeCompare([]byte(u.Username), []byte(username)) == 1 {
+			return i
+		}
+	}
+	return -1
+}
+
+// AuthenticateUser verifies username and password and returns the matching account.
+func (s ServerConfig) AuthenticateUser(username, plain string) (UserAccount, bool) {
+	idx := s.FindUser(username)
+	if idx < 0 {
+		return UserAccount{}, false
+	}
+	u := s.Users[idx]
+	if !verifyHash(u.PasswordHash, plain) {
+		return UserAccount{}, false
+	}
+	return u, true
+}
+
+// AdminCount returns how many accounts currently hold the admin role.
+func (s ServerConfig) AdminCount() int {
+	n := 0
+	for _, u := range s.Users {
+		if u.Role == RoleAdmin {
+			n++
+		}
+	}
+	return n
+}
+
+// HashPassword hashes a plaintext password with a random salt using iterated SHA-256.
+func HashPassword(plain string) string {
+	saltBytes := make([]byte, 16)
+	_, _ = rand.Read(saltBytes)
+	salt := hex.EncodeToString(saltBytes)
+	return salt + ":" + computeHash(salt, plain)
+}
+
+func computeHash(salt, plain string) string {
+	sum := sha256.Sum256([]byte(salt + ":" + plain))
+	for i := 0; i < 4096; i++ {
+		sum = sha256.Sum256(sum[:])
+	}
+	return hex.EncodeToString(sum[:])
+}
+
+// SetPassword sets a newly salted password hash.
+func (s *ServerConfig) SetPassword(plain string) {
+	s.AuthPasswordHash = HashPassword(plain)
+}
+
+func verifyHash(stored, plain string) bool {
+	if stored == "" {
+		return false
+	}
+	parts := strings.SplitN(stored, ":", 2)
+	if len(parts) != 2 {
+		return false
+	}
+	got := computeHash(parts[0], plain)
+	return subtle.ConstantTimeCompare([]byte(got), []byte(parts[1])) == 1
+}
+
+// VerifyPassword checks a plaintext password against the stored salted hash.
+func (s ServerConfig) VerifyPassword(plain string) bool {
+	return verifyHash(s.AuthPasswordHash, plain)
+}
+
+// IsDefaultCredentials returns true when admin / admin is still active.
+func (s ServerConfig) IsDefaultCredentials() bool {
+	if len(s.Users) > 0 {
+		_, ok := s.AuthenticateUser(DefaultAuthUser, DefaultAuthPass)
+		return ok
+	}
+	return s.AuthUser == DefaultAuthUser && s.VerifyPassword(DefaultAuthPass)
 }
 
 type FanConfig struct {
@@ -124,10 +249,16 @@ type ProfileConfig struct {
 // DefaultConfig returns a safe baseline configuration.
 func DefaultConfig() *Config {
 	return &Config{
-		Server: ServerConfig{
-			ListenAddr: "0.0.0.0:9876",
-			AuthToken:  generateToken(),
-		},
+		Server: func() ServerConfig {
+			h := HashPassword(DefaultAuthPass)
+			return ServerConfig{
+				ListenAddr:       "0.0.0.0:9876",
+				AuthToken:        GenerateToken(),
+				AuthUser:         DefaultAuthUser,
+				AuthPasswordHash: h,
+				Users:            []UserAccount{{Username: DefaultAuthUser, Role: RoleAdmin, PasswordHash: h}},
+			}
+		}(),
 		Mode:          ModeBIOS,
 		ActiveProfile: "balanced",
 		CriticalTempC: 85.0,
@@ -191,8 +322,9 @@ func Load(path string) (*Config, error) {
 		cfg.CriticalTempC = 85.0
 	}
 	if !cfg.Server.NoAuth && cfg.Server.AuthToken == "" {
-		cfg.Server.AuthToken = generateToken()
+		cfg.Server.AuthToken = GenerateToken()
 	}
+	cfg.Server.EnsureUsers()
 	return &cfg, nil
 }
 
@@ -212,7 +344,8 @@ func Save(path string, cfg *Config) error {
 	return os.Rename(tmp, path)
 }
 
-func generateToken() string {
+// GenerateToken creates a random hex token for VM agent authentication.
+func GenerateToken() string {
 	b := make([]byte, 24)
 	if _, err := rand.Read(b); err != nil {
 		return "pfc-change-me-token"
