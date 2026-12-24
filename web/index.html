@@ -1469,6 +1469,14 @@
         const barEl = document.getElementById('bar-' + f.id);
         if (rpmEl) rpmEl.textContent = f.rpm + ' RPM';
         if (pwmEl) pwmEl.textContent = f.target_pwm + '%';
+        const srctEl = document.getElementById('srct-' + f.id);
+        if (srctEl) {
+          if (typeof f.source_temp_c === 'number') {
+            srctEl.textContent = `${f.source_temp_c.toFixed(1)} °C${f.source_label ? ` (${f.source_label})` : ''}`;
+          } else {
+            srctEl.textContent = f.source_label || '—';
+          }
+        }
         if (barEl) barEl.style.width = f.target_pwm + '%';
       });
       renderGPUs();
@@ -1698,6 +1706,7 @@
           </div>
           <div class="bar"><div id="bar-${f.id}" style="width:0%"></div></div>
           <div class="field"><span>Target PWM</span><strong id="pwm-${f.id}">--%</strong></div>
+          <div class="field"><span>Source Temp</span><strong id="srct-${f.id}" style="color:var(--text)">--</strong></div>
           <div class="field"><span>Enabled</span><input type="checkbox" ${f.enabled ? 'checked' : ''} onchange="cfg.fans[${idx}].enabled=this.checked" style="width:auto" /></div>
           <div class="field"><span>Mode</span>
             <select onchange="cfg.fans[${idx}].mode=this.value;renderFans()">
@@ -1756,7 +1765,17 @@
       if (cal.done && dismissedCalKey === calKey) { box.style.display = 'none'; return; }
       if (cal.done && !lastCalDone) {
         lastCalDone = true;
-        api('/api/v1/config').then(c => { cfg = c; renderFans(); });
+        // Merge only the newly calibrated fan's measured values so unsaved edits (e.g. Min/Max %, curves, other fans) are never wiped.
+        const target = cfg?.fans?.find(x => x.id === cal.fan_id);
+        if (target) {
+          target.start_pwm = cal.start_pwm;
+          target.stop_pwm = cal.stop_pwm;
+          target.eff_min_pwm = cal.eff_min_pwm || 0;
+          target.eff_max_pwm = cal.eff_max_pwm || 100;
+          target.min_rpm = cal.min_rpm || 0;
+          target.max_rpm = cal.max_rpm || 0;
+          renderFans();
+        }
       }
       if (cal.active) { lastCalDone = false; dismissedCalKey = ''; }
       box.style.display = 'block';

@@ -60,12 +60,14 @@ type CalibrateState struct {
 
 // FanStatus summarizes live state for a configured fan.
 type FanStatus struct {
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	RPM        int    `json:"rpm"`
-	TargetPWM  int    `json:"target_pwm"`
-	CurveID    string `json:"curve_id"`
-	LastError  string `json:"last_error,omitempty"`
+	ID          string   `json:"id"`
+	Name        string   `json:"name"`
+	RPM         int      `json:"rpm"`
+	TargetPWM   int      `json:"target_pwm"`
+	CurveID     string   `json:"curve_id"`
+	SourceTempC *float64 `json:"source_temp_c,omitempty"`
+	SourceLabel string   `json:"source_label,omitempty"`
+	LastError   string   `json:"last_error,omitempty"`
 }
 
 // IdentifyState tracks an active single-fan identification pulse.
@@ -564,17 +566,55 @@ func (e *Engine) StartCalibrate(fanID string) error {
 			startPWM = stopPWM
 		}
 
-		// 8. Sweep 30% -> 100% in 10% steps to find true MaxRPM and earliest EffMaxPWM plateau
-		samples := make([]pwmSample, 0, 8)
-		for p := 30; p <= 100; p += 10 {
-			samples = append(samples, pwmSample{pwm: p, rpm: setCal("measuring-max", p, 2500*time.Millisecond)})
+		// 8. Coarse sweep 20% -> 100% in 10% steps to find true MaxRPM and coarse EffMaxPWM plateau
+		samples := make([]pwmSample, 0, 9)
+		for p := 20; p <= 100; p += 10 {
+			samples = append(samples, pwmSample{pwm: p, rpm: setCal("measuring-max-coarse", p, 3500*time.Millisecond)})
 		}
-		effMaxPWM, maxRPM := detectEffMax(samples)
+		coarseEffMax, maxRPM := detectEffMax(samples)
+
+		// 9. Fine 1% sweep around coarseEffMax to pinpoint exact EffMaxPWM plateau
+		fineLo := coarseEffMax - 12
+		if fineLo < stopPWM {
+			fineLo = stopPWM
+		}
+		if fineLo < 5 {
+			fineLo = 5
+		}
+		fineHi := coarseEffMax + 4
+		if fineHi > 100 {
+			fineHi = 100
+		}
+		fineSamples := make([]pwmSample, 0, fineHi-fineLo+1)
+		for p := fineLo; p <= fineHi; p++ {
+			fineSamples = append(fineSamples, pwmSample{pwm: p, rpm: setCal("measuring-max-fine", p, 3500*time.Millisecond)})
+		}
+		effMaxPWM, fineMaxRPM := detectEffMax(fineSamples)
+		if fineMaxRPM > maxRPM {
+			maxRPM = fineMaxRPM
+		}
+
+		// 10. On fans that never stop (e.g. nouveau GPUs), do a fine 1% sweep upward from 0%
+		// to find the exact EffMinPWM where RPM actually starts climbing above the hardware floor.
 		if neverStops {
-			// Refine EffMinPWM on GPUs/fans that never hit 0 RPM (detect where RPM starts rising above minRPM+60)
-			if effMinPWM <= 0 {
-				effMinPWM = stopPWM
+			floorRPM := setCal("measuring-min-fine", 0, 4*time.Second)
+			if floorRPM > 0 {
+				minRPM = floorRPM
 			}
+			effMinPWM = 0
+			for p := 1; p <= effMaxPWM && p <= 50; p++ {
+				rpm := setCal("measuring-min-fine", p, 3500*time.Millisecond)
+				if rpm > floorRPM+60 {
+					effMinPWM = p - 1
+					if effMinPWM < 0 {
+						effMinPWM = 0
+					}
+					break
+				}
+			}
+			stopPWM = effMinPWM
+			startPWM = effMinPWM
+			startRPM = minRPM
 		}
 
 		e.mu.Lock()
@@ -845,6 +885,7 @@ func (e *Engine) Step(now time.Time) {
 		}
 
 		if e.cfg.Mode == config.ModeBIOS && !failSafe {
+			fs.SourceLabel = "BIOS Auto"
 			if err := e.hw.RestoreBIOS(fan.Driver, fan.DevicePath, fan.PWMChannel); err != nil {
 				fs.LastError = err.Error()
 			}
@@ -855,11 +896,24 @@ func (e *Engine) Step(now time.Time) {
 		targetPWM := fan.MinPWM
 		if failSafe {
 			targetPWM = 100
+			mt := maxTemp
+			fs.SourceTempC = &mt
+			fs.SourceLabel = "FAIL-SAFE"
 		} else if e.cfg.Mode == config.ModeManual || fan.Mode == "manual" {
 			targetPWM = clampPWM(fan.ManualPWM, fan.MinPWM, fan.MaxPWM)
+			fs.SourceLabel = "Manual"
+			if curve, ok := curvesByID[fan.CurveID]; ok {
+				if tempC, hasTemp := resolveCurveTemp(curve, hostTemps, activeVMs, e.cfg.Mode == config.ModeVMAssisted); hasTemp {
+					tc := tempC
+					fs.SourceTempC = &tc
+				}
+			}
 		} else if curve, ok := curvesByID[fan.CurveID]; ok {
 			tempC, hasTemp := resolveCurveTemp(curve, hostTemps, activeVMs, e.cfg.Mode == config.ModeVMAssisted)
 			if hasTemp {
+				tc := tempC
+				fs.SourceTempC = &tc
+				fs.SourceLabel = curve.Name
 				st := e.fanState[fan.ID]
 				if st == nil {
 					st = &fanRuntimeState{}
