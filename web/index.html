@@ -240,15 +240,15 @@
     </div>
   </div>
 
-  <!-- TAB 2: CONFIG (1. Cooling & Fans, 2. Security, 3. Users & Permissions) -->
+  <!-- TAB 2: CONFIG (Independent sub-pages: Cooling & Fans, Security, Users & Permissions) -->
   <div id="tab-config" class="tab-view">
-    <div class="controls" style="margin-bottom:12px">
-      <button onclick="document.getElementById('cfg-cooling').scrollIntoView({behavior:'smooth'})">Cooling &amp; Fans</button>
-      <button onclick="document.getElementById('cfg-security').scrollIntoView({behavior:'smooth'})">Security</button>
-      <button onclick="document.getElementById('cfg-users').scrollIntoView({behavior:'smooth'})">Users &amp; Permissions</button>
+    <div class="tabs" style="margin-bottom:14px">
+      <button class="tab-btn cfg-sub-btn active" data-sub="cooling" onclick="switchCfgPage('cooling')">Cooling &amp; Fans</button>
+      <button class="tab-btn cfg-sub-btn" data-sub="security" onclick="switchCfgPage('security')">Security</button>
+      <button class="tab-btn cfg-sub-btn" data-sub="users" onclick="switchCfgPage('users')">Users &amp; Permissions</button>
     </div>
 
-    <h3 id="cfg-cooling" style="margin:8px 0 8px;font-size:0.9rem;color:var(--muted);text-transform:uppercase;letter-spacing:0.06em">1. Cooling &amp; Fans</h3>
+    <div id="cfg-page-cooling" class="cfg-subpage">
     <div class="card" data-sec="curveCard">
       <h2 onclick="toggleCollapse('curveCard', event)">
         <span>▾ Curve Editor</span>
@@ -316,8 +316,9 @@
         <div id="customizeList" class="controls"></div>
       </div>
     </div>
+    </div>
 
-    <h3 id="cfg-security" style="margin:18px 0 8px;font-size:0.9rem;color:var(--muted);text-transform:uppercase;letter-spacing:0.06em">2. Security</h3>
+    <div id="cfg-page-security" class="cfg-subpage" style="display:none">
     <div class="card" data-sec="securityCard">
       <h2 onclick="toggleCollapse('securityCard', event)">
         <span>▾ Security &amp; Agent Token</span>
@@ -343,8 +344,9 @@
         <div id="secNewTokenBox" class="hint" style="display:none;margin-top:6px;word-break:break-all;color:var(--green)"></div>
       </div>
     </div>
+    </div>
 
-    <h3 id="cfg-users" style="margin:18px 0 8px;font-size:0.9rem;color:var(--muted);text-transform:uppercase;letter-spacing:0.06em">3. Users &amp; Permissions</h3>
+    <div id="cfg-page-users" class="cfg-subpage" style="display:none">
     <div class="card" data-sec="usersCard">
       <h2 onclick="toggleCollapse('usersCard', event)">
         <span>▾ Users &amp; Permissions</span>
@@ -362,6 +364,7 @@
         </div>
         <div id="usersMsg" class="hint" style="margin-top:6px"></div>
       </div>
+    </div>
     </div>
   </div>
 
@@ -537,9 +540,15 @@
     };
 
     function switchTab(name) {
-      document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
+      document.querySelectorAll('.tab-btn[data-tab]').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
       document.querySelectorAll('.tab-view').forEach(v => v.classList.toggle('active', v.id === 'tab-' + name));
       if (name === 'about' && authState?.authenticated && !lastUpdateData) checkUpdate();
+    }
+
+    function switchCfgPage(sub) {
+      document.querySelectorAll('.cfg-sub-btn').forEach(b => b.classList.toggle('active', b.dataset.sub === sub));
+      document.querySelectorAll('.cfg-subpage').forEach(p => p.style.display = (p.id === 'cfg-page-' + sub) ? 'block' : 'none');
+      if (sub === 'users' && isAdmin()) loadUsers();
     }
 
     function showLogin(show, defaultPwd = false) {
@@ -1278,6 +1287,7 @@
     function renderLive() {
       if (!statusData) return;
       document.getElementById('failSafePill').style.display = statusData.fail_safe ? 'inline-block' : 'none';
+      syncAgentsFromHeartbeat();
 
       const hiddenSensors = new Set(cfg?.ui_prefs?.hidden_sensors || []);
       const hs = document.getElementById('hostSensors');
@@ -1618,7 +1628,7 @@
       box.style.display = 'block';
       box.innerHTML = cal.active
         ? `<strong>Calibrating ${cal.fan_id}</strong> (${cal.phase}): ${cal.current_pwm}% → ${cal.current_rpm} RPM`
-        : `<strong>Calibration complete (${cal.fan_id})</strong>: Start = <strong>${cal.start_pwm}%</strong> · Stop = <strong>${cal.stop_pwm}%</strong>`;
+        : `<strong>Calibration complete (${cal.fan_id})</strong>: Start = <strong>${cal.start_pwm}%</strong>${cal.start_rpm ? ` (${cal.start_rpm} RPM)` : ''} · Stop = <strong>${cal.stop_pwm}%</strong>${cal.min_rpm ? ` (${cal.min_rpm} RPM)` : ''}${cal.max_rpm ? ` · Max = <strong>${cal.max_rpm} RPM</strong>` : ''}`;
     }
 
     function moveFan(idx, delta) {
@@ -1795,6 +1805,53 @@
       return A.pre < B.pre ? -1 : 1;
     }
 
+    const pendingAgentTargets = {};
+
+    function syncAgentsFromHeartbeat() {
+      if (!lastUpdateData || !statusData) return;
+      const liveVMs = statusData.vms || {};
+      const agents = lastUpdateData.agents || [];
+      let changed = false;
+      const srv = lastUpdateData.server || {};
+
+      // Update versions of already-listed agents from live heartbeat.
+      agents.forEach(a => {
+        const vm = liveVMs[a.vm_name];
+        if (vm && vm.version && vm.version !== a.current_version) {
+          a.current_version = vm.version;
+          changed = true;
+        }
+        if (pendingAgentTargets[a.vm_name] && a.current_version === pendingAgentTargets[a.vm_name]) {
+          delete pendingAgentTargets[a.vm_name];
+          changed = true;
+        }
+      });
+
+      // Add newly connected agents that were not in the last check.
+      Object.values(liveVMs).forEach(vm => {
+        if (!agents.some(a => a.vm_name === vm.vm_name)) {
+          agents.push({
+            vm_name: vm.vm_name,
+            os: vm.os || 'linux',
+            arch: vm.arch || 'amd64',
+            current_version: vm.version || '?',
+            dev: srv.dev,
+            stable: srv.stable
+          });
+          changed = true;
+        }
+      });
+
+      if (changed) {
+        lastUpdateData.agents = agents;
+        renderUpdateTable();
+        const el = document.getElementById('updateStatus');
+        if (el && Object.keys(pendingAgentTargets).length === 0 && /Queued update|Updating/i.test(el.textContent || '')) {
+          el.textContent = 'All agent updates completed.';
+        }
+      }
+    }
+
     function renderUpdateTable() {
       const box = document.getElementById('updateVariants');
       if (!lastUpdateData) return;
@@ -1805,13 +1862,15 @@
           name: `<strong>Server</strong> <small style="color:var(--muted)">(${currentServerLabel()})</small>`,
           cur: srv.current_version || '?',
           dev: srv.dev?.tag_name || '—',
-          stable: srv.stable?.tag_name || '—'
+          stable: srv.stable?.tag_name || '—',
+          pending: ''
         },
         ...(lastUpdateData.agents || []).map(a => ({
           name: `<strong>Agent: ${a.vm_name}</strong> <small style="color:var(--muted)">(${a.os}/${a.arch})</small>`,
           cur: a.current_version || '?',
           dev: a.dev?.tag_name || '—',
-          stable: a.stable?.tag_name || '—'
+          stable: a.stable?.tag_name || '—',
+          pending: pendingAgentTargets[a.vm_name] || ''
         }))
       ];
       const thStyle = 'text-align:left;padding:6px 8px;border-bottom:1px solid var(--border);color:var(--muted);font-size:0.74rem';
@@ -1823,10 +1882,18 @@
         const cmp = (target && target !== '—') ? cmpVerJs(target, r.cur) : 0;
         const isDown = cmp < 0;
         const isUpd = cmp > 0;
-        const statusPill = isDown
-          ? `<span class="pill warn" style="font-size:0.7rem">Downgrade</span>`
-          : (isUpd ? `<span class="pill warn" style="font-size:0.7rem">Update available</span>`
-          : (target === '—' ? `<span class="pill" style="font-size:0.7rem">—</span>` : `<span class="pill ok" style="font-size:0.7rem">Up to date</span>`));
+        let statusPill = '';
+        if (r.pending) {
+          statusPill = `<span class="pill warn" style="font-size:0.7rem">Updating → ${r.pending}</span>`;
+        } else if (isDown) {
+          statusPill = `<span class="pill warn" style="font-size:0.7rem">Downgrade</span>`;
+        } else if (isUpd) {
+          statusPill = `<span class="pill warn" style="font-size:0.7rem">Update available</span>`;
+        } else if (target === '—') {
+          statusPill = `<span class="pill" style="font-size:0.7rem">—</span>`;
+        } else {
+          statusPill = `<span class="pill ok" style="font-size:0.7rem">Up to date</span>`;
+        }
         const tStyle = isDown ? 'color:var(--amber);font-weight:700' : (isUpd ? `color:${availColor};font-weight:700` : '');
         return `<tr>
           <td style="${tdStyle}">${r.name}</td>
@@ -1895,7 +1962,10 @@
       el.textContent = 'Saving backup & applying update...';
       try {
         const res = await api('/api/v1/update', { method: 'POST', body: JSON.stringify({ channel: ch, target }) });
-        const agentCount = Object.keys(res.agent_targets || {}).length;
+        const agentTargets = res.agent_targets || {};
+        Object.entries(agentTargets).forEach(([vm, tag]) => { pendingAgentTargets[vm] = tag; });
+        const agentCount = Object.keys(agentTargets).length;
+        renderUpdateTable();
         if (res.restarting) {
           el.textContent = `Server -> ${res.updated_to} (restarting, page will reload)...${agentCount ? ` · ${agentCount} agent(s) queued` : ''}`;
           const waitOnline = setInterval(async () => {

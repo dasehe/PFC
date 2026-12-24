@@ -137,3 +137,15 @@ func TestIdentifyPulseAndExpiry(t *testing.T) {
 		t.Fatalf("expected identify expired and restored to 25%%, got %+v", st)
 	}
 }
+
+func TestMedian3(t *testing.T) {
+	if got := median3(0, 2591, 0); got != 0 {
+		t.Fatalf("expected median3(0, 2591, 0) = 0, got %d", got)
+	}
+	if got := median3(420, 415, 430); got != 420 {
+		t.Fatalf("expected median3(420, 415, 430) = 420, got %d", got)
+	}
+	if got := median3(100, 100, 100); got != 100 {
+		t.Fatalf("expected median3(100, 100, 100) = 100, got %d", got)
+	}
+}

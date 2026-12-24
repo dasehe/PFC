@@ -49,6 +49,9 @@ type CalibrateState struct {
 	CurrentRPM int    `json:"current_rpm"`
 	StopPWM    int    `json:"stop_pwm"`
 	StartPWM   int    `json:"start_pwm"`
+	MinRPM     int    `json:"min_rpm,omitempty"`
+	StartRPM   int    `json:"start_rpm,omitempty"`
+	MaxRPM     int    `json:"max_rpm,omitempty"`
 	Done       bool   `json:"done"`
 }
 
@@ -402,7 +405,7 @@ func (e *Engine) StartCalibrate(fanID string) error {
 	e.mu.Unlock()
 
 	go func(fan config.FanConfig) {
-		readRPM := func() int {
+		readRPMOnce := func() int {
 			snap, err := e.hw.Discover()
 			if err != nil {
 				return 0
@@ -414,6 +417,15 @@ func (e *Engine) StartCalibrate(fanID string) error {
 			}
 			return 0
 		}
+		// Multi-sample median eliminates single-reading tach glitches (e.g. nct6798 stall spikes).
+		readStableRPM := func() int {
+			a := readRPMOnce()
+			time.Sleep(450 * time.Millisecond)
+			b := readRPMOnce()
+			time.Sleep(450 * time.Millisecond)
+			c := readRPMOnce()
+			return median3(a, b, c)
+		}
 		setCal := func(phase string, pwm int, wait time.Duration) int {
 			_ = e.hw.SetPWMPercent(fan.Driver, fan.DevicePath, fan.PWMChannel, pwm)
 			e.mu.Lock()
@@ -423,7 +435,7 @@ func (e *Engine) StartCalibrate(fanID string) error {
 			}
 			e.mu.Unlock()
 			time.Sleep(wait)
-			rpm := readRPM()
+			rpm := readStableRPM()
 			e.mu.Lock()
 			if e.calibrate != nil {
 				e.calibrate.CurrentRPM = rpm
@@ -431,53 +443,113 @@ func (e *Engine) StartCalibrate(fanID string) error {
 			e.mu.Unlock()
 			return rpm
 		}
+		waitStopped := func(phase string) {
+			zeros := 0
+			for w := 0; w < 8; w++ {
+				if setCal(phase, 0, 2*time.Second) == 0 {
+					zeros++
+					if zeros >= 2 {
+						return
+					}
+				} else {
+					zeros = 0
+				}
+			}
+		}
 
-		// 1. Spin up to 50%
-		setCal("spin-up", 50, 3*time.Second)
+		// 1. Spin up to 60% to stabilize fan
+		setCal("spin-up", 60, 4*time.Second)
 
-		// 2. Coarse sweep down (45% -> 0% in 5% steps, 4s settle for inertia)
+		// 2. Coarse sweep down (50% -> 0% in 5% steps, 4.5s settle)
 		coarseStall := 0
-		for p := 45; p >= 0; p -= 5 {
-			if setCal("finding-stop-coarse", p, 4*time.Second) == 0 {
+		for p := 50; p >= 0; p -= 5 {
+			if setCal("finding-stop-coarse", p, 4500*time.Millisecond) == 0 {
 				coarseStall = p
 				break
 			}
 		}
 
-		// 3. Fine 1% sweep around coarseStall (re-spin to 50%, then test coarseStall+8 down to coarseStall)
+		// 3. Fine 1% sweep down around coarseStall
 		stopPWM := coarseStall + 5
 		if stopPWM > 100 {
 			stopPWM = 100
 		}
-		setCal("re-spin", 50, 3*time.Second)
-		hi := coarseStall + 8
-		if hi > 50 {
-			hi = 50
+		setCal("re-spin", 60, 4*time.Second)
+		hi := coarseStall + 7
+		if hi > 60 {
+			hi = 60
 		}
 		lo := coarseStall - 2
 		if lo < 0 {
 			lo = 0
 		}
 		for p := hi; p >= lo; p-- {
-			if setCal("finding-stop-fine", p, 4500*time.Millisecond) == 0 {
+			if setCal("finding-stop-fine", p, 5*time.Second) == 0 {
 				stopPWM = p + 1
 				break
 			}
 		}
 
-		// 4. Wait until fully stopped (RPM == 0), then step up 10% -> 100% to find StartPWM
-		for w := 0; w < 4; w++ {
-			if setCal("stopping", 0, 2500*time.Millisecond) == 0 {
+		// 4. Verify stopPWM with sustained hold (bump +1% if it stalls, up to +5%)
+		minRPM := 0
+		for attempt := 0; attempt <= 5 && stopPWM <= 100; attempt++ {
+			r1 := setCal("verify-stop", stopPWM, 4*time.Second)
+			r2 := setCal("verify-stop", stopPWM, 4*time.Second)
+			if r1 > 0 && r2 > 0 {
+				minRPM = r2
+				break
+			}
+			stopPWM++
+		}
+
+		// 5. Full stop -> coarse sweep up (5% steps) to find coarseStart
+		waitStopped("stopping")
+		coarseStart := 100
+		for p := 10; p <= 100; p += 5 {
+			if setCal("finding-start-coarse", p, 4500*time.Millisecond) > 0 {
+				coarseStart = p
 				break
 			}
 		}
-		startPWM := 30
-		for p := 10; p <= 100; p += 5 {
-			if setCal("finding-start", p, 3500*time.Millisecond) > 0 {
+
+		// 6. Full stop -> fine 1% sweep up around coarseStart
+		waitStopped("stopping-fine")
+		sLo := coarseStart - 6
+		if sLo < 1 {
+			sLo = 1
+		}
+		sHi := coarseStart + 1
+		if sHi > 100 {
+			sHi = 100
+		}
+		startPWM := coarseStart
+		for p := sLo; p <= sHi; p++ {
+			if setCal("finding-start-fine", p, 5*time.Second) > 0 {
 				startPWM = p
 				break
 			}
 		}
+
+		// 7. Verify cold-start reliability at startPWM (bump +1% if it fails, up to +5%)
+		startRPM := 0
+		for attempt := 0; attempt <= 5 && startPWM <= 100; attempt++ {
+			waitStopped("verify-start-stop")
+			r1 := setCal("verify-start", startPWM, 5*time.Second)
+			r2 := setCal("verify-start", startPWM, 2*time.Second)
+			if r1 > 0 && r2 > 0 {
+				startRPM = r2
+				break
+			}
+			startPWM++
+		}
+
+		// Ensure StartPWM >= StopPWM (physical sanity guard)
+		if startPWM < stopPWM {
+			startPWM = stopPWM
+		}
+
+		// 8. Quick 100% check to record MaxRPM
+		maxRPM := setCal("measuring-max", 100, 3*time.Second)
 
 		e.mu.Lock()
 		for i := range e.cfg.Fans {
@@ -491,6 +563,9 @@ func (e *Engine) StartCalibrate(fanID string) error {
 		if e.calibrate != nil {
 			e.calibrate.StopPWM = stopPWM
 			e.calibrate.StartPWM = startPWM
+			e.calibrate.MinRPM = minRPM
+			e.calibrate.StartRPM = startRPM
+			e.calibrate.MaxRPM = maxRPM
 			e.calibrate.Phase = "done"
 			e.calibrate.Active = false
 			e.calibrate.Done = true
@@ -499,6 +574,19 @@ func (e *Engine) StartCalibrate(fanID string) error {
 	}(*target)
 
 	return nil
+}
+
+func median3(a, b, c int) int {
+	if a > b {
+		a, b = b, a
+	}
+	if b > c {
+		b, c = c, b
+	}
+	if a > b {
+		a, b = b, a
+	}
+	return b
 }
 
 // StartIdentify pulses a single PWM channel at testPWM for duration while keeping other fans quiet.
