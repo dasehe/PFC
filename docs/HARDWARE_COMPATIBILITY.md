@@ -39,3 +39,13 @@ The agent is designed to be OS-agnostic, using the same configuration format and
   - `/sys/class/hwmon/*` (`amdgpu`, `nouveau`, `nvme`, etc.)
   - Optional `nvidia-smi` / `rocm-smi` fallback.
 - **Deployment**: Single `pfc-agent` binary managed via `systemd`.
+
+---
+
+## 3. Tested Configurations
+
+| Platform | Hardware / Sensors | Guest VM / GPU | Notes |
+|---|---|---|---|
+| Proxmox VE (ASUS B550) | Ryzen `k10temp` + Nuvoton `nct6798` (5 PWM channels) | Windows 11 + AMD Radeon RX 7600 XT | Curves, Manual, Identify, and Auto-Calibrate verified (`start_pwm` / `stop_pwm`); RDNA3 SMU clamps idle GPU fan at 20% |
+| Proxmox VE (Gigabyte B550) | Ryzen `k10temp` + `gigabyte_wmi` | Windows 11 + NVIDIA RTX 3060 | Server & silent Windows agent verified; PWM channels require `it87-dkms` for IT8688E |
+| Proxmox VE (Dell OptiPlex 7060) | Intel `coretemp` + `dell_smm` + `nouveau` (Quadro K600) | Zorin OS 18 (Linux, VirGL) | Both `dell_smm` and `nouveau` PWM writes verified; `dell_smm` reports empty `pwm1` while in BIOS mode (`pwm1_enable=2`); Linux agent auto-link tested with and without token |

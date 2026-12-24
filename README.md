@@ -2,46 +2,69 @@
 
 **PFC** is a lightweight, hardware-agnostic fan and thermal management system for **Proxmox VE** (and Linux hosts) with optional multi-OS VM telemetry agents (**Windows** and **Linux**) and an embedded **FanControl-style Web UI**.
 
-The host runs autonomously at all times. When a VM is active and configured to report telemetry (such as a passthrough GPU temperature or gaming state), Proxmox ingests those metrics over the internal bridge network with an automatic TTL watchdog. If the VM is powered off, disconnected, or disabled, Proxmox seamlessly falls back to host-only sensors.
+The host runs autonomously at all times. When a VM is active and configured to report telemetry (such as passthrough GPU temperatures), Proxmox ingests those metrics over the internal bridge network with an automatic TTL watchdog. If the VM is powered off or disconnects, Proxmox seamlessly falls back to host-only sensors.
 
 ---
 
 ## Key Features
 
-- **Hardware-Agnostic (`hwmon` + optional IPMI)**: Auto-discovers `/sys/class/hwmon/*` controllers and sensors across motherboards (Nuvoton `nct67xx`, ITE `it87`, Dell `dell_smm`, AMD `k10temp`, Intel `coretemp`, NVMe, etc.).
-- **Host-Autonomous & Fail-Safe**: Runs as a native `systemd` service on Proxmox. Restores BIOS fan control (`pwm*_enable = 2`) on clean shutdown/error and forces emergency cooling above critical temperature thresholds.
-- **VM-Assisted Cooling (Multi-OS)**: Lightweight `pfc-agent` for Windows and Linux VMs reports passthrough GPU temperatures, guest load, or desired profile overrides to the Proxmox host.
-- **Configurable Modes**:
-  - `bios`: Hand control back to motherboard BIOS/EC.
-  - `host`: Autonomous Proxmox curves using host sensors only.
-  - `vm-assisted`: Incorporates live VM telemetry (with automatic TTL fallback to `host`).
-  - `manual`: Direct fixed PWM override for testing.
-- **FanControl-Style Embedded Web UI**: Served directly by the Proxmox server—accessible from any OS or browser without installing desktop software:
-  - Interactive drag-and-drop fan curves (`°C → % PWM`)
-  - Hysteresis, step-up / step-down ramp rate limiting, and response delay
-  - Mixed curves (`Max`, `Average`, `Weighted`) combining host + VM sensors
-  - One-click profiles & modes (e.g. *Silent*, *Balanced*, *Gaming*)
-- **Single-Binary Go Architecture**: Zero runtime dependencies, minimal memory/CPU footprint (~10–20 MB RAM, <0.5% CPU).
-- **One-Line Git Installers** *(planned)*: Simple single-command installation for Proxmox/Linux servers and Windows/Linux VM agents.
+- **Hardware-Agnostic (`hwmon`)**: Auto-discovers `/sys/class/hwmon/*` controllers and sensors by stable `(driver, device_path)` across motherboards (`nct6775`/`nct6798`, `it87`, `dell_smm`, `k10temp`, `coretemp`, `nvme`, `nouveau`, `amdgpu`).
+- **Host-Autonomous & Fail-Safe**: Runs as a native `systemd` service. Restores BIOS/EC fan control (`pwm*_enable = 2`) on shutdown and enforces emergency cooling above the configured critical temperature.
+- **VM-Assisted Cooling & GPU Monitoring**: Silent single-binary `pfc-agent` for Windows (`-H=windowsgui`, no console window) and Linux VMs reports GPU edge/hotspot temperatures, fan RPM/%, and supports optional GPU fan control directives (Auto/Zero-RPM, Manual %, or Curve).
+- **Fan Discovery & Calibration**:
+  - **Identify / Auto-Identify All**: Temporarily pulse individual PWM channels to locate physical fans and assign friendly aliases.
+  - **Auto-Calibrate**: Sweeps down (coarse + 1% fine steps) to detect the true minimum sustaining speed (`stop_pwm`), then sweeps up from `0 RPM` to detect the reliable kickstart value (`start_pwm`).
+- **Embedded FanControl-Style Web UI**:
+  - **Modes**: `BIOS Mode`, `Host Mode`, `VM+Host Mode` (with custom **Profiles**, mode-filtered selector, and JSON Export/Import).
+  - **Interactive Curve Editor**: Drag-and-drop SVG points, double-click or right-click to delete, hysteresis, and ramp-up/down smoothing.
+  - **Sensor & Layout Customization**: Friendly aliases, hide/show sensors, collapsible cards, and sticky floating `Save Config` button.
+  - **Connect to Server**: Guided multi-server switcher stored in the browser (`localStorage`) with a selectable default server and live `Connected to <host>` indicator.
+- **Security & Access Control**:
+  - Multi-user Web UI login with `admin` (full control) and `user` (read-only Monitor) roles.
+  - Default initial login: **`admin` / `admin`** (change via the user button in the header or `Config → Security & Agent Token`).
+  - Optional **Guest Mode** for login-free read-only Monitor access.
+  - Password hashing with random salt (iterated SHA-256) and `HttpOnly`, `SameSite=Lax` session cookies.
+  - Toggleable **Agent Bearer Token** (`no_auth`), plus one-click `Copy Installer` that automatically includes the server URL, VM name, and active token (or omits it when disabled).
+- **Built-in OTA Updater**: Check and update **Server** and connected **Agents** from `About → Updates` using either the **Stable** or **Dev** channel (cached with rate-limit-free GitHub fallbacks).
 
 ---
 
-## Planned Installation (One-Line Commands)
+## Quick Installation
 
-> **Note:** Installers will be available once Phase 4 (Releases & Packaging) is complete.
+### Proxmox / Linux Server (`pfc-server`)
 
-- **Proxmox / Linux Server**:
+- **Stable release** (default):
   ```bash
-  curl -fsSL https://raw.githubusercontent.com/dasehe/pfc/main/scripts/install-server.sh | bash
+  curl -fsSL https://raw.githubusercontent.com/dasehe/PFC/main/scripts/install-server.sh | bash
   ```
-- **Linux VM Agent**:
+- **Dev pre-release**:
   ```bash
-  curl -fsSL https://raw.githubusercontent.com/dasehe/pfc/main/scripts/install-agent.sh | bash
+  curl -fsSL https://raw.githubusercontent.com/dasehe/PFC/main/scripts/install-server.sh | bash -s -- --channel dev
   ```
-- **Windows VM Agent (PowerShell)**:
+- **Uninstall** (preserves `/etc/pfc`):
+  ```bash
+  curl -fsSL https://raw.githubusercontent.com/dasehe/PFC/main/scripts/install-server.sh | bash -s -- --uninstall
+  ```
+
+After installation, open `http://<PROXMOX_IP>:9876` and sign in with **`admin` / `admin`**. Change the default password from the user button in the top bar.
+
+### Linking a VM Agent (`pfc-agent`)
+
+The easiest method is to sign into the Web UI, open **`Config → VM Management`**, pick the OS, optionally enter the VM name, and click **`Copy Installer`** — it automatically fills in the server URL and active token (or omits the token if disabled in `Security & Agent Token`).
+
+Manual commands:
+
+- **Linux VM**:
+  ```bash
+  curl -fsSL https://raw.githubusercontent.com/dasehe/PFC/main/scripts/install-agent.sh | bash -s -- \
+    --server http://<PROXMOX_IP>:9876 --vm <VM_NAME> [--token <TOKEN>] [--channel stable|dev]
+  ```
+- **Windows VM (PowerShell as Administrator)**:
   ```powershell
-  irm https://raw.githubusercontent.com/dasehe/pfc/main/scripts/install-agent.ps1 | iex
+  irm https://raw.githubusercontent.com/dasehe/PFC/main/scripts/install-agent.ps1 -OutFile $env:TEMP\pfc-install.ps1
+  & $env:TEMP\pfc-install.ps1 -ServerUrl "http://<PROXMOX_IP>:9876" -VmName "<VM_NAME>" -Token "<TOKEN>"
   ```
+  Pass `-NoAuth` instead of `-Token` if agent tokens are disabled on the server.
 
 ---
 
@@ -54,7 +77,19 @@ The host runs autonomously at all times. When a VM is active and configured to r
 
 ---
 
-## Planned Repository Structure
+## Building from Source
+
+Requires Go 1.22+.
+
+```bash
+go test -v ./...
+CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o pfc-server ./cmd/pfc-server
+CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o pfc-agent ./cmd/pfc-agent
+```
+
+---
+
+## Repository Structure
 
 ```text
 pfc/
@@ -62,12 +97,19 @@ pfc/
 │   ├── pfc-server/        # Proxmox/Linux daemon + embedded Web UI
 │   └── pfc-agent/         # Multi-OS VM telemetry agent (Windows/Linux)
 ├── internal/
+│   ├── api/               # REST API, RBAC, session auth, OTA endpoints
+│   ├── config/            # Atomic JSON config, password hashing, user roles
+│   ├── engine/            # Curves, hysteresis, ramp limiting, calibration, fail-safe
 │   ├── hwmon/             # Linux sysfs hwmon discovery & PWM control
-│   ├── engine/            # Curve evaluation, hysteresis, ramp-up/down, fail-safe
-│   ├── api/               # REST/WebSocket API & auth
-│   ├── config/            # YAML/TOML config & persistence
-│   └── telemetry/         # Guest sensor collectors (Windows/Linux)
+│   ├── telemetry/         # Guest sensor & GPU collectors (Windows/Linux)
+│   └── updater/           # Dev/Stable self-updater with rate-limit-free fallback
 ├── web/                   # Embedded FanControl-style Web UI
-├── scripts/               # One-line installers & systemd/service templates
+├── scripts/               # One-line installers (server, Linux agent, Windows agent)
 └── docs/                  # Architecture, compatibility, and roadmap
 ```
+
+---
+
+## License
+
+This project is open source and licensed under the [MIT License](LICENSE).
