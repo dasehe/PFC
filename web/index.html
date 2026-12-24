@@ -171,6 +171,32 @@
     </form>
   </div>
 
+  <div id="preservedBanner" style="display:none;max-width:1360px;margin:10px auto 0;padding:10px 14px;background:#1f2a1d;border:1px solid var(--amber);border-radius:8px;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+    <span style="font-size:0.84rem">
+      <strong style="color:var(--amber)">Preserved settings detected:</strong>
+      <span id="preservedListText"></span>
+    </span>
+    <span class="controls">
+      <button id="preservedApplyBtn" class="primary" onclick="applyPreservedFields()" style="font-size:0.76rem;padding:4px 8px">Restore Preserved Settings</button>
+      <button onclick="discardPreservedFields()" style="font-size:0.76rem;padding:4px 8px;color:var(--red)">Discard &amp; Delete</button>
+    </span>
+  </div>
+
+  <div id="updateConfirmModal" style="display:none;position:fixed;inset:0;background:rgba(13,17,23,0.9);z-index:1002;align-items:center;justify-content:center;padding:16px">
+    <div class="card" style="width:100%;max-width:440px;padding:18px;border-color:var(--amber)">
+      <h2 style="margin-bottom:10px;cursor:default">
+        <span id="updModalTitle">Confirm Update</span>
+        <button onclick="closeUpdateModal()" style="font-size:0.75rem;padding:3px 8px">Cancel</button>
+      </h2>
+      <div id="updModalBody" class="hint" style="margin-bottom:12px;line-height:1.45"></div>
+      <div class="controls">
+        <button class="primary" onclick="confirmUpdate(true)">Download Backup &amp; Update</button>
+        <button onclick="confirmUpdate(false)">Update Only</button>
+        <button onclick="closeUpdateModal()">Cancel</button>
+      </div>
+    </div>
+  </div>
+
   <!-- TAB 1: MONITOR (Default view for watching & adjusting cooling) -->
   <div id="tab-monitor" class="tab-view active">
     <div class="grid-monitor">
@@ -274,11 +300,19 @@
     <div class="card" data-sec="layoutCard">
       <h2 onclick="toggleCollapse('layoutCard', event)"><span>▾ Layout, Visibility &amp; Backup (JSON)</span></h2>
       <div class="card-body">
-        <div class="controls" style="margin-bottom:10px">
-          <button onclick="exportConfig()">Export JSON</button>
-          <button onclick="document.getElementById('importFile').click()">Import JSON</button>
+        <div class="controls" style="margin-bottom:8px">
+          <button class="primary" onclick="downloadFullBackup()">Download Full Backup</button>
+          <button onclick="document.getElementById('restoreBackupFile').click()">Restore Full Backup</button>
+          <input id="restoreBackupFile" type="file" accept=".json,application/json" style="display:none" onchange="restoreFullBackup(this)" />
+          <button onclick="exportConfig()">Export Config Only</button>
+          <button onclick="document.getElementById('importFile').click()">Import Config</button>
           <input id="importFile" type="file" accept=".json,application/json" style="display:none" onchange="importConfig(this)" />
         </div>
+        <label style="display:flex;align-items:center;gap:6px;font-size:0.8rem;color:var(--muted);margin-bottom:10px;cursor:pointer">
+          <input id="backupIncludeAuth" type="checkbox" checked />
+          Include users, roles &amp; agent token in Full Backup (recommended before Dev ↔ Stable switches)
+        </label>
+        <div id="backupMsg" class="hint" style="margin-bottom:8px"></div>
         <div id="customizeList" class="controls"></div>
       </div>
     </div>
@@ -613,6 +647,102 @@
         msg.style.color = 'var(--red)';
         msg.textContent = err.message;
         loadUsers();
+        checkPreservedFields();
+      }
+    }
+
+    async function checkPreservedFields() {
+      const banner = document.getElementById('preservedBanner');
+      if (!isAdmin() || !banner) return;
+      try {
+        const res = await api('/api/v1/backup/preserved');
+        if (!res.exists || !(res.fields || []).length) {
+          banner.style.display = 'none';
+          return;
+        }
+        const nowSup = res.now_supported || [];
+        const txt = document.getElementById('preservedListText');
+        const applyBtn = document.getElementById('preservedApplyBtn');
+        if (nowSup.length > 0) {
+          txt.textContent = `This version now supports: ${nowSup.join(', ')}. Restore them?`;
+          applyBtn.style.display = 'inline-block';
+          banner.style.display = 'flex';
+        } else {
+          txt.textContent = `Kept safely for a newer version: ${res.fields.join(', ')}.`;
+          applyBtn.style.display = 'none';
+          banner.style.display = 'flex';
+        }
+      } catch {
+        banner.style.display = 'none';
+      }
+    }
+
+    async function applyPreservedFields() {
+      try {
+        const res = await api('/api/v1/backup/preserved/apply', { method: 'POST' });
+        alert(`Restored: ${(res.applied || []).join(', ') || 'none'}`);
+        await checkPreservedFields();
+        await connect();
+      } catch (err) { alert(err.message); }
+    }
+
+    async function discardPreservedFields() {
+      if (!confirm('Permanently delete all preserved fields from the previous version?')) return;
+      try {
+        await api('/api/v1/backup/preserved', { method: 'DELETE' });
+        document.getElementById('preservedBanner').style.display = 'none';
+      } catch (err) { alert(err.message); }
+    }
+
+    async function downloadFullBackup() {
+      const inc = document.getElementById('backupIncludeAuth')?.checked !== false;
+      const msg = document.getElementById('backupMsg');
+      try {
+        const res = await fetch(`/api/v1/backup/export?include_auth=${inc ? 'true' : 'false'}`, { credentials: 'same-origin' });
+        if (!res.ok) throw new Error(await res.text());
+        const cd = res.headers.get('Content-Disposition') || '';
+        const m = cd.match(/filename="([^"]+)"/);
+        const fname = m ? m[1] : `pfc-backup-${new Date().toISOString().slice(0,10)}.json`;
+        const blob = await res.blob();
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = fname;
+        a.click();
+        URL.revokeObjectURL(a.href);
+        if (msg) { msg.style.color = 'var(--green)'; msg.textContent = `Downloaded ${fname}`; }
+      } catch (err) {
+        if (msg) { msg.style.color = 'var(--red)'; msg.textContent = err.message; }
+      }
+    }
+
+    async function restoreFullBackup(input) {
+      const file = input.files?.[0];
+      if (!file) return;
+      const msg = document.getElementById('backupMsg');
+      try {
+        const text = await file.text();
+        const inspect = await api('/api/v1/backup/inspect', { method: 'POST', body: text });
+        const unknown = inspect.unknown_fields || [];
+        let prompt = `Restore backup from ${inspect.app_version || 'unknown version'} (schema v${inspect.schema_version || '?'}) onto ${inspect.current_version} (schema v${inspect.current_schema})?`;
+        if (unknown.length > 0) {
+          prompt += `\n\nThe following newer fields are not supported in this version and will be preserved safely in preserved_fields.json:\n- ${unknown.join('\n- ')}`;
+        }
+        if (inspect.includes_auth) {
+          prompt += `\n\nThis backup includes users, roles & agent token settings.`;
+        }
+        if (!confirm(prompt)) return;
+        const res = await api('/api/v1/backup/restore', { method: 'POST', body: text });
+        if (msg) {
+          msg.style.color = 'var(--green)';
+          msg.textContent = `Backup restored.${(res.preserved_fields || []).length ? ' Preserved: ' + res.preserved_fields.join(', ') : ''}`;
+        }
+        await checkPreservedFields();
+        await connect();
+      } catch (err) {
+        if (msg) { msg.style.color = 'var(--red)'; msg.textContent = 'Restore failed: ' + err.message; }
+        else alert('Restore failed: ' + err.message);
+      } finally {
+        input.value = '';
       }
     }
     async function resetUserPassword(username) {
@@ -678,6 +808,102 @@
         }
         document.getElementById('defaultPassWarn').style.display = authState.default_password ? 'block' : 'none';
         loadUsers();
+        checkPreservedFields();
+      }
+    }
+
+    async function checkPreservedFields() {
+      const banner = document.getElementById('preservedBanner');
+      if (!isAdmin() || !banner) return;
+      try {
+        const res = await api('/api/v1/backup/preserved');
+        if (!res.exists || !(res.fields || []).length) {
+          banner.style.display = 'none';
+          return;
+        }
+        const nowSup = res.now_supported || [];
+        const txt = document.getElementById('preservedListText');
+        const applyBtn = document.getElementById('preservedApplyBtn');
+        if (nowSup.length > 0) {
+          txt.textContent = `This version now supports: ${nowSup.join(', ')}. Restore them?`;
+          applyBtn.style.display = 'inline-block';
+          banner.style.display = 'flex';
+        } else {
+          txt.textContent = `Kept safely for a newer version: ${res.fields.join(', ')}.`;
+          applyBtn.style.display = 'none';
+          banner.style.display = 'flex';
+        }
+      } catch {
+        banner.style.display = 'none';
+      }
+    }
+
+    async function applyPreservedFields() {
+      try {
+        const res = await api('/api/v1/backup/preserved/apply', { method: 'POST' });
+        alert(`Restored: ${(res.applied || []).join(', ') || 'none'}`);
+        await checkPreservedFields();
+        await connect();
+      } catch (err) { alert(err.message); }
+    }
+
+    async function discardPreservedFields() {
+      if (!confirm('Permanently delete all preserved fields from the previous version?')) return;
+      try {
+        await api('/api/v1/backup/preserved', { method: 'DELETE' });
+        document.getElementById('preservedBanner').style.display = 'none';
+      } catch (err) { alert(err.message); }
+    }
+
+    async function downloadFullBackup() {
+      const inc = document.getElementById('backupIncludeAuth')?.checked !== false;
+      const msg = document.getElementById('backupMsg');
+      try {
+        const res = await fetch(`/api/v1/backup/export?include_auth=${inc ? 'true' : 'false'}`, { credentials: 'same-origin' });
+        if (!res.ok) throw new Error(await res.text());
+        const cd = res.headers.get('Content-Disposition') || '';
+        const m = cd.match(/filename="([^"]+)"/);
+        const fname = m ? m[1] : `pfc-backup-${new Date().toISOString().slice(0,10)}.json`;
+        const blob = await res.blob();
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = fname;
+        a.click();
+        URL.revokeObjectURL(a.href);
+        if (msg) { msg.style.color = 'var(--green)'; msg.textContent = `Downloaded ${fname}`; }
+      } catch (err) {
+        if (msg) { msg.style.color = 'var(--red)'; msg.textContent = err.message; }
+      }
+    }
+
+    async function restoreFullBackup(input) {
+      const file = input.files?.[0];
+      if (!file) return;
+      const msg = document.getElementById('backupMsg');
+      try {
+        const text = await file.text();
+        const inspect = await api('/api/v1/backup/inspect', { method: 'POST', body: text });
+        const unknown = inspect.unknown_fields || [];
+        let prompt = `Restore backup from ${inspect.app_version || 'unknown version'} (schema v${inspect.schema_version || '?'}) onto ${inspect.current_version} (schema v${inspect.current_schema})?`;
+        if (unknown.length > 0) {
+          prompt += `\n\nThe following newer fields are not supported in this version and will be preserved safely in preserved_fields.json:\n- ${unknown.join('\n- ')}`;
+        }
+        if (inspect.includes_auth) {
+          prompt += `\n\nThis backup includes users, roles & agent token settings.`;
+        }
+        if (!confirm(prompt)) return;
+        const res = await api('/api/v1/backup/restore', { method: 'POST', body: text });
+        if (msg) {
+          msg.style.color = 'var(--green)';
+          msg.textContent = `Backup restored.${(res.preserved_fields || []).length ? ' Preserved: ' + res.preserved_fields.join(', ') : ''}`;
+        }
+        await checkPreservedFields();
+        await connect();
+      } catch (err) {
+        if (msg) { msg.style.color = 'var(--red)'; msg.textContent = 'Restore failed: ' + err.message; }
+        else alert('Restore failed: ' + err.message);
+      } finally {
+        input.value = '';
       }
     }
 
@@ -1550,6 +1776,25 @@
 
     let lastUpdateData = null;
 
+    function parseVerJs(v) {
+      v = String(v || '').trim().replace(/^v/, '');
+      let pre = '';
+      const dash = v.indexOf('-');
+      if (dash >= 0) { pre = v.slice(dash + 1); v = v.slice(0, dash); }
+      const p = v.split('.').map(x => parseInt(x, 10) || 0);
+      return { major: p[0] || 0, minor: p[1] || 0, patch: p[2] || 0, pre };
+    }
+    function cmpVerJs(a, b) {
+      const A = parseVerJs(a), B = parseVerJs(b);
+      if (A.major !== B.major) return A.major < B.major ? -1 : 1;
+      if (A.minor !== B.minor) return A.minor < B.minor ? -1 : 1;
+      if (A.patch !== B.patch) return A.patch < B.patch ? -1 : 1;
+      if (A.pre === B.pre) return 0;
+      if (A.pre === '') return 1;
+      if (B.pre === '') return -1;
+      return A.pre < B.pre ? -1 : 1;
+    }
+
     function renderUpdateTable() {
       const box = document.getElementById('updateVariants');
       if (!lastUpdateData) return;
@@ -1575,11 +1820,14 @@
       const availColor = ch === 'dev' ? 'var(--amber)' : '#3fb950';
       const bodyHtml = rows.map(r => {
         const target = ch === 'dev' ? r.dev : r.stable;
-        const hasUpd = target && target !== '—' && target !== r.cur;
-        const statusPill = hasUpd
-          ? `<span class="pill warn" style="font-size:0.7rem">Update available</span>`
-          : (target === '—' ? `<span class="pill" style="font-size:0.7rem">—</span>` : `<span class="pill ok" style="font-size:0.7rem">Up to date</span>`);
-        const tStyle = hasUpd ? `color:${availColor};font-weight:700` : '';
+        const cmp = (target && target !== '—') ? cmpVerJs(target, r.cur) : 0;
+        const isDown = cmp < 0;
+        const isUpd = cmp > 0;
+        const statusPill = isDown
+          ? `<span class="pill warn" style="font-size:0.7rem">Downgrade</span>`
+          : (isUpd ? `<span class="pill warn" style="font-size:0.7rem">Update available</span>`
+          : (target === '—' ? `<span class="pill" style="font-size:0.7rem">—</span>` : `<span class="pill ok" style="font-size:0.7rem">Up to date</span>`));
+        const tStyle = isDown ? 'color:var(--amber);font-weight:700' : (isUpd ? `color:${availColor};font-weight:700` : '');
         return `<tr>
           <td style="${tdStyle}">${r.name}</td>
           <td style="${tdStyle}"><span class="pill" style="font-size:0.72rem;color:var(--text)">${r.cur}</span></td>
@@ -1611,11 +1859,40 @@
       } catch (e) { el.textContent = 'Check failed: ' + e.message; }
     }
 
+    function closeUpdateModal() {
+      document.getElementById('updateConfirmModal').style.display = 'none';
+    }
+
     async function applyUpdate() {
       const ch = document.getElementById('updateChannel').value;
       const target = document.getElementById('updateTarget').value;
+      const srv = lastUpdateData?.server || {};
+      const curVer = srv.current_version || '?';
+      const nextVer = (ch === 'dev' ? srv.dev?.tag_name : srv.stable?.tag_name) || '?';
+      const isDown = nextVer !== '?' && cmpVerJs(nextVer, curVer) < 0;
+      const curP = parseVerJs(curVer), nxtP = parseVerJs(nextVer);
+      const majorMinorChange = nextVer !== '?' && (curP.major !== nxtP.major || curP.minor !== nxtP.minor);
+
+      document.getElementById('updModalTitle').textContent = isDown ? 'Confirm Downgrade' : 'Confirm Update';
+      let msg = `Target: <strong>${target}</strong> · Channel: <strong>${ch}</strong><br/>Server: <strong>${curVer}</strong> → <strong>${nextVer}</strong>`;
+      msg += `<br/><br/>The server automatically saves an internal backup of <code>config.json</code> and its previous binary (<code>.bak</code>).`;
+      if (isDown) {
+        msg += `<br/><br/><span style="color:var(--amber)"><strong>Warning (Downgrade):</strong> Moving to an older version may not include newer UI features.</span>`;
+        if (majorMinorChange) {
+          msg += `<br/><span style="color:var(--red)">Major/minor version change detected — downloading a Full Backup first is strongly recommended.</span>`;
+        }
+      }
+      document.getElementById('updModalBody').innerHTML = msg;
+      document.getElementById('updateConfirmModal').style.display = 'flex';
+    }
+
+    async function confirmUpdate(downloadFirst) {
+      closeUpdateModal();
+      if (downloadFirst) await downloadFullBackup();
+      const ch = document.getElementById('updateChannel').value;
+      const target = document.getElementById('updateTarget').value;
       const el = document.getElementById('updateStatus');
-      el.textContent = 'Downloading & applying update...';
+      el.textContent = 'Saving backup & applying update...';
       try {
         const res = await api('/api/v1/update', { method: 'POST', body: JSON.stringify({ channel: ch, target }) });
         const agentCount = Object.keys(res.agent_targets || {}).length;

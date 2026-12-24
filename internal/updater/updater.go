@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -176,9 +177,9 @@ func checkViaWeb(repo, channel, wantAsset string) (*ReleaseInfo, error) {
 		return nil, fmt.Errorf("no stable release found")
 	}
 
-	// Dev channel: parse releases.atom (rate-limit free)
+	// Dev channel: parse releases.atom (rate-limit free) with cache-busting query param
 	client := &http.Client{Timeout: 8 * time.Second}
-	resp, err := client.Get(fmt.Sprintf("https://github.com/%s/releases.atom", repo))
+	resp, err := client.Get(fmt.Sprintf("https://github.com/%s/releases.atom?t=%d", repo, time.Now().Unix()))
 	if err != nil {
 		return nil, err
 	}
@@ -208,6 +209,65 @@ func checkViaWeb(repo, channel, wantAsset string) (*ReleaseInfo, error) {
 		}
 	}
 	return nil, fmt.Errorf("no dev releases found in feed")
+}
+
+// CompareVersions compares two semver-like tags (e.g. "v0.9.2-dev" vs "v0.9.2").
+// Returns -1 if a < b, 0 if equal, 1 if a > b.
+func CompareVersions(a, b string) int {
+	am, an, ap, apre := parseVer(a)
+	bm, bn, bp, bpre := parseVer(b)
+	switch {
+	case am != bm:
+		return cmpInt(am, bm)
+	case an != bn:
+		return cmpInt(an, bn)
+	case ap != bp:
+		return cmpInt(ap, bp)
+	case apre == bpre:
+		return 0
+	case apre == "":
+		return 1 // stable > prerelease of same version
+	case bpre == "":
+		return -1
+	default:
+		if apre < bpre {
+			return -1
+		}
+		return 1
+	}
+}
+
+// IsMinorOrMajorDiff returns true when two version tags differ in major or minor number.
+func IsMinorOrMajorDiff(a, b string) bool {
+	am, an, _, _ := parseVer(a)
+	bm, bn, _, _ := parseVer(b)
+	return am != bm || an != bn
+}
+
+func parseVer(v string) (major, minor, patch int, pre string) {
+	v = strings.TrimPrefix(strings.TrimSpace(v), "v")
+	if idx := strings.Index(v, "-"); idx >= 0 {
+		pre = v[idx+1:]
+		v = v[:idx]
+	}
+	parts := strings.Split(v, ".")
+	if len(parts) > 0 {
+		major, _ = strconv.Atoi(parts[0])
+	}
+	if len(parts) > 1 {
+		minor, _ = strconv.Atoi(parts[1])
+	}
+	if len(parts) > 2 {
+		patch, _ = strconv.Atoi(parts[2])
+	}
+	return
+}
+
+func cmpInt(a, b int) int {
+	if a < b {
+		return -1
+	}
+	return 1
 }
 
 // CleanupOld removes any leftover .old executable from a prior Windows self-update.
@@ -271,6 +331,10 @@ func Apply(rel *ReleaseInfo) error {
 		if !strings.HasPrefix(string(hdr), "\x7fELF") {
 			_ = os.Remove(tmpPath)
 			return fmt.Errorf("downloaded file is not a valid ELF binary")
+		}
+		// Keep a .bak copy of the previous binary for quick rollback.
+		if cur, err := os.ReadFile(exePath); err == nil {
+			_ = os.WriteFile(exePath+".bak", cur, 0o755)
 		}
 		return os.Rename(tmpPath, exePath)
 	}

@@ -22,8 +22,13 @@ const (
 	ModeManual     Mode = "manual"
 )
 
+const (
+	CurrentSchemaVersion = 1
+)
+
 // Config holds the full persistent configuration for pfc-server.
 type Config struct {
+	SchemaVersion int                `json:"schema_version,omitempty"`
 	Server        ServerConfig       `json:"server"`
 	Mode          Mode               `json:"mode"`
 	ActiveProfile string             `json:"active_profile"`
@@ -249,6 +254,7 @@ type ProfileConfig struct {
 // DefaultConfig returns a safe baseline configuration.
 func DefaultConfig() *Config {
 	return &Config{
+		SchemaVersion: CurrentSchemaVersion,
 		Server: func() ServerConfig {
 			h := HashPassword(DefaultAuthPass)
 			return ServerConfig{
@@ -323,6 +329,9 @@ func Load(path string) (*Config, error) {
 	}
 	if !cfg.Server.NoAuth && cfg.Server.AuthToken == "" {
 		cfg.Server.AuthToken = GenerateToken()
+	}
+	if cfg.SchemaVersion <= 0 {
+		cfg.SchemaVersion = CurrentSchemaVersion
 	}
 	cfg.Server.EnsureUsers()
 	return &cfg, nil

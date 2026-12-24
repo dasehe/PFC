@@ -5,6 +5,8 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
+	"io"
 	"io/fs"
 	"net/http"
 	"os"
@@ -462,6 +464,9 @@ func (s *Server) routes(webFS fs.FS) {
 		}
 
 		updatedAgents := map[string]string{}
+		// Always save an automatic pre-update backup of config.json before applying any update.
+		preBackup, _ := config.WritePreUpdateBackup(s.eng.ConfigPath(), s.version)
+		_ = preBackup
 		if body.Target == "agents" || body.Target == "all" {
 			vms := s.eng.Status().VMs
 			s.agentMu.Lock()
@@ -503,6 +508,213 @@ func (s *Server) routes(webFS fs.FS) {
 				s.onExit()
 			}()
 		}
+	})))
+
+	s.mux.Handle("GET /api/v1/backup/export", s.requireAdmin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		includeAuth := r.URL.Query().Get("include_auth") == "true"
+		cfg := s.eng.Config()
+		if !includeAuth {
+			cfg.Server.AuthToken = ""
+			cfg.Server.AuthPasswordHash = ""
+			cfg.Server.Users = nil
+		}
+		host, _ := os.Hostname()
+		if host == "" {
+			host = "pfc"
+		}
+		s.agentMu.RLock()
+		at := map[string]any{}
+		for k, v := range s.agentTargets {
+			at[k] = v
+		}
+		s.agentMu.RUnlock()
+		preserved, _ := config.LoadPreservedFields(s.eng.ConfigPath())
+		env := config.BackupEnvelope{
+			Format:          config.BackupFormat,
+			AppVersion:      s.version,
+			SchemaVersion:   config.CurrentSchemaVersion,
+			ExportedAt:      time.Now().UTC().Format(time.RFC3339),
+			Host:            host,
+			IncludesAuth:    includeAuth,
+			Config:          cfg,
+			AgentTargets:    at,
+			PreservedFields: preserved,
+		}
+		fname := fmt.Sprintf("pfc-backup-%s-%s-%s.json", host, s.version, time.Now().UTC().Format("20060102"))
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", fname))
+		enc := json.NewEncoder(w)
+		enc.SetIndent("", "  ")
+		_ = enc.Encode(env)
+	})))
+
+	s.mux.Handle("POST /api/v1/backup/inspect", s.requireAdmin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, err := io.ReadAll(io.LimitReader(r.Body, 4*1024*1024))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		cfgBytes, appVer, schemaVer, includesAuth, err := unwrapBackup(raw)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		_, unknown := config.ExtractUnknownFields(cfgBytes)
+		isNewerSchema := schemaVer > config.CurrentSchemaVersion
+		isDowngrade := appVer != "" && updater.CompareVersions(s.version, appVer) < 0
+		writeJSON(w, http.StatusOK, map[string]any{
+			"app_version":     appVer,
+			"schema_version":  schemaVer,
+			"current_version": s.version,
+			"current_schema":  config.CurrentSchemaVersion,
+			"includes_auth":   includesAuth,
+			"unknown_fields":  unknown,
+			"is_newer_schema": isNewerSchema,
+			"is_downgrade":    isDowngrade,
+		})
+	})))
+
+	s.mux.Handle("POST /api/v1/backup/restore", s.requireAdmin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, err := io.ReadAll(io.LimitReader(r.Body, 4*1024*1024))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		cfgBytes, _, _, includesAuth, err := unwrapBackup(raw)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		var next config.Config
+		if err := json.Unmarshal(cfgBytes, &next); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid config JSON: "+err.Error())
+			return
+		}
+		preBackup, _ := config.WritePreUpdateBackup(s.eng.ConfigPath(), s.version)
+
+		unknownMap, unknownNames := config.ExtractUnknownFields(cfgBytes)
+		// Also carry forward any preserved_fields already bundled in a BackupEnvelope.
+		var envCheck struct {
+			PreservedFields map[string]any `json:"preserved_fields"`
+		}
+		if json.Unmarshal(raw, &envCheck) == nil && len(envCheck.PreservedFields) > 0 {
+			if unknownMap == nil {
+				unknownMap = map[string]any{}
+			}
+			for k, v := range envCheck.PreservedFields {
+				unknownMap[k] = v
+			}
+		}
+		if len(unknownMap) > 0 {
+			_ = config.SavePreservedFields(s.eng.ConfigPath(), unknownMap)
+		}
+
+		// Preserve existing auth settings unless backup explicitly includes auth.
+		cur := s.eng.Config()
+		if !includesAuth {
+			next.Server.AuthToken = cur.Server.AuthToken
+			next.Server.AuthUser = cur.Server.AuthUser
+			next.Server.AuthPasswordHash = cur.Server.AuthPasswordHash
+			next.Server.Users = cur.Server.Users
+			next.Server.NoAuth = cur.Server.NoAuth
+			next.Server.GuestEnabled = cur.Server.GuestEnabled
+		}
+		next.SchemaVersion = config.CurrentSchemaVersion
+		if err := s.eng.UpdateConfig(&next); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if includesAuth {
+			_ = s.eng.UpdateAuthSettings(func(sc *config.ServerConfig) error {
+				sc.NoAuth = next.Server.NoAuth
+				sc.GuestEnabled = next.Server.GuestEnabled
+				if next.Server.AuthToken != "" {
+					sc.AuthToken = next.Server.AuthToken
+				}
+				if len(next.Server.Users) > 0 {
+					sc.Users = next.Server.Users
+				}
+				sc.EnsureUsers()
+				return nil
+			})
+		}
+		if unknownNames == nil {
+			unknownNames = []string{}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":               true,
+			"pre_backup":       preBackup,
+			"preserved_fields": unknownNames,
+		})
+	})))
+
+	s.mux.Handle("GET /api/v1/backup/preserved", s.requireAdmin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		preserved, err := config.LoadPreservedFields(s.eng.ConfigPath())
+		if err != nil || len(preserved) == 0 {
+			writeJSON(w, http.StatusOK, map[string]any{
+				"exists":        false,
+				"fields":        []string{},
+				"now_supported": []string{},
+			})
+			return
+		}
+		all, nowSupported := config.ListPreservedFieldNames(preserved)
+		if all == nil {
+			all = []string{}
+		}
+		if nowSupported == nil {
+			nowSupported = []string{}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"exists":        true,
+			"fields":        all,
+			"now_supported": nowSupported,
+		})
+	})))
+
+	s.mux.Handle("POST /api/v1/backup/preserved/apply", s.requireAdmin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		preserved, err := config.LoadPreservedFields(s.eng.ConfigPath())
+		if err != nil || len(preserved) == 0 {
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "applied": []string{}, "remaining": []string{}})
+			return
+		}
+		cfg := s.eng.Config()
+		applied, remaining, err := config.MergeSupportedPreservedFields(&cfg, preserved)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if len(applied) > 0 {
+			if err := s.eng.UpdateConfig(&cfg); err != nil {
+				writeError(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+		}
+		_ = config.DeletePreservedFields(s.eng.ConfigPath())
+		var remNames []string
+		if len(remaining) > 0 {
+			_ = config.SavePreservedFields(s.eng.ConfigPath(), remaining)
+			remNames, _ = config.ListPreservedFieldNames(remaining)
+		}
+		if applied == nil {
+			applied = []string{}
+		}
+		if remNames == nil {
+			remNames = []string{}
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":        true,
+			"applied":   applied,
+			"remaining": remNames,
+		})
+	})))
+
+	s.mux.Handle("DELETE /api/v1/backup/preserved", s.requireAdmin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := config.DeletePreservedFields(s.eng.ConfigPath()); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "deleted": true})
 	})))
 
 	s.mux.Handle("GET /api/v1/status", s.auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -822,6 +1034,24 @@ func (s *Server) telemetryAuth(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+func unwrapBackup(raw []byte) (cfgBytes []byte, appVer string, schemaVer int, includesAuth bool, err error) {
+	var probe struct {
+		Format        string          `json:"format"`
+		AppVersion    string          `json:"app_version"`
+		SchemaVersion int             `json:"schema_version"`
+		IncludesAuth  bool            `json:"includes_auth"`
+		Config        json.RawMessage `json:"config"`
+	}
+	if err = json.Unmarshal(raw, &probe); err != nil {
+		return nil, "", 0, false, fmt.Errorf("invalid JSON: %w", err)
+	}
+	if probe.Format == config.BackupFormat && len(probe.Config) > 0 {
+		return probe.Config, probe.AppVersion, probe.SchemaVersion, probe.IncludesAuth, nil
+	}
+	// Raw config.json fallback
+	return raw, "", probe.SchemaVersion, false, nil
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {

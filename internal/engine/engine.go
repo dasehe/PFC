@@ -368,6 +368,11 @@ func (e *Engine) Config() config.Config {
 	return *e.cfg
 }
 
+// ConfigPath returns the filesystem path where config.json is persisted.
+func (e *Engine) ConfigPath() string {
+	return e.cfgPath
+}
+
 func (e *Engine) Status() StatusSnapshot {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
