@@ -107,6 +107,7 @@ type Engine struct {
 	gpuTargets map[string]GPUFanDirective // "vm:<vm>:<gpu_id>" -> directive
 	identify   *IdentifyState
 	calibrate  *CalibrateState
+	autoSetup  *AutoSetupState
 	lastSnap   *hwmon.Snapshot
 	lastStatus StatusSnapshot
 	lastStep   time.Time

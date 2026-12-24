@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dasehe/pfc/internal/autosetup"
 	"github.com/dasehe/pfc/internal/config"
 	"github.com/dasehe/pfc/internal/engine"
 	"github.com/dasehe/pfc/internal/hwmon"
@@ -715,6 +716,56 @@ func (s *Server) routes(webFS fs.FS) {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "deleted": true})
+	})))
+
+	s.mux.Handle("GET /api/v1/autosetup/diagnose", s.requireAdmin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, autosetup.Diagnose(s.hw))
+	})))
+
+	s.mux.Handle("POST /api/v1/autosetup/install-driver", s.requireAdmin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			ActionID string `json:"action_id"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.ActionID == "" {
+			writeError(w, http.StatusBadRequest, "action_id is required")
+			return
+		}
+		out, err := autosetup.RunAction(r.Context(), body.ActionID)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]any{
+				"ok":     false,
+				"error":  err.Error(),
+				"output": out,
+			})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":     true,
+			"output": out,
+			"report": autosetup.Diagnose(s.hw),
+		})
+	})))
+
+	s.mux.Handle("POST /api/v1/autosetup/start", s.requireAdmin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			InstallDrivers bool `json:"install_drivers"`
+			Calibrate      bool `json:"calibrate"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if err := s.eng.StartAutoSetup(body.InstallDrivers, body.Calibrate); err != nil {
+			writeError(w, http.StatusConflict, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, s.eng.AutoSetupStatus())
+	})))
+
+	s.mux.Handle("GET /api/v1/autosetup/status", s.requireAdmin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		st := s.eng.AutoSetupStatus()
+		if st == nil {
+			writeJSON(w, http.StatusOK, map[string]any{"active": false, "done": false, "log": []string{}})
+			return
+		}
+		writeJSON(w, http.StatusOK, st)
 	})))
 
 	s.mux.Handle("GET /api/v1/status", s.auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

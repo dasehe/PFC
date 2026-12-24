@@ -249,6 +249,37 @@
     </div>
 
     <div id="cfg-page-cooling" class="cfg-subpage">
+    <div class="card" data-sec="autoSetupCard">
+      <h2 onclick="toggleCollapse('autoSetupCard', event)">
+        <span>▾ Auto-Setup &amp; Hardware Doctor</span>
+        <span class="controls" onclick="event.stopPropagation()">
+          <button onclick="checkHardwareDoctor()" style="font-size:0.75rem;padding:4px 8px">Check Hardware &amp; Drivers</button>
+          <button class="primary" onclick="runFullAutoSetup()" style="font-size:0.75rem;padding:4px 8px">Run Full Auto-Setup</button>
+        </span>
+      </h2>
+      <div class="card-body">
+        <div class="controls" style="margin-bottom:8px">
+          <label style="display:flex;align-items:center;gap:6px;font-size:0.8rem;color:var(--muted);cursor:pointer">
+            <input id="asInstallDrivers" type="checkbox" checked />
+            Auto-install missing drivers (e.g. it87-dkms)
+          </label>
+          <label style="display:flex;align-items:center;gap:6px;font-size:0.8rem;color:var(--muted);cursor:pointer">
+            <input id="asCalibrate" type="checkbox" checked />
+            Run exhaustive 8-phase calibration
+          </label>
+        </div>
+        <div id="asDiagBox" class="hint">Click <b>Check Hardware &amp; Drivers</b> to inspect motherboard, kernel drivers, and PWM availability.</div>
+        <div id="asProgressBox" style="display:none;margin-top:10px;padding:10px;background:#0d1117;border:1px solid var(--accent);border-radius:6px">
+          <div style="display:flex;justify-content:space-between;font-size:0.8rem;margin-bottom:4px">
+            <strong id="asStepText">Starting...</strong>
+            <span id="asPctText">0%</span>
+          </div>
+          <div class="bar" style="margin-bottom:6px"><div id="asBar" style="width:0%"></div></div>
+          <pre id="asLog" style="margin:0;max-height:140px;overflow:auto;font-size:0.72rem;color:var(--muted);white-space:pre-wrap"></pre>
+        </div>
+      </div>
+    </div>
+
     <div class="card" data-sec="curveCard">
       <h2 onclick="toggleCollapse('curveCard', event)">
         <span>▾ Curve Editor</span>
@@ -536,7 +567,7 @@
     const SEC_LABELS = {
       hostSensorsCard: 'Host Sensors', vmsCard: 'VM Sensors', gpusCard: 'GPUs', fansCard: 'Configured Fans',
       curveCard: 'Curve Editor', pwmCard: 'Discovered PWM', vmAdminCard: 'VM Management', layoutCard: 'Layout & Backup',
-      securityCard: 'Security & Token', usersCard: 'Users & Permissions', updatesCard: 'Updates'
+      securityCard: 'Security & Token', usersCard: 'Users & Permissions', updatesCard: 'Updates', autoSetupCard: 'Auto-Setup & Doctor'
     };
 
     function switchTab(name) {
@@ -1981,6 +2012,81 @@
           el.textContent = `Queued update for ${agentCount} connected agent(s).`;
         }
       } catch (e) { el.textContent = 'Update failed: ' + e.message; }
+    }
+
+    let asPollTimer = null;
+
+    async function checkHardwareDoctor() {
+      const box = document.getElementById('asDiagBox');
+      box.textContent = 'Checking motherboard, kernel drivers, sensors, and PWM channels...';
+      try {
+        const rep = await api('/api/v1/autosetup/diagnose');
+        const info = `<div style="margin-bottom:6px"><strong>${rep.board_vendor || 'Unknown'} ${rep.board_name || ''}</strong> · kernel <code>${rep.kernel || '?'}</code> · ${rep.temp_count} temps · <strong>${rep.pwm_count} PWM</strong></div>
+          <div style="margin-bottom:8px;color:${rep.pwm_count > 0 ? '#3fb950' : 'var(--amber)'}">${rep.summary}</div>`;
+        const acts = (rep.actions || []).map(a => `
+          <div class="sensor-row" style="gap:8px">
+            <span><strong>${a.title}</strong> ${a.recommended ? '<span class="pill warn" style="font-size:0.65rem">Recommended</span>' : ''}<br/><small style="color:var(--muted)">${a.description}</small></span>
+            <button onclick="installDriverAction('${a.id}')" style="font-size:0.74rem;padding:4px 8px;flex-shrink:0">Install</button>
+          </div>
+        `).join('');
+        box.innerHTML = info + (acts || '');
+      } catch (e) {
+        box.innerHTML = `<span style="color:var(--red)">Check failed: ${e.message}</span>`;
+      }
+    }
+
+    async function installDriverAction(actionId) {
+      if (!confirm(`Run driver action "${actionId}" on this server? This may install packages via apt and load a kernel module.`)) return;
+      const box = document.getElementById('asProgressBox');
+      const log = document.getElementById('asLog');
+      box.style.display = 'block';
+      document.getElementById('asStepText').textContent = `Running ${actionId}...`;
+      document.getElementById('asPctText').textContent = '...';
+      document.getElementById('asBar').style.width = '50%';
+      log.textContent = 'Installing (this can take 1-2 minutes for DKMS)...';
+      try {
+        const res = await api('/api/v1/autosetup/install-driver', { method: 'POST', body: JSON.stringify({ action_id: actionId }) });
+        document.getElementById('asStepText').textContent = res.ok ? `Completed ${actionId}` : `Failed ${actionId}`;
+        document.getElementById('asPctText').textContent = '100%';
+        document.getElementById('asBar').style.width = '100%';
+        log.textContent = res.output || res.error || 'Done.';
+        await checkHardwareDoctor();
+        await connect();
+      } catch (e) {
+        document.getElementById('asStepText').textContent = `Error running ${actionId}`;
+        log.textContent = e.message;
+      }
+    }
+
+    async function runFullAutoSetup() {
+      const install_drivers = document.getElementById('asInstallDrivers').checked;
+      const calibrate = document.getElementById('asCalibrate').checked;
+      if (!confirm('Run Full Auto-Setup? This will scan PWM channels, optionally install missing drivers, calibrate fans (Spin-Off/Spin-On), and generate default curves & profiles.')) return;
+      try {
+        await api('/api/v1/autosetup/start', { method: 'POST', body: JSON.stringify({ install_drivers, calibrate }) });
+        document.getElementById('asProgressBox').style.display = 'block';
+        if (asPollTimer) clearInterval(asPollTimer);
+        asPollTimer = setInterval(pollAutoSetup, 2000);
+        pollAutoSetup();
+      } catch (e) {
+        alert('Auto-Setup failed to start: ' + e.message);
+      }
+    }
+
+    async function pollAutoSetup() {
+      try {
+        const st = await api('/api/v1/autosetup/status');
+        document.getElementById('asStepText').textContent = `${st.step || 'running'}: ${st.message || ''}`;
+        document.getElementById('asPctText').textContent = `${st.progress_pct || 0}%`;
+        document.getElementById('asBar').style.width = `${st.progress_pct || 0}%`;
+        document.getElementById('asLog').textContent = (st.log || []).join('\n');
+        if (!st.active && st.done) {
+          clearInterval(asPollTimer);
+          asPollTimer = null;
+          await connect();
+          await checkHardwareDoctor();
+        }
+      } catch {}
     }
 
     connect();
