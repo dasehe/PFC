@@ -10,6 +10,7 @@ CFG_PATH="${CFG_DIR}/agent.json"
 SVC_PATH="/etc/systemd/system/pfc-agent.service"
 SERVER_URL=""
 TOKEN=""
+CHANNEL="stable"
 VM_NAME="$(hostname)"
 UNINSTALL="false"
 
@@ -18,6 +19,7 @@ while [[ $# -gt 0 ]]; do
     --server) SERVER_URL="$2"; shift 2 ;;
     --token) TOKEN="$2"; shift 2 ;;
     --vm) VM_NAME="$2"; shift 2 ;;
+    --channel) CHANNEL="$2"; shift 2 ;;
     --uninstall) UNINSTALL="true"; shift ;;
     *) echo "Unknown flag: $1"; exit 1 ;;
   esac
@@ -36,8 +38,8 @@ if [[ "$UNINSTALL" == "true" ]]; then
   exit 0
 fi
 
-if [[ -z "$SERVER_URL" || -z "$TOKEN" ]]; then
-  echo "Usage: install-agent.sh --server http://<PROXMOX_IP>:9876 --token <TOKEN> [--vm <NAME>]"
+if [[ -z "$SERVER_URL" ]]; then
+  echo "Usage: install-agent.sh --server http://<PROXMOX_IP>:9876 [--token <TOKEN>] [--vm <NAME>] [--channel stable|dev]"
   exit 1
 fi
 
@@ -49,7 +51,12 @@ case "$ARCH" in
 esac
 
 ASSET="pfc-agent-linux-${GOARCH}"
-URL="https://github.com/${REPO}/releases/latest/download/${ASSET}"
+if [[ "$CHANNEL" == "dev" ]]; then
+  TAG="$(curl -fsSL "https://github.com/${REPO}/releases.atom" | grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?' | head -n 1)"
+  URL="https://github.com/${REPO}/releases/download/${TAG}/${ASSET}"
+else
+  URL="https://github.com/${REPO}/releases/latest/download/${ASSET}"
+fi
 TMP="$(mktemp)"
 
 curl -fsSL "$URL" -o "$TMP"
