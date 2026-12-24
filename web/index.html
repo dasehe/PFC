@@ -214,8 +214,15 @@
     </div>
   </div>
 
-  <!-- TAB 2: CONFIG (Curves, Discovery, VMs, Layout, Backup) -->
+  <!-- TAB 2: CONFIG (1. Cooling & Fans, 2. Security, 3. Users & Permissions) -->
   <div id="tab-config" class="tab-view">
+    <div class="controls" style="margin-bottom:12px">
+      <button onclick="document.getElementById('cfg-cooling').scrollIntoView({behavior:'smooth'})">Cooling &amp; Fans</button>
+      <button onclick="document.getElementById('cfg-security').scrollIntoView({behavior:'smooth'})">Security</button>
+      <button onclick="document.getElementById('cfg-users').scrollIntoView({behavior:'smooth'})">Users &amp; Permissions</button>
+    </div>
+
+    <h3 id="cfg-cooling" style="margin:8px 0 8px;font-size:0.9rem;color:var(--muted);text-transform:uppercase;letter-spacing:0.06em">1. Cooling &amp; Fans</h3>
     <div class="card" data-sec="curveCard">
       <h2 onclick="toggleCollapse('curveCard', event)">
         <span>▾ Curve Editor</span>
@@ -276,6 +283,7 @@
       </div>
     </div>
 
+    <h3 id="cfg-security" style="margin:18px 0 8px;font-size:0.9rem;color:var(--muted);text-transform:uppercase;letter-spacing:0.06em">2. Security</h3>
     <div class="card" data-sec="securityCard">
       <h2 onclick="toggleCollapse('securityCard', event)">
         <span>▾ Security &amp; Agent Token</span>
@@ -283,41 +291,42 @@
       </h2>
       <div class="card-body">
         <div id="defaultPassWarn" class="hint" style="display:none;color:var(--amber);margin-bottom:10px">
-          Default UI password (<b>admin / admin</b>) is active. Please change it below.
+          Default UI password (<b>admin / admin</b>) is active. Change it from your user icon in the top bar or in Users &amp; Permissions below.
         </div>
-        <div class="grid-two">
-          <div>
-            <div style="font-size:0.8rem;color:var(--muted);margin-bottom:6px"><b>Access &amp; Agent Token</b></div>
-            <label style="display:flex;align-items:center;gap:8px;font-size:0.84rem;margin-bottom:8px;cursor:pointer">
-              <input id="secNoAuth" type="checkbox" />
-              Disable Agent Token (allow VM agents without token)
-            </label>
-            <label style="display:flex;align-items:center;gap:8px;font-size:0.84rem;margin-bottom:10px;cursor:pointer">
-              <input id="secGuestEnabled" type="checkbox" />
-              Enable Guest Mode (Monitor view without login)
-            </label>
-            <div class="controls">
-              <button class="primary" onclick="saveSecuritySettings()">Save Access Settings</button>
-              <button onclick="regenerateAgentToken()" style="font-size:0.76rem">Regenerate Agent Token</button>
-            </div>
-            <div id="secMsg" class="hint" style="margin-top:6px"></div>
-            <div id="secNewTokenBox" class="hint" style="display:none;margin-top:6px;word-break:break-all;color:var(--green)"></div>
-          </div>
-          <div>
-            <div style="font-size:0.8rem;color:var(--muted);margin-bottom:6px"><b>Users &amp; Permissions</b></div>
-            <div id="usersList" style="display:flex;flex-direction:column;gap:6px;margin-bottom:8px"></div>
-            <div style="display:flex;gap:6px;flex-wrap:wrap">
-              <input id="newUserName" type="text" placeholder="Username" style="flex:1;min-width:100px" />
-              <input id="newUserPass" type="password" placeholder="Password" autocomplete="new-password" style="flex:1;min-width:100px" />
-              <select id="newUserRole">
-                <option value="user">user (monitor)</option>
-                <option value="admin">admin (full)</option>
-              </select>
-              <button class="primary" onclick="createUser()">+ Add User</button>
-            </div>
-            <div id="usersMsg" class="hint" style="margin-top:6px"></div>
-          </div>
+        <label style="display:flex;align-items:center;gap:8px;font-size:0.84rem;margin-bottom:8px;cursor:pointer">
+          <input id="secNoAuth" type="checkbox" />
+          Disable Agent Token (allow VM agents without token)
+        </label>
+        <label style="display:flex;align-items:center;gap:8px;font-size:0.84rem;margin-bottom:10px;cursor:pointer">
+          <input id="secGuestEnabled" type="checkbox" />
+          Enable Guest Mode (Monitor view without login)
+        </label>
+        <div class="controls">
+          <button class="primary" onclick="saveSecuritySettings()">Save Security Settings</button>
+          <button onclick="regenerateAgentToken()" style="font-size:0.76rem">Regenerate Agent Token</button>
         </div>
+        <div id="secMsg" class="hint" style="margin-top:6px"></div>
+        <div id="secNewTokenBox" class="hint" style="display:none;margin-top:6px;word-break:break-all;color:var(--green)"></div>
+      </div>
+    </div>
+
+    <h3 id="cfg-users" style="margin:18px 0 8px;font-size:0.9rem;color:var(--muted);text-transform:uppercase;letter-spacing:0.06em">3. Users &amp; Permissions</h3>
+    <div class="card" data-sec="usersCard">
+      <h2 onclick="toggleCollapse('usersCard', event)">
+        <span>▾ Users &amp; Permissions</span>
+      </h2>
+      <div class="card-body">
+        <div id="usersList" style="display:flex;flex-direction:column;gap:6px;margin-bottom:10px"></div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <input id="newUserName" type="text" placeholder="Username" style="flex:1;min-width:120px" />
+          <input id="newUserPass" type="password" placeholder="Password" autocomplete="new-password" style="flex:1;min-width:120px" />
+          <select id="newUserRole">
+            <option value="user">user (monitor)</option>
+            <option value="admin">admin (full)</option>
+          </select>
+          <button class="primary" onclick="createUser()">+ Add User</button>
+        </div>
+        <div id="usersMsg" class="hint" style="margin-top:6px"></div>
       </div>
     </div>
   </div>
@@ -490,7 +499,7 @@
     const SEC_LABELS = {
       hostSensorsCard: 'Host Sensors', vmsCard: 'VM Sensors', gpusCard: 'GPUs', fansCard: 'Configured Fans',
       curveCard: 'Curve Editor', pwmCard: 'Discovered PWM', vmAdminCard: 'VM Management', layoutCard: 'Layout & Backup',
-      securityCard: 'Security & Token', updatesCard: 'Updates'
+      securityCard: 'Security & Token', usersCard: 'Users & Permissions', updatesCard: 'Updates'
     };
 
     function switchTab(name) {
@@ -1196,16 +1205,24 @@
 
     function renderDiscovered() {
       const el = document.getElementById('discoveredFans');
-      el.innerHTML = (hw?.fans || []).map(f => {
-        const existing = cfg.fans.find(cf => cf.driver === f.driver && cf.device_path === f.device_path && cf.pwm_channel === f.pwm_channel);
-        return `<div class="sensor-row">
-          <span>${existing ? existing.name : f.label} <small style="color:var(--muted)">(pwm${f.pwm_channel} · ${f.rpm} RPM)</small></span>
-          <span style="display:flex;gap:4px">
-            ${f.pwm_channel > 0 ? `<button onclick='identifyOne(${JSON.stringify(f)})' style="padding:3px 7px;font-size:0.75rem">Test</button>` : ''}
-            ${f.pwm_channel > 0 && !existing ? `<button onclick='addFan(${JSON.stringify(f)})' style="padding:3px 7px;font-size:0.75rem">+ Add</button>` : `<span class="pill">${existing ? 'Added' : 'RPM only'}</span>`}
-          </span>
-        </div>`;
-      }).join('') || '<span class="hint">None</span>';
+      const unadded = (hw?.fans || []).filter(f =>
+        !cfg.fans.some(cf => cf.driver === f.driver && cf.device_path === f.device_path && cf.pwm_channel === f.pwm_channel)
+      );
+      if (!(hw?.fans || []).length) {
+        el.innerHTML = '<span class="hint">None discovered.</span>';
+        return;
+      }
+      if (!unadded.length) {
+        el.innerHTML = '<span class="hint">All discovered PWM channels are already added to Monitor. Remove one to discover/add it again.</span>';
+        return;
+      }
+      el.innerHTML = unadded.map(f => `<div class="sensor-row">
+        <span>${f.label} <small style="color:var(--muted)">(pwm${f.pwm_channel} · ${f.rpm} RPM)</small></span>
+        <span style="display:flex;gap:4px">
+          ${f.pwm_channel > 0 ? `<button onclick='identifyOne(${JSON.stringify(f)})' style="padding:3px 7px;font-size:0.75rem">Test</button>` : ''}
+          ${f.pwm_channel > 0 ? `<button onclick='addFan(${JSON.stringify(f)})' style="padding:3px 7px;font-size:0.75rem">+ Add</button>` : `<span class="pill">RPM only</span>`}
+        </span>
+      </div>`).join('');
     }
 
     async function identifyOne(f) {
@@ -1224,7 +1241,10 @@
     }
 
     async function startWizard() {
-      const list = (hw?.fans || []).filter(f => f.pwm_channel > 0);
+      const list = (hw?.fans || []).filter(f =>
+        f.pwm_channel > 0 &&
+        !cfg.fans.some(cf => cf.driver === f.driver && cf.device_path === f.device_path && cf.pwm_channel === f.pwm_channel)
+      );
       if (!list.length) return;
       wizard = { list, idx: 0 };
       await runWizardStep();
@@ -1421,16 +1441,21 @@
         `${xOf(100)},${yOf(pts[pts.length-1]?.pwm ?? 50)}`
       ].join(' ');
 
-      const circles = pts.map((pt, i) =>
-        `<circle data-idx="${i}" cx="${xOf(pt.temp_c)}" cy="${yOf(pt.pwm)}" r="7" fill="#2f81f7" stroke="#fff" stroke-width="2" style="cursor:grab" />`
-      ).join('');
+      const circles = pts.map((pt, i) => {
+        const cx = xOf(pt.temp_c), cy = yOf(pt.pwm);
+        return `<g data-idx="${i}" style="cursor:grab">
+          <circle cx="${cx}" cy="${cy}" r="10" fill="#2f81f7" stroke="#fff" stroke-width="2" />
+          <text x="${cx}" y="${cy + 3.5}" fill="#fff" font-size="10" font-weight="700" text-anchor="middle" style="pointer-events:none;user-select:none">${i + 1}</text>
+        </g>`;
+      }).join('');
 
       svg.innerHTML = `${grid}<polyline id="curvePoly" fill="none" stroke="#2f81f7" stroke-width="2.5" points="${calcPoly()}" />${circles}`;
 
       let dragIdx = -1, moved = false;
       svg.onpointerdown = e => {
-        if (e.target.tagName === 'circle') {
-          dragIdx = +e.target.dataset.idx; moved = false; svg.setPointerCapture(e.pointerId); e.preventDefault();
+        const grp = e.target.closest('g[data-idx]');
+        if (grp) {
+          dragIdx = +grp.dataset.idx; moved = false; svg.setPointerCapture(e.pointerId); e.preventDefault();
         } else if (e.button === 0) {
           const rect = svg.getBoundingClientRect();
           curve.points.push({ temp_c: tOf(((e.clientX - rect.left) / rect.width) * 500), pwm: pOf(((e.clientY - rect.top) / rect.height) * 300) });
@@ -1444,21 +1469,32 @@
         const pt = curve.points[dragIdx];
         pt.temp_c = tOf(((e.clientX - rect.left) / rect.width) * 500);
         pt.pwm = pOf(((e.clientY - rect.top) / rect.height) * 300);
-        const circle = svg.querySelector(`circle[data-idx="${dragIdx}"]`);
-        if (circle) { circle.setAttribute('cx', xOf(pt.temp_c)); circle.setAttribute('cy', yOf(pt.pwm)); }
+        const cx = xOf(pt.temp_c), cy = yOf(pt.pwm);
+        const grp = svg.querySelector(`g[data-idx="${dragIdx}"]`);
+        if (grp) {
+          const circle = grp.querySelector('circle');
+          const txt = grp.querySelector('text');
+          if (circle) { circle.setAttribute('cx', cx); circle.setAttribute('cy', cy); }
+          if (txt) { txt.setAttribute('x', cx); txt.setAttribute('y', cy + 3.5); }
+        }
+        const tInp = document.querySelector(`#curvePointsList [data-pt-temp="${dragIdx}"]`);
+        const pInp = document.querySelector(`#curvePointsList [data-pt-pwm="${dragIdx}"]`);
+        if (tInp) tInp.value = pt.temp_c;
+        if (pInp) pInp.value = pt.pwm;
         const poly = document.getElementById('curvePoly');
         if (poly) poly.setAttribute('points', calcPoly());
       };
       svg.onpointerup = () => { if (dragIdx >= 0) { dragIdx = -1; if (moved) renderCurveEditor(); } };
-      svg.ondblclick = e => { if (e.target.tagName === 'circle' && curve.points.length > 1) { curve.points.splice(+e.target.dataset.idx, 1); renderCurveEditor(); } };
-      svg.oncontextmenu = e => { if (e.target.tagName === 'circle' && curve.points.length > 1) { e.preventDefault(); curve.points.splice(+e.target.dataset.idx, 1); renderCurveEditor(); } };
+      svg.ondblclick = e => { const grp = e.target.closest('g[data-idx]'); if (grp && curve.points.length > 1) { curve.points.splice(+grp.dataset.idx, 1); renderCurveEditor(); } };
+      svg.oncontextmenu = e => { const grp = e.target.closest('g[data-idx]'); if (grp && curve.points.length > 1) { e.preventDefault(); curve.points.splice(+grp.dataset.idx, 1); renderCurveEditor(); } };
 
       const ptsList = document.getElementById('curvePointsList');
       if (ptsList) {
         ptsList.innerHTML = pts.map((pt, i) => `
           <span class="pill" style="display:inline-flex;align-items:center;gap:4px;padding:3px 6px">
-            <input type="number" min="0" max="100" value="${pt.temp_c}" onchange="cfg.curves.find(c=>c.id==='${curve.id}').points[${i}].temp_c=+this.value;renderCurveEditor()" style="width:48px;padding:2px 4px;font-size:0.75rem" />°C
-            <input type="number" min="0" max="100" value="${pt.pwm}" onchange="cfg.curves.find(c=>c.id==='${curve.id}').points[${i}].pwm=+this.value;renderCurveEditor()" style="width:48px;padding:2px 4px;font-size:0.75rem" />%
+            <b style="display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:50%;background:var(--accent);color:#fff;font-size:0.7rem">${i + 1}</b>
+            <input data-pt-temp="${i}" type="number" min="0" max="100" value="${pt.temp_c}" onchange="cfg.curves.find(c=>c.id==='${curve.id}').points[${i}].temp_c=+this.value;renderCurveEditor()" style="width:48px;padding:2px 4px;font-size:0.75rem" />°C
+            <input data-pt-pwm="${i}" type="number" min="0" max="100" value="${pt.pwm}" onchange="cfg.curves.find(c=>c.id==='${curve.id}').points[${i}].pwm=+this.value;renderCurveEditor()" style="width:48px;padding:2px 4px;font-size:0.75rem" />%
             ${pts.length > 1 ? `<button onclick="cfg.curves.find(c=>c.id==='${curve.id}').points.splice(${i},1);renderCurveEditor()" style="padding:0 5px;font-size:0.7rem;color:var(--red)">×</button>` : ''}
           </span>
         `).join('');
