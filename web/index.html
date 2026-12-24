@@ -339,7 +339,7 @@
         <div class="card-body">
           <div class="field">
             <span>Channel</span>
-            <select id="updateChannel">
+            <select id="updateChannel" onchange="renderUpdateTable()">
               <option value="dev">Dev (All Releases)</option>
               <option value="stable">Stable (Releases)</option>
             </select>
@@ -505,6 +505,7 @@
     function switchTab(name) {
       document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
       document.querySelectorAll('.tab-view').forEach(v => v.classList.toggle('active', v.id === 'tab-' + name));
+      if (name === 'about' && authState?.authenticated && !lastUpdateData) checkUpdate();
     }
 
     function showLogin(show, defaultPwd = false) {
@@ -1547,26 +1548,66 @@
       }
     }
 
+    let lastUpdateData = null;
+
+    function renderUpdateTable() {
+      const box = document.getElementById('updateVariants');
+      if (!lastUpdateData) return;
+      const ch = document.getElementById('updateChannel').value;
+      const srv = lastUpdateData.server || {};
+      const rows = [
+        {
+          name: `<strong>Server</strong> <small style="color:var(--muted)">(${currentServerLabel()})</small>`,
+          cur: srv.current_version || '?',
+          dev: srv.dev?.tag_name || '—',
+          stable: srv.stable?.tag_name || '—'
+        },
+        ...(lastUpdateData.agents || []).map(a => ({
+          name: `<strong>Agent: ${a.vm_name}</strong> <small style="color:var(--muted)">(${a.os}/${a.arch})</small>`,
+          cur: a.current_version || '?',
+          dev: a.dev?.tag_name || '—',
+          stable: a.stable?.tag_name || '—'
+        }))
+      ];
+      const thStyle = 'text-align:left;padding:6px 8px;border-bottom:1px solid var(--border);color:var(--muted);font-size:0.74rem';
+      const tdStyle = 'padding:7px 8px;border-bottom:1px solid var(--border);font-size:0.8rem';
+      const availLabel = ch === 'dev' ? 'Available (Dev)' : 'Available (Stable)';
+      const availColor = ch === 'dev' ? 'var(--amber)' : '#3fb950';
+      const bodyHtml = rows.map(r => {
+        const target = ch === 'dev' ? r.dev : r.stable;
+        const hasUpd = target && target !== '—' && target !== r.cur;
+        const statusPill = hasUpd
+          ? `<span class="pill warn" style="font-size:0.7rem">Update available</span>`
+          : (target === '—' ? `<span class="pill" style="font-size:0.7rem">—</span>` : `<span class="pill ok" style="font-size:0.7rem">Up to date</span>`);
+        const tStyle = hasUpd ? `color:${availColor};font-weight:700` : '';
+        return `<tr>
+          <td style="${tdStyle}">${r.name}</td>
+          <td style="${tdStyle}"><span class="pill" style="font-size:0.72rem;color:var(--text)">${r.cur}</span></td>
+          <td style="${tdStyle};${tStyle}">${target}</td>
+          <td style="${tdStyle}">${statusPill}</td>
+        </tr>`;
+      }).join('');
+      const noAgentsNote = !(lastUpdateData.agents || []).length
+        ? `<div class="hint" style="margin-top:6px">No VM agents connected.</div>`
+        : '';
+      box.innerHTML = `<div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse">
+        <thead><tr>
+          <th style="${thStyle}">Component</th>
+          <th style="${thStyle}">Installed</th>
+          <th style="${thStyle}">${availLabel}</th>
+          <th style="${thStyle}">Status</th>
+        </tr></thead>
+        <tbody>${bodyHtml}</tbody>
+      </table></div>${noAgentsNote}`;
+    }
+
     async function checkUpdate() {
       const el = document.getElementById('updateStatus');
-      const box = document.getElementById('updateVariants');
       el.textContent = 'Checking GitHub (Dev & Stable for Server + Agents)...';
       try {
-        const res = await api('/api/v1/update/check');
+        lastUpdateData = await api('/api/v1/update/check');
         el.textContent = '';
-        const srv = res.server || {};
-        const fmt = (cur, d, s) => {
-          const dTag = d?.tag_name || '—';
-          const sTag = s?.tag_name || '—';
-          const hasDev = d?.tag_name && d.tag_name !== cur;
-          const hasSt = s?.tag_name && s.tag_name !== cur;
-          return `Current: <strong>${cur || '?'}</strong> · Dev: <strong style="color:${hasDev?'var(--amber)':'inherit'}">${dTag}</strong> · Stable: <strong style="color:${hasSt?'#3fb950':'inherit'}">${sTag}</strong>`;
-        };
-        let html = `<div class="sensor-row"><span><strong>Server</strong></span><span>${fmt(srv.current_version, srv.dev, srv.stable)}</span></div>`;
-        (res.agents || []).forEach(a => {
-          html += `<div class="sensor-row"><span><strong>Agent: ${a.vm_name}</strong> <small style="color:var(--muted)">(${a.os}/${a.arch})</small></span><span>${fmt(a.current_version, a.dev, a.stable)}</span></div>`;
-        });
-        box.innerHTML = html;
+        renderUpdateTable();
       } catch (e) { el.textContent = 'Check failed: ' + e.message; }
     }
 
