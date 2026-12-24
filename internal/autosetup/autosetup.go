@@ -218,7 +218,7 @@ apt-get install -y -qq dkms git build-essential "${HDR}"
 rm -rf /tmp/pfc-it87
 git clone --depth 1 https://github.com/frankcrawford/it87.git /tmp/pfc-it87
 cd /tmp/pfc-it87
-make dkms_install
+make dkms
 rm -rf /tmp/pfc-it87
 modprobe it87 || modprobe it87 ignore_resource_conflict=1 || true
 echo it87 > /etc/modules-load.d/pfc-it87.conf
