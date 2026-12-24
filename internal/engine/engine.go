@@ -33,6 +33,7 @@ type VMTelemetry struct {
 }
 
 type fanRuntimeState struct {
+	lastCurveID    string
 	lastTargetPWM  float64
 	lastTempC      float64
 	currentPWM     int
@@ -203,6 +204,7 @@ func (e *Engine) ActivateProfile(profileID string) error {
 			if len(p.GPUControls) > 0 {
 				e.cfg.GPUControls = append([]config.GPUControlConfig(nil), p.GPUControls...)
 			}
+			e.fanState = map[string]*fanRuntimeState{} // apply new profile curves immediately
 			return config.Save(e.cfgPath, e.cfg)
 		}
 	}
@@ -289,6 +291,7 @@ func (e *Engine) UpdateConfig(next *config.Config) error {
 	next.Server.GuestEnabled = e.cfg.Server.GuestEnabled
 	next.Server.NoAuth = e.cfg.Server.NoAuth
 	e.cfg = next
+	e.fanState = map[string]*fanRuntimeState{} // reset hysteresis/ramp so edited curves take effect immediately
 	return config.Save(e.cfgPath, e.cfg)
 }
 
@@ -929,8 +932,9 @@ func resolveCurveTemp(curve config.CurveConfig, hostTemps map[string]float64, vm
 func evalCurveWithSmoothing(curve config.CurveConfig, tempC float64, st *fanRuntimeState, dt float64) int {
 	rawTarget := float64(interpolateCurve(curve.Points, tempC))
 
-	if !st.hasState {
+	if !st.hasState || st.lastCurveID != curve.ID {
 		st.hasState = true
+		st.lastCurveID = curve.ID
 		st.lastTempC = tempC
 		st.lastTargetPWM = rawTarget
 		st.currentPWM = int(math.Round(rawTarget))

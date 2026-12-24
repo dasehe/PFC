@@ -149,3 +149,27 @@ func TestMedian3(t *testing.T) {
 		t.Fatalf("expected median3(100, 100, 100) = 100, got %d", got)
 	}
 }
+
+func TestCurveSwitchResetsHysteresis(t *testing.T) {
+	st := &fanRuntimeState{}
+	cpuCurve := config.CurveConfig{
+		ID:          "cpu-curve",
+		HysteresisC: 5.0,
+		Points:      []config.CurvePoint{{TempC: 35, PWM: 25}, {TempC: 80, PWM: 100}},
+	}
+	gpuCurve := config.CurveConfig{
+		ID:          "gpu-curve",
+		HysteresisC: 3.0,
+		Points:      []config.CurvePoint{{TempC: 45, PWM: 10}, {TempC: 80, PWM: 100}},
+	}
+	// Run on CPU curve at 38C -> ~29%
+	p1 := evalCurveWithSmoothing(cpuCurve, 38, st, 1.0)
+	if p1 < 25 {
+		t.Fatalf("expected CPU curve >= 25%%, got %d%%", p1)
+	}
+	// Switch to GPU curve at 36C (only 2C lower, < HysteresisC=3C). Must jump to 10%, not stay locked!
+	p2 := evalCurveWithSmoothing(gpuCurve, 36, st, 1.0)
+	if p2 != 10 {
+		t.Fatalf("expected immediate drop to 10%% on curve switch, got %d%%", p2)
+	}
+}

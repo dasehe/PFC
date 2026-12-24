@@ -357,7 +357,8 @@
           </label>
         </div>
         <div id="asDiagBox" class="hint">Click <b>Check Hardware &amp; Drivers</b> to inspect motherboard, kernel drivers, and PWM availability.</div>
-        <div id="asProgressBox" style="display:none;margin-top:10px;padding:10px;background:#0d1117;border:1px solid var(--accent);border-radius:6px">
+        <div id="asProgressBox" style="display:none;position:relative;margin-top:10px;padding:10px 30px 10px 10px;background:#0d1117;border:1px solid var(--accent);border-radius:6px">
+          <button onclick="document.getElementById('asProgressBox').style.display='none'" title="Close" style="position:absolute;top:6px;right:6px;padding:1px 6px;font-size:0.75rem;line-height:1.2">×</button>
           <div style="display:flex;justify-content:space-between;font-size:0.8rem;margin-bottom:4px">
             <strong id="asStepText">Starting...</strong>
             <span id="asPctText">0%</span>
@@ -536,7 +537,7 @@
 
   <script>
     let cfg = null, hw = null, statusData = null, pollTimer = null, wizard = null, authState = null, serverHost = '';
-    let showHiddenSensors = false, lastGPUKeys = '', lastCalDone = false;
+    let showHiddenSensors = false, lastGPUKeys = '', lastCalDone = false, dismissedCalKey = '', dismissedIdentKey = '';
 
     function normUrl(u) { return (u || '').trim().replace(/\/+$/, ''); }
     function getSavedServers() {
@@ -1739,15 +1740,18 @@
       const box = document.getElementById('calibrateBox');
       const cal = statusData?.calibrate;
       if (!cal || (!cal.active && !cal.done)) { box.style.display = 'none'; return; }
+      const calKey = `${cal.fan_id}:${cal.phase}:${cal.start_pwm}:${cal.stop_pwm}:${cal.done}`;
+      if (cal.done && dismissedCalKey === calKey) { box.style.display = 'none'; return; }
       if (cal.done && !lastCalDone) {
         lastCalDone = true;
         api('/api/v1/config').then(c => { cfg = c; renderFans(); });
       }
-      if (cal.active) lastCalDone = false;
+      if (cal.active) { lastCalDone = false; dismissedCalKey = ''; }
       box.style.display = 'block';
-      box.innerHTML = cal.active
+      const body = cal.active
         ? `<strong>Calibrating ${cal.fan_id}</strong> (${cal.phase}): ${cal.current_pwm}% → ${cal.current_rpm} RPM`
         : `<strong>Calibration complete (${cal.fan_id})</strong>: Start = <strong>${cal.start_pwm}%</strong>${cal.start_rpm ? ` (${cal.start_rpm} RPM)` : ''} · Stop = <strong>${cal.stop_pwm}%</strong>${cal.min_rpm ? ` (${cal.min_rpm} RPM)` : ''}${cal.max_rpm ? ` · Max = <strong>${cal.max_rpm} RPM</strong>` : ''}`;
+      box.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><span>${body}</span><button onclick="dismissedCalKey='${calKey}';document.getElementById('calibrateBox').style.display='none'" title="Close" style="padding:1px 7px;font-size:0.78rem;flex-shrink:0">×</button></div>`;
     }
 
     function moveFan(idx, delta) {
