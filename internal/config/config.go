@@ -207,8 +207,12 @@ type FanConfig struct {
 	Mode       string `json:"mode,omitempty"` // "curve" (default) or "manual"
 	MinPWM     int    `json:"min_pwm"`
 	MaxPWM     int    `json:"max_pwm"`
-	StartPWM   int    `json:"start_pwm,omitempty"` // kickstart % from 0 RPM
-	StopPWM    int    `json:"stop_pwm,omitempty"`  // minimum % to keep spinning
+	StartPWM   int    `json:"start_pwm,omitempty"`    // kickstart % from 0 RPM
+	StopPWM    int    `json:"stop_pwm,omitempty"`     // minimum % to keep spinning
+	EffMinPWM  int    `json:"eff_min_pwm,omitempty"`  // raw PWM% corresponding to logical 0% / min RPM
+	EffMaxPWM  int    `json:"eff_max_pwm,omitempty"`  // raw PWM% corresponding to logical 100% / max RPM plateau
+	MinRPM     int    `json:"min_rpm,omitempty"`      // measured minimum RPM
+	MaxRPM     int    `json:"max_rpm,omitempty"`      // measured maximum RPM
 	CurveID    string `json:"curve_id"`
 	ManualPWM  int    `json:"manual_pwm"`
 	Enabled    bool   `json:"enabled"`

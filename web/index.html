@@ -1583,6 +1583,7 @@
     }
 
     async function identifyOne(f) {
+      if (!confirm(`Pulse "${f.label}" (pwm${f.pwm_channel}) at 90% for 10s? Other fans will drop to minimum speed during the test.`)) return;
       wizard = null;
       await api('/api/v1/fans/identify', {
         method: 'POST',
@@ -1603,6 +1604,7 @@
         !cfg.fans.some(cf => cf.driver === f.driver && cf.device_path === f.device_path && cf.pwm_channel === f.pwm_channel)
       );
       if (!list.length) return;
+      if (!confirm(`Start Auto-Identify wizard for ${list.length} unconfigured PWM channel(s)? Each fan will pulse at high speed briefly.`)) return;
       wizard = { list, idx: 0 };
       await runWizardStep();
     }
@@ -1721,17 +1723,27 @@
               <input type="number" min="0" max="100" value="${f.stop_pwm||0}" onchange="cfg.fans[${idx}].stop_pwm=+this.value" style="width:60px" />
             </span>
           </div>
+          <div class="field"><span>Eff Range %</span>
+            <span>
+              <input type="number" min="0" max="100" value="${f.eff_min_pwm||0}" onchange="cfg.fans[${idx}].eff_min_pwm=+this.value" style="width:60px" title="Raw PWM% for logical 0% (min RPM)" />
+              <input type="number" min="0" max="100" value="${f.eff_max_pwm||100}" onchange="cfg.fans[${idx}].eff_max_pwm=+this.value" style="width:60px" title="Raw PWM% for logical 100% (max RPM plateau)" />
+            </span>
+          </div>
+          ${(f.min_rpm || f.max_rpm) ? `<div class="hint" style="margin:0 0 8px">Calibrated: <b>${f.min_rpm||0}–${f.max_rpm||0} RPM</b></div>` : ''}
           <div class="controls">
             <button onclick="calibrateFan('${f.id}')" style="padding:3px 7px;font-size:0.75rem">Calibrate</button>
             <button onclick="moveFan(${idx},-1)" style="padding:3px 7px;font-size:0.75rem">▲</button>
             <button onclick="moveFan(${idx},1)" style="padding:3px 7px;font-size:0.75rem">▼</button>
-            <button class="danger" onclick="cfg.fans.splice(${idx},1);renderAll()">Remove</button>
+            <button class="danger" onclick="if(confirm('Remove fan ${f.name}?')){cfg.fans.splice(${idx},1);renderAll();}">Remove</button>
           </div>
         </div>
       `}).join('') || '<span class="hint">No fans configured yet. Add a PWM channel in the Config tab.</span>';
     }
 
     async function calibrateFan(fanId) {
+      const f = cfg.fans.find(x => x.id === fanId);
+      const label = f ? f.name : fanId;
+      if (!confirm(`Run exhaustive calibration on "${label}"?\nThe fan will sweep down to min/0 RPM and up to 100% to measure Start, Stop, Min/Max RPM, and effective PWM range (~2 minutes).`)) return;
       await api('/api/v1/fans/calibrate', { method: 'POST', body: JSON.stringify({ fan_id: fanId }) });
       await pollStatus();
     }
@@ -1750,7 +1762,7 @@
       box.style.display = 'block';
       const body = cal.active
         ? `<strong>Calibrating ${cal.fan_id}</strong> (${cal.phase}): ${cal.current_pwm}% → ${cal.current_rpm} RPM`
-        : `<strong>Calibration complete (${cal.fan_id})</strong>: Start = <strong>${cal.start_pwm}%</strong>${cal.start_rpm ? ` (${cal.start_rpm} RPM)` : ''} · Stop = <strong>${cal.stop_pwm}%</strong>${cal.min_rpm ? ` (${cal.min_rpm} RPM)` : ''}${cal.max_rpm ? ` · Max = <strong>${cal.max_rpm} RPM</strong>` : ''}`;
+        : `<strong>Calibration complete (${cal.fan_id})</strong>: Start = <strong>${cal.start_pwm}%</strong>${cal.start_rpm ? ` (${cal.start_rpm} RPM)` : ''} · Stop = <strong>${cal.stop_pwm}%</strong>${cal.min_rpm ? ` (${cal.min_rpm} RPM)` : ''}${cal.max_rpm ? ` · Max = <strong>${cal.max_rpm} RPM</strong>` : ''}${(cal.eff_min_pwm || (cal.eff_max_pwm && cal.eff_max_pwm < 100)) ? ` · Eff Range = <strong>${cal.eff_min_pwm||0}%–${cal.eff_max_pwm||100}%</strong>` : ''}`;
       box.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><span>${body}</span><button onclick="dismissedCalKey='${calKey}';document.getElementById('calibrateBox').style.display='none'" title="Close" style="padding:1px 7px;font-size:0.78rem;flex-shrink:0">×</button></div>`;
     }
 

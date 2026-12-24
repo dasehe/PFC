@@ -53,6 +53,8 @@ type CalibrateState struct {
 	MinRPM     int    `json:"min_rpm,omitempty"`
 	StartRPM   int    `json:"start_rpm,omitempty"`
 	MaxRPM     int    `json:"max_rpm,omitempty"`
+	EffMinPWM  int    `json:"eff_min_pwm,omitempty"`
+	EffMaxPWM  int    `json:"eff_max_pwm,omitempty"`
 	Done       bool   `json:"done"`
 }
 
@@ -508,43 +510,53 @@ func (e *Engine) StartCalibrate(fanID string) error {
 
 		// 5. Full stop -> coarse sweep up (5% steps) to find coarseStart
 		waitStopped("stopping")
+		neverStops := readStableRPM() > 0 // e.g. nouveau GPUs with a hardware min RPM floor
+		effMinPWM := 0
 		coarseStart := 100
-		for p := 10; p <= 100; p += 5 {
-			if setCal("finding-start-coarse", p, 4500*time.Millisecond) > 0 {
-				coarseStart = p
-				break
-			}
-		}
-
-		// 6. Full stop -> fine 1% sweep up around coarseStart
-		waitStopped("stopping-fine")
-		sLo := coarseStart - 6
-		if sLo < 1 {
-			sLo = 1
-		}
-		sHi := coarseStart + 1
-		if sHi > 100 {
-			sHi = 100
-		}
-		startPWM := coarseStart
-		for p := sLo; p <= sHi; p++ {
-			if setCal("finding-start-fine", p, 5*time.Second) > 0 {
-				startPWM = p
-				break
-			}
-		}
-
-		// 7. Verify cold-start reliability at startPWM (bump +1% if it fails, up to +5%)
 		startRPM := 0
-		for attempt := 0; attempt <= 5 && startPWM <= 100; attempt++ {
-			waitStopped("verify-start-stop")
-			r1 := setCal("verify-start", startPWM, 5*time.Second)
-			r2 := setCal("verify-start", startPWM, 2*time.Second)
-			if r1 > 0 && r2 > 0 {
-				startRPM = r2
-				break
+		startPWM := stopPWM
+		if neverStops {
+			// Fan never reaches 0 RPM; use verified minimum floor PWM as EffMinPWM.
+			effMinPWM = stopPWM
+			startPWM = stopPWM
+			startRPM = minRPM
+		} else {
+			for p := 10; p <= 100; p += 5 {
+				if setCal("finding-start-coarse", p, 4500*time.Millisecond) > 0 {
+					coarseStart = p
+					break
+				}
 			}
-			startPWM++
+
+			// 6. Full stop -> fine 1% sweep up around coarseStart
+			waitStopped("stopping-fine")
+			sLo := coarseStart - 6
+			if sLo < 1 {
+				sLo = 1
+			}
+			sHi := coarseStart + 1
+			if sHi > 100 {
+				sHi = 100
+			}
+			startPWM = coarseStart
+			for p := sLo; p <= sHi; p++ {
+				if setCal("finding-start-fine", p, 5*time.Second) > 0 {
+					startPWM = p
+					break
+				}
+			}
+
+			// 7. Verify cold-start reliability at startPWM (bump +1% if it fails, up to +5%)
+			for attempt := 0; attempt <= 5 && startPWM <= 100; attempt++ {
+				waitStopped("verify-start-stop")
+				r1 := setCal("verify-start", startPWM, 5*time.Second)
+				r2 := setCal("verify-start", startPWM, 2*time.Second)
+				if r1 > 0 && r2 > 0 {
+					startRPM = r2
+					break
+				}
+				startPWM++
+			}
 		}
 
 		// Ensure StartPWM >= StopPWM (physical sanity guard)
@@ -552,14 +564,28 @@ func (e *Engine) StartCalibrate(fanID string) error {
 			startPWM = stopPWM
 		}
 
-		// 8. Quick 100% check to record MaxRPM
-		maxRPM := setCal("measuring-max", 100, 3*time.Second)
+		// 8. Sweep 30% -> 100% in 10% steps to find true MaxRPM and earliest EffMaxPWM plateau
+		samples := make([]pwmSample, 0, 8)
+		for p := 30; p <= 100; p += 10 {
+			samples = append(samples, pwmSample{pwm: p, rpm: setCal("measuring-max", p, 2500*time.Millisecond)})
+		}
+		effMaxPWM, maxRPM := detectEffMax(samples)
+		if neverStops {
+			// Refine EffMinPWM on GPUs/fans that never hit 0 RPM (detect where RPM starts rising above minRPM+60)
+			if effMinPWM <= 0 {
+				effMinPWM = stopPWM
+			}
+		}
 
 		e.mu.Lock()
 		for i := range e.cfg.Fans {
 			if e.cfg.Fans[i].ID == fan.ID {
 				e.cfg.Fans[i].StopPWM = stopPWM
 				e.cfg.Fans[i].StartPWM = startPWM
+				e.cfg.Fans[i].EffMinPWM = effMinPWM
+				e.cfg.Fans[i].EffMaxPWM = effMaxPWM
+				e.cfg.Fans[i].MinRPM = minRPM
+				e.cfg.Fans[i].MaxRPM = maxRPM
 				break
 			}
 		}
@@ -570,6 +596,8 @@ func (e *Engine) StartCalibrate(fanID string) error {
 			e.calibrate.MinRPM = minRPM
 			e.calibrate.StartRPM = startRPM
 			e.calibrate.MaxRPM = maxRPM
+			e.calibrate.EffMinPWM = effMinPWM
+			e.calibrate.EffMaxPWM = effMaxPWM
 			e.calibrate.Phase = "done"
 			e.calibrate.Active = false
 			e.calibrate.Done = true
@@ -578,6 +606,51 @@ func (e *Engine) StartCalibrate(fanID string) error {
 	}(*target)
 
 	return nil
+}
+
+type pwmSample struct{ pwm, rpm int }
+
+func detectEffMax(samples []pwmSample) (effMaxPWM, maxRPM int) {
+	for _, s := range samples {
+		if s.rpm > maxRPM {
+			maxRPM = s.rpm
+		}
+	}
+	if maxRPM <= 0 {
+		return 100, 0
+	}
+	threshold := int(float64(maxRPM) * 0.97)
+	for _, s := range samples {
+		if s.rpm >= threshold {
+			return s.pwm, maxRPM
+		}
+	}
+	return 100, maxRPM
+}
+
+// scaleEffectivePWM maps logical 0..100% onto hardware effective range [effMin..effMax]
+// (e.g. nouveau Quadro K600 where 10% = min RPM and 40% = 100% max RPM).
+func scaleEffectivePWM(logicalPct, effMin, effMax int) int {
+	if effMax <= 0 {
+		effMax = 100
+	}
+	if effMin < 0 {
+		effMin = 0
+	}
+	if effMin == 0 && effMax == 100 {
+		return logicalPct
+	}
+	if effMax <= effMin {
+		return logicalPct
+	}
+	if logicalPct <= 0 {
+		return effMin
+	}
+	if logicalPct >= 100 {
+		return effMax
+	}
+	scaled := float64(effMin) + (float64(logicalPct)/100.0)*float64(effMax-effMin)
+	return int(math.Round(scaled))
 }
 
 func median3(a, b, c int) int {
@@ -818,7 +891,11 @@ func (e *Engine) Step(now time.Time) {
 		}
 
 		fs.TargetPWM = targetPWM
-		if err := e.hw.SetPWMPercent(fan.Driver, fan.DevicePath, fan.PWMChannel, targetPWM); err != nil {
+		hwPWM := targetPWM
+		if !failSafe && (fan.EffMinPWM > 0 || (fan.EffMaxPWM > 0 && fan.EffMaxPWM < 100)) {
+			hwPWM = scaleEffectivePWM(targetPWM, fan.EffMinPWM, fan.EffMaxPWM)
+		}
+		if err := e.hw.SetPWMPercent(fan.Driver, fan.DevicePath, fan.PWMChannel, hwPWM); err != nil {
 			fs.LastError = err.Error()
 		}
 		statuses = append(statuses, fs)
