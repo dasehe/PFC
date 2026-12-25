@@ -41,11 +41,29 @@ The host runs autonomously at all times. When a VM is active and configured to r
 | **Host** | PFC | Host only; guest GPUs stay with their driver |
 | **VM+Host** | PFC | Host and guest (for example a passthrough GPU) |
 
+## Supported systems
+
+The binaries are static, so they do not depend on the distribution's libraries. The installers handle `apt`, `dnf`, `zypper`, `pacman` and `apk`, with `systemd` or OpenRC.
+
+| Tested (install, driver build, restart, agent, removal) | Kernel |
+|---|---|
+| Rocky 9 | 5.14 |
+| Ubuntu 22.04 / 24.04 | 5.15 / 6.8 |
+| Debian 12 / 13 | 6.1 / 6.12 |
+| Alpine 3.23 (OpenRC) | 6.18 |
+| Fedora 45, openSUSE Tumbleweed, Arch | 7.2 - 7.3 |
+| Proxmox VE 9, on real fan hardware | 6.14, 6.17, 7.0, 7.3 |
+
+- Rolling distributions (Arch, Alpine, Tumbleweed) only offer headers for their newest kernel: update and reboot before installing if the `it87` driver is needed.
+- The distributions above were tested in virtual machines, which have no fan chip: there the driver is compiled but drives nothing.
+- Not supported: immutable systems where packages cannot be installed (only the kernel's own drivers work), BSD and macOS. ARM64 is built but not tested. Guests on Windows are only tested on Windows 11.
+
 ## First run
 
 1. Install the server (below). It installs `lm-sensors`, loads the kernel driver your board needs and, for ITE chips the kernel lacks, builds `it87` with DKMS. Fans stay with the BIOS.
-2. Open the web UI, change the default password and press **Detect & calibrate my fans**.
-3. PFC finds every connected fan and pump, measures the duty-to-RPM table of each one, creates quiet curves and Host / VM+Host profiles.
+2. Kernel updates are covered: headers that follow each installed kernel series are kept, and before starting the service rebuilds `it87` if the running kernel lacks it.
+3. Open the web UI, change the default password and press **Detect & calibrate my fans**.
+4. PFC finds every connected fan and pump, measures the duty-to-RPM table of each one, creates quiet curves and Host / VM+Host profiles.
 
 Calibration records the real stop and start duty, minimum and maximum RPM, the saturation point, fans that never stop, stepped fans and noisy tachometers, and re-measures two extra points as a self-test. It takes a few minutes per fan.
 
@@ -59,7 +77,7 @@ Calibration records the real stop and start duty, minimum and maximum RPM, the s
 | A curve has no live sensor (VM off, sensor gone, no curve) | Fan returns to its original BIOS mode; full speed if that mode was a fixed duty |
 | A fan with tachometer reads 0 RPM while driven | Kick-start retries, then 100 % and an error on the card |
 | Server stops, or a fan is removed or disabled | The original `pwm*_enable` mode is restored |
-| Server crashes, is killed or hangs | `systemd` runs `pfc-server -restore`; the watchdog restarts a hung loop |
+| Server crashes, is killed or hangs | `systemd` runs `pfc-server -restore`; the watchdog restarts a hung loop (`systemd`; OpenRC restores and respawns but has no watchdog) |
 | A VM agent loses the server or exits (Linux) | GPU fans return to driver control |
 
 The crash and hang protection lives in the systemd unit: installations upgraded from an older version must run `install-server.sh` again (and reboot once, so the BIOS fan modes the old version overwrote come back).
