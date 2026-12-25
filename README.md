@@ -9,7 +9,8 @@ The host runs autonomously at all times. When a VM is active and configured to r
 ## Key Features
 
 - **Hardware-Agnostic (`hwmon`)**: Auto-discovers `/sys/class/hwmon/*` controllers and sensors by stable `(driver, device_path)` across motherboards (`nct6775`/`nct6798`, `it87`, `dell_smm`, `k10temp`, `coretemp`, `nvme`, `nouveau`, `amdgpu`).
-- **Host-Autonomous & Fail-Safe**: Runs as a native `systemd` service. Restores BIOS/EC fan control (`pwm*_enable = 2`) on shutdown and enforces emergency cooling above the configured critical temperature.
+- **Host-Autonomous**: Runs as a native `systemd` service and needs no other fan software. Do not run CoolerControl, `fancontrol`, `fan2go` or `thinkfan` next to it: two controllers fight for the same PWM (PFC warns when it sees one).
+- **Fail-Safe**: see [Safety behaviour](#safety-behaviour).
 - **VM-Assisted Cooling & GPU Monitoring**: Silent single-binary `pfc-agent` for Windows (`-H=windowsgui`, no console window) and Linux VMs reports GPU edge/hotspot temperatures, fan RPM/%, and supports optional GPU fan control directives (Auto/Zero-RPM, Manual %, or Curve).
 - **Fan Discovery & Calibration**:
   - **Identify / Auto-Identify All**: Temporarily pulse individual PWM channels to locate physical fans and assign friendly aliases.
@@ -21,11 +22,31 @@ The host runs autonomously at all times. When a VM is active and configured to r
   - **Connect to Server**: Guided multi-server switcher stored in the browser (`localStorage`) with a selectable default server and live `Connected to <host>` indicator.
 - **Security & Access Control**:
   - Multi-user Web UI login with `admin` (full control) and `user` (read-only Monitor) roles.
+  - Lockout after repeated failed sign-ins; driver installation is refused while `admin` / `admin` still works.
+  - Updates and installers only accept binaries from this repository's releases and verify them against `checksums.txt` (this detects corruption or a redirected download, not a compromised repository).
+  - Traffic is plain HTTP: keep the port on a trusted LAN or behind a TLS reverse proxy.
   - Default initial login: **`admin` / `admin`** (change via the user button in the header or `Config → Security & Agent Token`).
   - Optional **Guest Mode** for login-free read-only Monitor access.
   - Password hashing with random salt (iterated SHA-256) and `HttpOnly`, `SameSite=Lax` session cookies.
   - Toggleable **Agent Bearer Token** (`no_auth`), plus one-click `Copy Installer` that automatically includes the server URL, VM name, and active token (or omits it when disabled).
 - **Built-in OTA Updater**: Check and update **Server** and connected **Agents** from `About → Updates` using either the **Stable** or **Dev** channel (cached with rate-limit-free GitHub fallbacks).
+
+---
+
+## Safety behaviour
+
+| Situation | What PFC does |
+|---|---|
+| Temperature reaches the critical value | All driven fans to 100 %, calibration aborted; released 3 °C below |
+| A curve has no live sensor (VM off, sensor gone, no curve) | Fan returns to its original BIOS mode; full speed if that mode was a fixed duty |
+| A fan with tachometer reads 0 RPM while driven | Kick-start retries, then 100 % and an error on the card |
+| Server stops, or a fan is removed or disabled | The original `pwm*_enable` mode is restored |
+| Server crashes, is killed or hangs | `systemd` runs `pfc-server -restore`; the watchdog restarts a hung loop |
+| A VM agent loses the server or exits (Linux) | GPU fans return to driver control |
+
+The crash and hang protection lives in the systemd unit: installations upgraded from an older version must run `install-server.sh` again (and reboot once, so the BIOS fan modes the old version overwrote come back).
+
+On Windows, stopping the agent task forcibly gives it no chance to release the GPU fan.
 
 ---
 

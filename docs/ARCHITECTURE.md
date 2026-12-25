@@ -19,7 +19,7 @@
 - Maps stable device identifiers (driver name + PCI/platform path + channel) rather than volatile `hwmonN` indices that can shift across reboots.
 - Supports safe mode switching:
   - `pwm*_enable = 1` for manual/software curve control
-  - `pwm*_enable = 2` for BIOS/EC automatic control
+  - the original `pwm*_enable` value (for example `5`, Smart Fan IV on Nuvoton chips) to hand control back
 
 ### Layer 2: Thermal Engine & Watchdog (`internal/engine`)
 Runs a deterministic control loop (default tick: `1000 ms`):
@@ -35,7 +35,7 @@ Runs a deterministic control loop (default tick: `1000 ms`):
    - **Ramp-Up / Ramp-Down (`%/sec` or delay)**: Allows fast response to rising temperatures while smoothing fan spin-down to avoid acoustic pulsing.
 4. **Fail-Safe Guardrails**:
    - If any critical sensor exceeds `critical_temp_c` (e.g., `85°C`), immediately overrides affected fans to `100%`.
-   - On `SIGTERM` / `SIGINT` or unrecoverable write errors, restores `pwm*_enable = 2` (BIOS auto) when supported.
+   - The mode each channel had before the first write is stored in `/run/pfc/pwm_original.json` and restored on `SIGTERM` / `SIGINT`, or by `pfc-server -restore` after a crash.
 
 ### Layer 3: Central Server & Embedded Web UI (`internal/api`, `web/`)
 - Single HTTP(S) server on the Proxmox host (configurable bind address, e.g., internal bridge IP on port `9876`).
@@ -57,6 +57,8 @@ Runs a deterministic control loop (default tick: `1000 ms`):
 ---
 
 ## 3. API Specification (Draft)
+
+The configuration is JSON (`/etc/pfc/config.json`) and the Web UI polls over HTTP.
 
 ### Host & Sensor Endpoints
 - `GET /api/v1/status` — Host mode, uptime, active profile, connected VMs, fail-safe state.
@@ -87,5 +89,5 @@ Runs a deterministic control loop (default tick: `1000 ms`):
 }
 ```
 
-- If `desired_profile` is omitted or `null`, Proxmox keeps its current profile and only ingests `sensors`.
+- `desired_profile` is accepted and reported, but not applied yet: a guest cannot change the host profile.
 - If `ttl_seconds` elapses without a new heartbeat, Proxmox marks the VM offline and drops its sensors from active curve calculations.
