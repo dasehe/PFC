@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.15.0-dev
+
+Preview release.
+
+- **Two modes, BIOS and Automatic.** Automatic uses every sensor: host and virtual machines. Older configurations are converted.
+- One **System** curve follows the CPU and the GPU of every virtual machine, including machines added later.
+- **Behaviour**: Quiet, Balanced, Performance or Custom. Custom brings back your own setup. This replaces profiles.
+- New, smaller interface: overview, history, settings; light and dark; phone layout; explicit Save.
+- No alert when a virtual machine was shut down on purpose (Proxmox is asked).
+- Removed: multi-server switcher, panel reordering, duplicated config export/import, preserved unknown fields.
+- **API 2**: `mode` is `bios` or `auto` (old names are accepted), `active_profile` became `preset`, profile and preserved-field endpoints are gone.
+
 ## 0.14.0
 
 ### Safety
