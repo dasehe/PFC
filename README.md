@@ -33,11 +33,29 @@ The host runs autonomously at all times. When a VM is active and configured to r
 
 ---
 
+## Modes
+
+| Mode | Who drives the fans | Sensors used |
+|---|---|---|
+| **BIOS** | The motherboard. PFC writes nothing, settings are locked | - |
+| **Host** | PFC | Host only; guest GPUs stay with their driver |
+| **VM+Host** | PFC | Host and guest (for example a passthrough GPU) |
+
+## First run
+
+1. Install the server (below). It installs `lm-sensors`, loads the kernel driver your board needs and, for ITE chips the kernel lacks, builds `it87` with DKMS. Fans stay with the BIOS.
+2. Open the web UI, change the default password and press **Detect & calibrate my fans**.
+3. PFC finds every connected fan and pump, measures the duty-to-RPM table of each one, creates quiet curves and Host / VM+Host profiles.
+
+Calibration records the real stop and start duty, minimum and maximum RPM, the saturation point, fans that never stop, stepped fans and noisy tachometers, and re-measures two extra points as a self-test. It takes a few minutes per fan.
+
+**AIO pumps** are never taken below 30 % (default minimum 35 %), their stop point is never probed and 0 RPM forces full speed. A header the BIOS runs flat out at high RPM is assumed to be a pump; change the type on the fan card if that is wrong.
+
 ## Safety behaviour
 
 | Situation | What PFC does |
 |---|---|
-| Temperature reaches the critical value | All driven fans to 100 %, calibration aborted; released 3 °C below |
+| Temperature reaches the critical value (Host and VM+Host) | All driven fans to 100 %, calibration aborted; released 3 °C below |
 | A curve has no live sensor (VM off, sensor gone, no curve) | Fan returns to its original BIOS mode; full speed if that mode was a fixed duty |
 | A fan with tachometer reads 0 RPM while driven | Kick-start retries, then 100 % and an error on the card |
 | Server stops, or a fan is removed or disabled | The original `pwm*_enable` mode is restored |
@@ -46,7 +64,16 @@ The host runs autonomously at all times. When a VM is active and configured to r
 
 The crash and hang protection lives in the systemd unit: installations upgraded from an older version must run `install-server.sh` again (and reboot once, so the BIOS fan modes the old version overwrote come back).
 
-On Windows, stopping the agent task forcibly gives it no chance to release the GPU fan.
+A killed Windows agent releases the GPU fan when it starts again.
+
+### GPU fan control inside a VM
+
+| GPU / guest | Temperature | Fan control |
+|---|---|---|
+| NVIDIA on Windows | yes | yes (NVML, minimum 30 %) |
+| AMD on Windows | yes | only with a signed-in desktop session; the service cannot (tested on RX 7600 XT) |
+| AMD / nouveau on Linux | yes | where the guest exposes a writable `pwm` |
+| NVIDIA proprietary on Linux | yes | no |
 
 ---
 
@@ -86,6 +113,20 @@ Manual commands:
   & $env:TEMP\pfc-install.ps1 -ServerUrl "http://<PROXMOX_IP>:9876" -VmName "<VM_NAME>" -Token "<TOKEN>"
   ```
   Pass `-NoAuth` instead of `-Token` if agent tokens are disabled on the server.
+
+---
+
+### Removing
+
+```bash
+curl -fsSL .../install-server.sh | bash -s -- --purge      # server, config and the drivers it installed
+curl -fsSL .../install-agent.sh  | bash -s -- --uninstall  # Linux guest
+```
+```powershell
+& $env:TEMP\pfc-install.ps1 -Uninstall                    # Windows guest
+```
+
+All installers accept a local mirror of a release (`--base-url` / `-BaseUrl`) holding the binaries and `checksums.txt`.
 
 ---
 
