@@ -1,13 +1,13 @@
 # Integrating PFC into another panel
 
-This is the stable surface for programs such as [DLLM](https://github.com/dasehe/DLLM). `api` is bumped only when a field below changes meaning or disappears; new fields may appear at any time.
+This is the stable surface for programs such as [DLLM](https://github.com/dasehe/DLLM). This describes API **2**. `api` is bumped only when a field below changes meaning or disappears; new fields may appear at any time.
 
 ## 1. Detect
 
 `GET /api/v1/info` needs no authentication:
 
 ```json
-{"product": "pfc", "api": 1, "version": "v0.14.0", "host": "pve1",
+{"product": "pfc", "api": 2, "version": "v0.15.0", "host": "pve1",
  "capabilities": ["summary", "history", "alerts", "presets", "embed", "api-tokens"]}
 ```
 
@@ -21,7 +21,7 @@ An administrator creates a token in **Config -> HTTPS & Integration -> API token
 
 | Request | Returns |
 |---|---|
-| `GET /api/v1/summary` | `mode`, `preset`, `fail_safe`, `temps[] {name, temp_c}`, `fans[] {id, name, kind, rpm, pwm_pct, error}`, `alerts[]`, `updated_at` |
+| `GET /api/v1/summary` | `mode` (`bios` or `auto`), `preset`, `fail_safe`, `temps[] {name, temp_c}`, `fans[] {id, name, kind, rpm, pwm_pct, error}`, `alerts[]`, `updated_at` |
 | `GET /api/v1/alerts` | `events[] {time, key, message, resolved}`, `active[]` |
 | `GET /api/v1/history?range=1h\|6h\|24h\|7d` | `samples[] {t, temps{}, rpm{}}` |
 
@@ -31,8 +31,8 @@ Polling every 2-5 seconds is fine. To be told instead of asking, set the webhook
 
 | Request | Body |
 |---|---|
-| `POST /api/v1/mode` | `{"mode": "bios" \| "host" \| "vm-assisted"}` |
-| `POST /api/v1/preset` | `{"name": "quiet" \| "balanced" \| "performance"}` |
+| `POST /api/v1/mode` | `{"mode": "bios" \| "auto"}` |
+| `POST /api/v1/preset` | `{"name": "quiet" \| "balanced" \| "performance" \| "custom"}` |
 
 ## 5. Show PFC's own interface inside your panel
 
