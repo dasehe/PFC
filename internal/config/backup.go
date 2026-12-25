@@ -41,6 +41,8 @@ var knownTopKeys = map[string]bool{
 	"curves":          true,
 	"profiles":        true,
 	"ui_prefs":        true,
+	"alerts":          true,
+	"preset":          true,
 }
 
 var knownServerKeys = map[string]bool{
@@ -51,6 +53,12 @@ var knownServerKeys = map[string]bool{
 	"auth_user":          true,
 	"auth_password_hash": true,
 	"users":              true,
+
+	"shared_agent_token_disabled": true,
+	"api_tokens":                  true,
+	"tls":                         true,
+	"frame_ancestors":             true,
+	"cors_origins":                true,
 }
 
 // ExtractUnknownFields inspects raw config JSON and returns any top-level or server.* fields

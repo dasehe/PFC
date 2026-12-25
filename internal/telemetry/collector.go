@@ -38,6 +38,8 @@ type AgentConfig struct {
 	TTLSeconds     int    `json:"ttl_seconds"`
 	DesiredProfile string `json:"desired_profile,omitempty"`
 	Enabled        bool   `json:"enabled"`
+	// Fingerprint pins the server's self-signed HTTPS certificate.
+	Fingerprint string `json:"server_fingerprint,omitempty"`
 }
 
 func LoadConfig(path string) (*AgentConfig, error) {

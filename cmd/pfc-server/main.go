@@ -2,20 +2,26 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"flag"
 	"log"
 	"net"
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
+	"github.com/dasehe/pfc/internal/alerts"
 	"github.com/dasehe/pfc/internal/api"
 	"github.com/dasehe/pfc/internal/autosetup"
 	"github.com/dasehe/pfc/internal/config"
 	"github.com/dasehe/pfc/internal/engine"
+	"github.com/dasehe/pfc/internal/history"
 	"github.com/dasehe/pfc/internal/hwmon"
+	"github.com/dasehe/pfc/internal/tlsutil"
 	"github.com/dasehe/pfc/web"
 )
 
@@ -27,6 +33,7 @@ func main() {
 	hwmonDir := flag.String("hwmon", hwmon.DefaultBaseDir, "Path to sysfs hwmon directory")
 	listenOverride := flag.String("listen", "", "Optional listen address override")
 	statePath := flag.String("state", "/run/pfc/pwm_original.json", "Where the original fan modes are remembered until reboot")
+	historyPath := flag.String("history", "/var/lib/pfc/history.json", "Where the chart history is kept")
 	restore := flag.Bool("restore", false, "Give fans back to their original mode and exit (used by systemd after a crash)")
 	provision := flag.Bool("provision", false, "Install the drivers and packages this machine needs, then exit (used by the installer)")
 	unprovision := flag.Bool("unprovision", false, "Remove the drivers PFC installed, then exit")
@@ -76,6 +83,9 @@ func main() {
 	eng.SeedDefaultCurve()
 	eng.Step(time.Now())
 
+	hist := history.Open(*historyPath)
+	eng.Observe(alerts.New(eng.AlertSettings), hist)
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -101,6 +111,56 @@ func main() {
 		}
 	}()
 
+	handler := httpSrv.Handler
+	var tlsSrv *http.Server
+	if cfg.Server.TLS.Enabled {
+		t := api.TLSDefaults(cfg.Server.TLS, filepath.Dir(*cfgPath))
+		cert, err := tlsutil.Ensure(t.CertFile, t.KeyFile)
+		if err != nil {
+			log.Printf("HTTPS disabled: %v", err) // HTTP stays up so it can be fixed
+		} else {
+			tlsSrv = &http.Server{Addr: t.Addr, Handler: handler, ReadHeaderTimeout: 5 * time.Second,
+				TLSConfig: &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}}
+			go func() {
+				log.Printf("HTTPS on %s, certificate SHA-256 %s", t.Addr, tlsutil.Fingerprint(cert))
+				if err := tlsSrv.ListenAndServeTLS("", ""); err != nil && err != http.ErrServerClosed {
+					log.Fatalf("https server: %v", err)
+				}
+			}()
+			if t.HTTPSOnly {
+				_, port, _ := net.SplitHostPort(t.Addr)
+				httpSrv.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.URL.Path == "/api/v1/health" {
+						handler.ServeHTTP(w, r)
+						return
+					}
+					host, _, err := net.SplitHostPort(r.Host)
+					if err != nil {
+						host = r.Host
+					}
+					if r.Method != http.MethodGet || strings.HasPrefix(r.URL.Path, "/api/") {
+						http.Error(w, "use HTTPS on port "+port, http.StatusUpgradeRequired)
+						return
+					}
+					http.Redirect(w, r, "https://"+net.JoinHostPort(host, port)+r.URL.RequestURI(), http.StatusTemporaryRedirect)
+				})
+			}
+		}
+	}
+
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(5 * time.Minute):
+				if err := hist.Save(); err != nil {
+					log.Printf("history: %v", err)
+				}
+			}
+		}
+	}()
+
 	go func() {
 		log.Printf("pfc-server listening on %s (mode=%s)", cfg.Server.ListenAddr, cfg.Mode)
 		if err := httpSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
@@ -113,6 +173,10 @@ func main() {
 	shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_ = httpSrv.Shutdown(shutCtx)
+	if tlsSrv != nil {
+		_ = tlsSrv.Shutdown(shutCtx)
+	}
+	_ = hist.Save()
 	eng.Shutdown()
 }
 

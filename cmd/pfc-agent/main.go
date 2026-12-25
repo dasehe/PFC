@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/dasehe/pfc/internal/telemetry"
+	"github.com/dasehe/pfc/internal/tlsutil"
 	"github.com/dasehe/pfc/internal/updater"
 )
 
@@ -110,6 +111,9 @@ func main() {
 	}
 
 	client := &http.Client{Timeout: 4 * time.Second}
+	if cfg.Fingerprint != "" {
+		client.Transport = &http.Transport{TLSClientConfig: tlsutil.PinnedConfig(cfg.Fingerprint)}
+	}
 	var lastGPUs []telemetry.GPUInfo
 	send := func() (*updater.ReleaseInfo, map[string]telemetry.GPUDirective, error) {
 		if !cfg.Enabled {

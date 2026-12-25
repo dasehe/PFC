@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/dasehe/pfc/internal/alerts"
 	"github.com/dasehe/pfc/internal/calib"
 )
 
@@ -42,6 +43,8 @@ type Config struct {
 	Curves        []CurveConfig      `json:"curves"`
 	Profiles      []ProfileConfig    `json:"profiles"`
 	UIPrefs       UIPrefs            `json:"ui_prefs,omitempty"`
+	Alerts        alerts.Settings    `json:"alerts,omitempty"`
+	Preset        string             `json:"preset,omitempty"` // last one-click preset applied
 }
 
 // VMConfig persists linked/configured VMs.
@@ -49,6 +52,8 @@ type VMConfig struct {
 	Name    string `json:"name"`
 	OS      string `json:"os"`
 	Enabled bool   `json:"enabled"`
+	// TokenHash authorizes telemetry for this VM only.
+	TokenHash string `json:"token_hash,omitempty"`
 }
 
 // UIPrefs stores Web UI section order, visibility, collapsed state, and sensor aliases.
@@ -93,6 +98,37 @@ type ServerConfig struct {
 	AuthUser         string        `json:"auth_user,omitempty"`
 	AuthPasswordHash string        `json:"auth_password_hash,omitempty"`
 	Users            []UserAccount `json:"users,omitempty"`
+
+	// SharedAgentTokenDisabled makes every VM use its own token.
+	SharedAgentTokenDisabled bool       `json:"shared_agent_token_disabled,omitempty"`
+	APITokens                []APIToken `json:"api_tokens,omitempty"`
+	TLS                      TLSConfig  `json:"tls,omitempty"`
+	// Integration: sites allowed to embed the UI or call the API from a browser.
+	FrameAncestors []string `json:"frame_ancestors,omitempty"`
+	CORSOrigins    []string `json:"cors_origins,omitempty"`
+}
+
+// TLSConfig serves HTTPS on a second port.
+type TLSConfig struct {
+	Enabled   bool   `json:"enabled,omitempty"`
+	Addr      string `json:"addr,omitempty"` // default ":9877"
+	CertFile  string `json:"cert_file,omitempty"`
+	KeyFile   string `json:"key_file,omitempty"`
+	HTTPSOnly bool   `json:"https_only,omitempty"`
+}
+
+// APIToken lets a program use the API. It is stored hashed.
+type APIToken struct {
+	Name    string `json:"name"`
+	Role    string `json:"role"` // "admin", or "user" for read only
+	Hash    string `json:"hash"`
+	Created string `json:"created"`
+}
+
+// HashToken hashes a random token. Tokens have full entropy, so one SHA-256 is enough.
+func HashToken(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
 }
 
 // EnsureUsers migrates legacy single-user fields into Users when empty.
@@ -244,6 +280,9 @@ type CurveConfig struct {
 	HysteresisC   float64      `json:"hysteresis_c"`
 	RampUpPctPerS float64      `json:"ramp_up_pct_per_s"`
 	RampDnPctPerS float64      `json:"ramp_down_pct_per_s"`
+	// ResponseS smooths the temperature over this many seconds, so short
+	// spikes do not make the fans surge. The fail-safe always uses the raw value.
+	ResponseS float64 `json:"response_s,omitempty"`
 }
 
 type ProfileFanSetting struct {

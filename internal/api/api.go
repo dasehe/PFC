@@ -1,17 +1,20 @@
 package api
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/dasehe/pfc/internal/alerts"
 	"io"
 	"io/fs"
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -83,8 +86,24 @@ func (s *Server) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "no-referrer")
+		sc := s.eng.Config().Server
+		if len(sc.FrameAncestors) > 0 {
+			h.Set("Content-Security-Policy", "frame-ancestors 'self' "+strings.Join(sc.FrameAncestors, " "))
+		} else {
+			h.Set("X-Frame-Options", "DENY")
+		}
+		if origin := r.Header.Get("Origin"); origin != "" && slices.Contains(sc.CORSOrigins, origin) {
+			// Tokens only: cookies are never shared with other sites.
+			h.Set("Access-Control-Allow-Origin", origin)
+			h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
+			h.Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE")
+			h.Add("Vary", "Origin")
+			if r.Method == http.MethodOptions {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+		}
 		r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
 		s.mux.ServeHTTP(w, r)
 	})
@@ -183,6 +202,7 @@ func (s *Server) routes(webFS fs.FS) {
 			Path:     "/",
 			HttpOnly: true,
 			SameSite: http.SameSiteLaxMode,
+			Secure:   r.TLS != nil,
 			MaxAge:   int(sessionTTL.Seconds()),
 		})
 		writeJSON(w, http.StatusOK, map[string]any{
@@ -582,6 +602,8 @@ func (s *Server) routes(webFS fs.FS) {
 			cfg.Server.AuthToken = ""
 			cfg.Server.AuthPasswordHash = ""
 			cfg.Server.Users = nil
+			stripSecrets(&cfg)
+			cfg.Alerts = alerts.Settings{}
 		}
 		host, _ := os.Hostname()
 		if host == "" {
@@ -857,6 +879,10 @@ func (s *Server) routes(webFS fs.FS) {
 		cfg.Server.AuthToken = ""        // never leak token in GET config
 		cfg.Server.AuthPasswordHash = "" // never leak password hash
 		cfg.Server.Users = nil           // never leak user password hashes
+		stripSecrets(&cfg)
+		if _, role, _ := s.authenticatedUser(r); role != config.RoleAdmin {
+			cfg.Alerts = alerts.Settings{} // notification URLs can embed secrets
+		}
 		writeJSON(w, http.StatusOK, cfg)
 	})))
 
@@ -1045,6 +1071,15 @@ func (s *Server) routes(webFS fs.FS) {
 			return
 		}
 		body.VMName = config.CleanName(body.VMName)
+		if bound, ok := r.Context().Value(vmKey{}).(string); ok && bound != body.VMName {
+			writeError(w, http.StatusForbidden, "this token belongs to another VM: "+bound)
+			return
+		}
+		// A VM that has its own token is not impersonated with the shared one.
+		if _, own := r.Context().Value(vmKey{}).(string); !own && s.hasOwnToken(body.VMName) {
+			writeError(w, http.StatusForbidden, "this VM must use its own token")
+			return
+		}
 		ttl := time.Duration(body.TTLSeconds) * time.Second
 		s.eng.IngestTelemetry(body.VMName, body.OS, body.Arch, body.Version, body.DesiredProfile, ttl, body.Sensors, body.GPUs, time.Now())
 
@@ -1064,6 +1099,8 @@ func (s *Server) routes(webFS fs.FS) {
 		}
 		writeJSON(w, http.StatusOK, resp)
 	})))
+
+	s.extraRoutes()
 
 	if webFS != nil {
 		fsHandler := http.FileServer(http.FS(webFS))
@@ -1120,15 +1157,13 @@ func (s *Server) authenticatedUser(r *http.Request) (string, string, bool) {
 			s.sessionMu.Unlock()
 		}
 	}
-	// 2. Check Bearer token (API scripts / backwards compatibility -> admin role)
+	// 2. API tokens. The agent token only sends telemetry: it lives on guests.
 	srvCfg := s.eng.Config().Server
-	if srvCfg.AuthToken != "" {
-		hdr := r.Header.Get("Authorization")
-		const prefix = "Bearer "
-		if strings.HasPrefix(hdr, prefix) {
-			got := strings.TrimPrefix(hdr, prefix)
-			if subtle.ConstantTimeCompare([]byte(got), []byte(srvCfg.AuthToken)) == 1 {
-				return srvCfg.AuthUser, config.RoleAdmin, true
+	if got := bearer(r); got != "" {
+		hash := config.HashToken(got)
+		for _, t := range srvCfg.APITokens {
+			if subtle.ConstantTimeCompare([]byte(hash), []byte(t.Hash)) == 1 {
+				return "token:" + t.Name, t.Role, true
 			}
 		}
 	}
@@ -1164,25 +1199,43 @@ func (s *Server) requireAdmin(next http.Handler) http.Handler {
 	})
 }
 
+func bearer(r *http.Request) string {
+	got, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok {
+		return ""
+	}
+	return got
+}
+
+type vmKey struct{}
+
+// telemetryAuth accepts the shared agent token or a VM's own token. With the
+// latter the request may only speak for that VM.
 func (s *Server) telemetryAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		srvCfg := s.eng.Config().Server
-		if srvCfg.NoAuth || srvCfg.AuthToken == "" {
+		cfg := s.eng.Config()
+		if cfg.Server.NoAuth {
 			next.ServeHTTP(w, r)
 			return
 		}
-		hdr := r.Header.Get("Authorization")
-		const prefix = "Bearer "
-		if !strings.HasPrefix(hdr, prefix) {
+		got := bearer(r)
+		if got == "" {
 			writeError(w, http.StatusUnauthorized, "missing bearer token")
 			return
 		}
-		got := strings.TrimPrefix(hdr, prefix)
-		if subtle.ConstantTimeCompare([]byte(got), []byte(srvCfg.AuthToken)) != 1 {
-			writeError(w, http.StatusUnauthorized, "invalid token")
+		hash := config.HashToken(got)
+		for _, vm := range cfg.VMs {
+			if vm.TokenHash != "" && subtle.ConstantTimeCompare([]byte(hash), []byte(vm.TokenHash)) == 1 {
+				next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), vmKey{}, vm.Name)))
+				return
+			}
+		}
+		shared := cfg.Server.AuthToken
+		if !cfg.Server.SharedAgentTokenDisabled && shared != "" && subtle.ConstantTimeCompare([]byte(got), []byte(shared)) == 1 {
+			next.ServeHTTP(w, r)
 			return
 		}
-		next.ServeHTTP(w, r)
+		writeError(w, http.StatusUnauthorized, "invalid token")
 	})
 }
 

@@ -96,6 +96,9 @@ func Validate(c *Config) error {
 		}
 	}
 	for _, cu := range c.Curves {
+		if cu.ResponseS < 0 || cu.ResponseS > 120 {
+			return bad("curve %q: response must be 0..120 s", cu.ID)
+		}
 		if len(cu.Points) == 0 {
 			return bad("curve %q has no points", cu.ID)
 		}
