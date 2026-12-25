@@ -3,11 +3,14 @@ package engine
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/dasehe/pfc/internal/autosetup"
+	"github.com/dasehe/pfc/internal/calib"
 	"github.com/dasehe/pfc/internal/config"
+	"github.com/dasehe/pfc/internal/hwmon"
 )
 
 // AutoSetupState exposes live progress of the one-click Auto-Setup wizard.
@@ -49,298 +52,294 @@ func (e *Engine) setAutoSetup(step string, pct int, msg string) {
 	e.mu.Unlock()
 }
 
-// StartAutoSetup runs the full automated setup pipeline asynchronously:
-// diagnose -> optional driver install -> scan/add PWM fans -> optional 8-phase calibration -> curves -> profiles.
+// StartAutoSetup detects, calibrates and configures everything:
+// drivers -> connected channels -> calibration -> curves and profiles.
 func (e *Engine) StartAutoSetup(installDrivers, calibrate bool) error {
 	e.mu.Lock()
+	defer e.mu.Unlock()
 	if e.autoSetup != nil && e.autoSetup.Active {
-		e.mu.Unlock()
 		return fmt.Errorf("auto-setup is already running")
 	}
-	e.autoSetup = &AutoSetupState{
-		Active:      true,
-		Step:        "diagnosing",
-		ProgressPct: 5,
-		Message:     "Starting hardware & driver diagnosis...",
-		Log:         []string{},
+	if e.calibrate != nil && e.calibrate.Active {
+		return fmt.Errorf("a calibration is running")
+	}
+	e.autoSetup = &AutoSetupState{Active: true, Step: "diagnosing", ProgressPct: 2, Log: []string{}}
+	go e.runAutoSetup(installDrivers, calibrate)
+	return nil
+}
+
+func (e *Engine) finishAutoSetup(err error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.autoSetup.Active, e.autoSetup.Done = false, true
+	if err != nil {
+		e.autoSetup.Error, e.autoSetup.Step, e.autoSetup.Message = err.Error(), "error", err.Error()
+		e.autoSetup.Log = append(e.autoSetup.Log, "ERROR: "+err.Error())
+	}
+}
+
+func (e *Engine) runAutoSetup(installDrivers, calibrate bool) {
+	rep := autosetup.Diagnose(e.hw)
+	e.setAutoSetup("diagnosing", 5, fmt.Sprintf("%s %s (kernel %s): %d temperatures, %d PWM", rep.BoardVendor, rep.BoardName, rep.Kernel, rep.TempCount, rep.PWMCount))
+	if installDrivers {
+		if err := autosetup.Provision(context.Background(), e.hw, func(m string) { e.setAutoSetup("drivers", 10, m) }); err != nil {
+			e.setAutoSetup("drivers", 12, "Drivers: "+err.Error())
+		}
+	}
+
+	// Detection and calibration need control; BIOS mode would refuse to write.
+	e.mu.Lock()
+	previous := e.cfg.Mode
+	if previous == config.ModeBIOS {
+		e.cfg.Mode = config.ModeHost
 	}
 	e.mu.Unlock()
+	restoreMode := func() {
+		if previous == config.ModeBIOS {
+			_ = e.SetMode(config.ModeBIOS)
+		}
+	}
 
-	go func() {
-		defer func() {
-			e.mu.Lock()
-			if e.autoSetup != nil {
-				e.autoSetup.Active = false
-				e.autoSetup.Done = true
-				if e.autoSetup.ProgressPct < 100 && e.autoSetup.Error == "" {
-					e.autoSetup.ProgressPct = 100
-				}
+	added, err := e.detectFans()
+	if err != nil {
+		restoreMode()
+		e.finishAutoSetup(err)
+		return
+	}
+	curves := e.defaultCurves(added)
+
+	if calibrate {
+		e.mu.RLock()
+		var todo []string
+		for _, f := range e.cfg.Fans {
+			if f.Enabled && len(f.RPMTable) == 0 {
+				todo = append(todo, f.ID)
 			}
-			e.mu.Unlock()
-		}()
-
-		// 1. Diagnose hardware and missing drivers
-		rep := autosetup.Diagnose(e.hw)
-		e.setAutoSetup("diagnosing", 10, fmt.Sprintf("%s %s (kernel %s) — %d temps, %d PWM", rep.BoardVendor, rep.BoardName, rep.Kernel, rep.TempCount, rep.PWMCount))
-
-		// 2. Optionally install recommended missing drivers
-		if installDrivers && rep.PWMCount == 0 {
-			for _, act := range rep.Actions {
-				if !act.Recommended {
-					continue
-				}
-				e.setAutoSetup("installing-drivers", 20, fmt.Sprintf("Installing driver: %s (%s)...", act.Title, act.ID))
-				out, err := autosetup.RunAction(context.Background(), act.ID)
-				if err != nil {
-					e.setAutoSetup("installing-drivers", 22, fmt.Sprintf("Driver %s warning: %v", act.ID, err))
-					if strings.TrimSpace(out) != "" {
-						e.setAutoSetup("installing-drivers", 22, lastLine(out))
+		}
+		e.mu.RUnlock()
+		for i, id := range todo {
+			pct := 40 + 50*i/len(todo)
+			e.setAutoSetup("calibrating", pct, fmt.Sprintf("Calibrating %s (%d of %d), a few minutes each", id, i+1, len(todo)))
+			if err := e.StartCalibrate(id); err != nil {
+				e.setAutoSetup("calibrating", pct, fmt.Sprintf("Skipped %s: %v", id, err))
+				continue
+			}
+			for {
+				time.Sleep(time.Second)
+				e.mu.RLock()
+				cal := *e.calibrate
+				e.mu.RUnlock()
+				e.mu.Lock()
+				e.autoSetup.ProgressPct = pct + cal.Progress*50/len(todo)/100
+				e.mu.Unlock()
+				if cal.Done {
+					result := cal.Summary
+					if cal.Error != "" {
+						result = "aborted: " + cal.Error
 					}
-				} else {
-					e.setAutoSetup("installing-drivers", 25, fmt.Sprintf("Installed %s successfully.", act.ID))
+					e.setAutoSetup("calibrating", e.AutoSetupStatus().ProgressPct, id+": "+result)
+					break
 				}
 			}
 		}
+	}
 
-		// 3. Scan hwmon and add active PWM channels not yet configured
-		e.setAutoSetup("scanning", 32, "Scanning PWM channels and sensors...")
-		snap, err := e.hw.Discover()
-		if err != nil {
-			e.mu.Lock()
-			if e.autoSetup != nil {
-				e.autoSetup.Error = err.Error()
+	e.mu.Lock()
+	profiles := e.defaultProfiles()
+	vm := hasCurveID(e.cfg.Curves, "auto-vm-host")
+	e.autoSetup.CurvesCreated, e.autoSetup.ProfilesCreated = curves, profiles
+	e.mu.Unlock()
+	final := "host-auto"
+	if vm {
+		final = "vm-auto"
+	}
+	if previous == config.ModeBIOS && len(added) == 0 {
+		restoreMode()
+	} else if err := e.ActivateProfile(final); err != nil {
+		e.finishAutoSetup(err)
+		return
+	}
+	e.setAutoSetup("done", 100, fmt.Sprintf("Done: %d fan(s) added, %d curve(s), %d profile(s)", len(added), curves, profiles))
+	e.finishAutoSetup(nil)
+}
+
+// detectFans adds every channel with something spinning on it.
+func (e *Engine) detectFans() ([]string, error) {
+	snap, err := e.hw.Discover()
+	if err != nil {
+		return nil, err
+	}
+	rpmNow := func(ch hwmon.FanChannel) int {
+		if s, err := e.hw.Discover(); err == nil {
+			for _, f := range s.Fans {
+				if f.Driver == ch.Driver && f.DevicePath == ch.DevicePath && f.PWMChannel == ch.PWMChannel {
+					return f.RPM
+				}
 			}
-			e.mu.Unlock()
-			e.setAutoSetup("error", 100, "Hardware scan failed: "+err.Error())
+		}
+		return 0
+	}
+	var added []string
+	for i, ch := range snap.Fans {
+		if ch.PWMChannel <= 0 {
+			continue
+		}
+		e.mu.RLock()
+		exists := false
+		for _, f := range e.cfg.Fans {
+			exists = exists || (f.Driver == ch.Driver && f.DevicePath == ch.DevicePath && f.PWMChannel == ch.PWMChannel)
+		}
+		e.mu.RUnlock()
+		if exists {
+			continue
+		}
+		e.setAutoSetup("detecting", 15+20*i/len(snap.Fans), fmt.Sprintf("Testing %s channel %d", ch.Driver, ch.PWMChannel))
+		if err := e.hw.SetPWMPercent(ch.Driver, ch.DevicePath, ch.PWMChannel, 100); err != nil {
+			e.setAutoSetup("detecting", 20, fmt.Sprintf("%s channel %d cannot be written: %v", ch.Driver, ch.PWMChannel, err))
+			continue
+		}
+		e.wait(5 * time.Second)
+		full := rpmNow(ch)
+		_ = e.hw.RestoreBIOS(ch.Driver, ch.DevicePath, ch.PWMChannel)
+		if full <= 0 {
+			e.setAutoSetup("detecting", 20, fmt.Sprintf("%s channel %d: nothing connected", ch.Driver, ch.PWMChannel))
+			continue
+		}
+		// Remember the BIOS duty before deciding what this is.
+		_ = e.hw.SetPWMPercent(ch.Driver, ch.DevicePath, ch.PWMChannel, 100)
+		duty, known := e.hw.OriginalDuty(ch.Driver, ch.DevicePath, ch.PWMChannel)
+		gpu := ch.Driver == "nouveau" || ch.Driver == "amdgpu"
+		fan := config.FanConfig{
+			ID: fmt.Sprintf("%s-pwm%d", ch.Driver, ch.PWMChannel), Name: fmt.Sprintf("Fan %d", ch.PWMChannel),
+			Driver: ch.Driver, DevicePath: ch.DevicePath, PWMChannel: ch.PWMChannel, FanChannel: ch.FanChannel,
+			Mode: "curve", Kind: calib.KindFan, MinPWM: 0, MaxPWM: 100, ManualPWM: 50, Enabled: true,
+		}
+		if gpu {
+			fan.Name = "GPU fan (" + ch.Driver + ")"
+		}
+		if LooksLikePump(ch.Label, duty, known, full) && !gpu {
+			fan.Kind, fan.Name, fan.MinPWM, fan.ManualPWM = calib.KindPump, "AIO pump", calib.PumpDefaultMin, calib.PumpDefaultMin
+			e.setAutoSetup("detecting", 25, fmt.Sprintf("%s channel %d treated as a pump: never stopped", ch.Driver, ch.PWMChannel))
+		}
+		e.mu.Lock()
+		e.cfg.Fans = append(e.cfg.Fans, fan)
+		_ = config.Save(e.cfgPath, e.cfg)
+		e.autoSetup.FansAdded++
+		e.mu.Unlock()
+		added = append(added, fan.ID)
+	}
+	return added, nil
+}
+
+// LooksLikePump is deliberately cautious: boards run pump headers flat out,
+// and treating a fan as a pump only costs a little noise.
+func LooksLikePump(label string, biosDuty int, known bool, fullRPM int) bool {
+	l := strings.ToLower(label)
+	if strings.Contains(l, "pump") || strings.Contains(l, "aio") {
+		return true
+	}
+	return known && biosDuty >= 98 && fullRPM >= 1800
+}
+
+// defaultCurves creates the quiet curves and assigns one to each new fan.
+func (e *Engine) defaultCurves(added []string) (created int) {
+	snap, err := e.hw.Discover()
+	if err != nil {
+		return 0
+	}
+	cpu := ""
+	for _, t := range snap.Temps {
+		if (t.Driver == "k10temp" || t.Driver == "coretemp" || t.Driver == "zenpower") && (cpu == "" || t.Channel == 1) {
+			cpu = t.ID
+			if t.Channel == 1 {
+				break
+			}
+		}
+	}
+	if cpu == "" && len(snap.Temps) > 0 {
+		cpu = snap.Temps[0].ID
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	add := func(id, name string, sources []config.SensorRef, points ...config.CurvePoint) {
+		if len(sources) == 0 || hasCurveID(e.cfg.Curves, id) {
 			return
 		}
-
-		var addedIDs []string
-		e.mu.Lock()
-		for _, hf := range snap.Fans {
-			if hf.PWMChannel <= 0 {
-				continue
-			}
-			exists := false
-			for _, cf := range e.cfg.Fans {
-				if cf.Driver == hf.Driver && cf.DevicePath == hf.DevicePath && cf.PWMChannel == hf.PWMChannel {
-					exists = true
-					break
-				}
-			}
-			if exists {
-				continue
-			}
-			rpm := hf.RPM
-			if rpm == 0 {
-				e.mu.Unlock()
-				_ = e.hw.SetPWMPercent(hf.Driver, hf.DevicePath, hf.PWMChannel, 60)
-				time.Sleep(2500 * time.Millisecond)
-				if s2, err2 := e.hw.Discover(); err2 == nil {
-					for _, f2 := range s2.Fans {
-						if f2.Driver == hf.Driver && f2.DevicePath == hf.DevicePath && f2.PWMChannel == hf.PWMChannel {
-							rpm = f2.RPM
-							break
-						}
-					}
-				}
-				e.mu.Lock()
-			}
-			if rpm <= 0 {
-				_ = e.hw.RestoreBIOS(hf.Driver, hf.DevicePath, hf.PWMChannel)
-				continue // skip unconnected header
-			}
-			id := fmt.Sprintf("%s-pwm%d", hf.Driver, hf.PWMChannel)
-			name := hf.Label
-			if name == "" {
-				name = fmt.Sprintf("Fan %d", hf.PWMChannel)
-			}
-			e.cfg.Fans = append(e.cfg.Fans, config.FanConfig{
-				ID:         id,
-				Name:       name,
-				Driver:     hf.Driver,
-				DevicePath: hf.DevicePath,
-				PWMChannel: hf.PWMChannel,
-				FanChannel: hf.FanChannel,
-				Mode:       "curve",
-				MinPWM:     20,
-				MaxPWM:     100,
-				ManualPWM:  50,
-				Enabled:    true,
-			})
-			addedIDs = append(addedIDs, id)
-		}
-		if len(addedIDs) > 0 {
-			e.autoSetup.FansAdded = len(addedIDs)
-			_ = config.Save(e.cfgPath, e.cfg)
-		}
-		e.mu.Unlock()
-		e.setAutoSetup("scanning", 40, fmt.Sprintf("Found and added %d active fan(s).", len(addedIDs)))
-
-		// 4. Sequentially calibrate newly added (or uncalibrated) fans
-		if calibrate {
-			e.mu.RLock()
-			var toCal []string
-			for _, f := range e.cfg.Fans {
-				if f.Enabled && (f.StartPWM == 0 || f.StopPWM == 0) {
-					toCal = append(toCal, f.ID)
-				}
-			}
-			e.mu.RUnlock()
-
-			for i, fid := range toCal {
-				pct := 40 + (40*(i+1))/maxInt(1, len(toCal))
-				e.setAutoSetup("calibrating", pct, fmt.Sprintf("Calibrating fan %s (%d/%d)...", fid, i+1, len(toCal)))
-				if err := e.StartCalibrate(fid); err != nil {
-					e.setAutoSetup("calibrating", pct, fmt.Sprintf("Skipped calibration for %s: %v", fid, err))
-					continue
-				}
-				for {
-					time.Sleep(2 * time.Second)
-					e.mu.RLock()
-					still := e.calibrate != nil && e.calibrate.Active
-					e.mu.RUnlock()
-					if !still {
-						break
-					}
-				}
+		e.cfg.Curves = append(e.cfg.Curves, config.CurveConfig{ID: id, Name: name, CombineMode: "max", Sources: sources,
+			HysteresisC: 3, RampUpPctPerS: 10, RampDnPctPerS: 3, Points: points})
+		created++
+	}
+	var host []config.SensorRef
+	if cpu != "" {
+		host = []config.SensorRef{{Source: "host", SensorID: cpu}}
+	}
+	p := func(t float64, pwm int) config.CurvePoint { return config.CurvePoint{TempC: t, PWM: pwm} }
+	add("auto-host-cpu", "Quiet (CPU)", host, p(45, 25), p(60, 35), p(72, 60), p(82, 100))
+	add("auto-pump", "Pump (quiet)", host, p(60, 35), p(70, 50), p(80, 100))
+	guest := append([]config.SensorRef(nil), host...)
+	for _, vm := range e.vms {
+		for _, s := range vm.Sensors {
+			if strings.HasPrefix(s.ID, "gpu_edge") {
+				guest = append(guest, config.SensorRef{Source: "vm:" + vm.VMName, SensorID: s.ID})
 			}
 		}
-
-		// 5. Generate safe default curves using host CPU sensor (and VM GPU if connected)
-		e.setAutoSetup("generating-curves", 88, "Generating default cooling curves...")
-		curvesCreated := 0
-		profilesCreated := 0
-		e.mu.Lock()
-		var cpuRef *config.SensorRef
-		for _, t := range snap.Temps {
-			ld := strings.ToLower(t.Driver)
-			ll := strings.ToLower(t.Label)
-			if ld == "k10temp" && (strings.Contains(ll, "tctl") || strings.Contains(ll, "tdie")) {
-				r := config.SensorRef{Source: "host", SensorID: t.ID}
-				cpuRef = &r
-				break
-			}
-			if ld == "coretemp" && strings.Contains(ll, "package") {
-				r := config.SensorRef{Source: "host", SensorID: t.ID}
-				cpuRef = &r
-				break
-			}
+	}
+	if len(guest) > len(host) {
+		add("auto-vm-host", "Quiet (CPU + VM GPU)", guest, p(45, 25), p(60, 35), p(72, 65), p(82, 100))
+	}
+	for i := range e.cfg.Fans {
+		f := &e.cfg.Fans[i]
+		if !slices.Contains(added, f.ID) {
+			continue
 		}
-		if cpuRef == nil {
+		switch {
+		case f.Kind == calib.KindPump:
+			f.CurveID = "auto-pump"
+		case f.Driver == "nouveau" || f.Driver == "amdgpu":
 			for _, t := range snap.Temps {
-				if t.Driver == "k10temp" || t.Driver == "coretemp" || t.Driver == "zenpower" {
-					cpuRef = &config.SensorRef{Source: "host", SensorID: t.ID}
+				if t.DevicePath == f.DevicePath {
+					id := "auto-gpu-" + f.Driver
+					add(id, "Quiet ("+f.Driver+" GPU)", []config.SensorRef{{Source: "host", SensorID: t.ID}}, p(45, 20), p(65, 35), p(75, 65), p(85, 100))
+					f.CurveID = id
 					break
 				}
 			}
 		}
-		if cpuRef == nil && len(snap.Temps) > 0 {
-			r := config.SensorRef{Source: "host", SensorID: snap.Temps[0].ID}
-			cpuRef = &r
+		if f.CurveID == "" {
+			f.CurveID = "auto-host-cpu"
 		}
+	}
+	// Unwired Super I/O inputs only add noise to the dashboard; they can be shown again.
+	for _, t := range snap.Temps {
+		if (t.TempC <= 0 || strings.HasPrefix(t.Label, "AUXTIN")) && !slices.Contains(e.cfg.UIPrefs.HiddenSensors, t.ID) {
+			e.cfg.UIPrefs.HiddenSensors = append(e.cfg.UIPrefs.HiddenSensors, t.ID)
+		}
+	}
+	_ = config.Save(e.cfgPath, e.cfg)
+	return created
+}
 
-		floor := 20
+// defaultProfiles (re)builds the Host and VM+Host profiles. Callers hold e.mu.
+func (e *Engine) defaultProfiles() (created int) {
+	build := func(id, name string, mode config.Mode, shared string) {
+		if hasProfileID(e.cfg.Profiles, id) {
+			return
+		}
+		curves := map[string]string{}
 		for _, f := range e.cfg.Fans {
-			if f.StopPWM > floor && f.StopPWM < 60 {
-				floor = f.StopPWM
+			curves[f.ID] = f.CurveID
+			if shared != "" && f.CurveID == "auto-host-cpu" {
+				curves[f.ID] = shared
 			}
 		}
-
-		if cpuRef != nil && !hasCurveID(e.cfg.Curves, "auto-host-cpu") {
-			e.cfg.Curves = append(e.cfg.Curves, config.CurveConfig{
-				ID:            "auto-host-cpu",
-				Name:          "CPU Auto Curve",
-				CombineMode:   "max",
-				Sources:       []config.SensorRef{*cpuRef},
-				HysteresisC:   2.0,
-				RampUpPctPerS: 15,
-				RampDnPctPerS: 5,
-				Points: []config.CurvePoint{
-					{TempC: 35, PWM: floor},
-					{TempC: 55, PWM: maxInt(floor+15, 40)},
-					{TempC: 70, PWM: 68},
-					{TempC: 82, PWM: 100},
-				},
-			})
-			curvesCreated++
-		}
-
-		var vmRefs []config.SensorRef
-		if cpuRef != nil {
-			vmRefs = append(vmRefs, *cpuRef)
-		}
-		for _, vm := range e.vms {
-			for _, s := range vm.Sensors {
-				if strings.Contains(strings.ToLower(s.ID), "gpu_edge") || strings.Contains(strings.ToLower(s.ID), "gpu") {
-					vmRefs = append(vmRefs, config.SensorRef{Source: "vm:" + vm.VMName, SensorID: s.ID})
-					break
-				}
-			}
-		}
-		if len(vmRefs) > 1 && !hasCurveID(e.cfg.Curves, "auto-vm-host") {
-			e.cfg.Curves = append(e.cfg.Curves, config.CurveConfig{
-				ID:            "auto-vm-host",
-				Name:          "VM + Host Auto Curve",
-				CombineMode:   "max",
-				Sources:       vmRefs,
-				HysteresisC:   2.0,
-				RampUpPctPerS: 15,
-				RampDnPctPerS: 5,
-				Points: []config.CurvePoint{
-					{TempC: 35, PWM: floor},
-					{TempC: 55, PWM: maxInt(floor+20, 45)},
-					{TempC: 72, PWM: 75},
-					{TempC: 84, PWM: 100},
-				},
-			})
-			curvesCreated++
-		}
-
-		// Assign auto-host-cpu to newly added fans
-		for i := range e.cfg.Fans {
-			for _, id := range addedIDs {
-				if e.cfg.Fans[i].ID == id && (e.cfg.Fans[i].CurveID == "" || e.cfg.Fans[i].CurveID == "default-quiet") {
-					if hasCurveID(e.cfg.Curves, "auto-host-cpu") {
-						e.cfg.Fans[i].CurveID = "auto-host-cpu"
-					}
-				}
-			}
-		}
-
-		// 6. Ensure base profiles exist without wiping user profiles
-		if !hasProfileID(e.cfg.Profiles, "bios-auto") {
-			e.cfg.Profiles = append(e.cfg.Profiles, config.ProfileConfig{ID: "bios-auto", Name: "BIOS Auto", Mode: config.ModeBIOS})
-			profilesCreated++
-		}
-		if !hasProfileID(e.cfg.Profiles, "host-balanced") {
-			fc := map[string]string{}
-			for _, f := range e.cfg.Fans {
-				fc[f.ID] = "auto-host-cpu"
-			}
-			e.cfg.Profiles = append(e.cfg.Profiles, config.ProfileConfig{ID: "host-balanced", Name: "Host Balanced (Auto)", Mode: config.ModeHost, FanCurves: fc})
-			profilesCreated++
-		}
-		if len(vmRefs) > 1 && !hasProfileID(e.cfg.Profiles, "vm-gaming") {
-			fc := map[string]string{}
-			for _, f := range e.cfg.Fans {
-				fc[f.ID] = "auto-vm-host"
-			}
-			e.cfg.Profiles = append(e.cfg.Profiles, config.ProfileConfig{ID: "vm-gaming", Name: "VM+Host Auto", Mode: config.ModeVMAssisted, FanCurves: fc})
-			profilesCreated++
-		}
-
-		_ = config.Save(e.cfgPath, e.cfg)
-		if e.autoSetup != nil {
-			e.autoSetup.CurvesCreated = curvesCreated
-			e.autoSetup.ProfilesCreated = profilesCreated
-		}
-		e.mu.Unlock()
-
-		e.setAutoSetup("done", 100, fmt.Sprintf("Auto-Setup complete: %d fan(s) added, %d curve(s), %d profile(s) created.", len(addedIDs), curvesCreated, profilesCreated))
-	}()
-
-	return nil
+		e.cfg.Profiles = append(e.cfg.Profiles, config.ProfileConfig{ID: id, Name: name, Mode: mode, FanCurves: curves})
+		created++
+	}
+	build("host-auto", "Host (auto)", config.ModeHost, "")
+	if hasCurveID(e.cfg.Curves, "auto-vm-host") {
+		build("vm-auto", "VM+Host (auto)", config.ModeVMAssisted, "auto-vm-host")
+	}
+	return created
 }
 
 func hasCurveID(list []config.CurveConfig, id string) bool {
@@ -368,10 +367,11 @@ func maxInt(a, b int) int {
 	return b
 }
 
-func lastLine(s string) string {
-	lines := strings.Split(strings.TrimSpace(s), "\n")
-	if len(lines) == 0 {
-		return ""
+// wait sleeps, or lets tests drive time.
+func (e *Engine) wait(d time.Duration) {
+	if e.calSleep != nil {
+		e.calSleep(context.Background(), d)
+		return
 	}
-	return lines[len(lines)-1]
+	time.Sleep(d)
 }

@@ -10,6 +10,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/dasehe/pfc/internal/calib"
 )
 
 // Mode defines how pfc-server controls PWM channels.
@@ -216,6 +218,10 @@ type FanConfig struct {
 	CurveID    string `json:"curve_id"`
 	ManualPWM  int    `json:"manual_pwm"`
 	Enabled    bool   `json:"enabled"`
+
+	Kind        string        `json:"kind,omitempty"`        // "fan" (default) or "pump"
+	RPMTable    []calib.Point `json:"rpm_table,omitempty"`   // measured duty -> speed
+	Calibration string        `json:"calibration,omitempty"` // one line result of the last run
 }
 
 type SensorRef struct {

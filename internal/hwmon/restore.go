@@ -158,3 +158,14 @@ func (m *Manager) RestoreAll() error {
 	}
 	return errors.Join(errs...)
 }
+
+// OriginalDuty is the percentage the channel ran at before PFC touched it.
+func (m *Manager) OriginalDuty(driver, devPath string, ch int) (int, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	o, ok := m.originals[channelKey(driver, devPath, ch)]
+	if !ok || o.PWM < 0 {
+		return 0, false
+	}
+	return o.PWM * 100 / 255, true
+}

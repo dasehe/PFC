@@ -45,7 +45,7 @@ func Sanitize(c *Config) {
 	clean(&c.ActiveProfile)
 	for i := range c.Fans {
 		f := &c.Fans[i]
-		clean(&f.ID, &f.Name, &f.Driver, &f.Mode, &f.CurveID)
+		clean(&f.ID, &f.Name, &f.Driver, &f.Mode, &f.CurveID, &f.Kind, &f.Calibration)
 	}
 	for i := range c.VMs {
 		clean(&c.VMs[i].Name, &c.VMs[i].OS)
@@ -87,6 +87,9 @@ func Validate(c *Config) error {
 	for _, f := range c.Fans {
 		if !pct(f.MinPWM) || !pct(f.MaxPWM) || !pct(f.ManualPWM) || !pct(f.StartPWM) || !pct(f.StopPWM) {
 			return bad("fan %q: PWM values must be 0..100", f.ID)
+		}
+		if f.Kind != "" && f.Kind != "fan" && f.Kind != "pump" {
+			return bad("fan %q: unknown kind %q", f.ID, f.Kind)
 		}
 		if f.MaxPWM > 0 && f.MinPWM > f.MaxPWM {
 			return bad("fan %q: min_pwm is above max_pwm", f.ID)

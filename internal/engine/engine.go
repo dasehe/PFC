@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dasehe/pfc/internal/calib"
 	"github.com/dasehe/pfc/internal/config"
 	"github.com/dasehe/pfc/internal/hwmon"
 	"github.com/dasehe/pfc/internal/telemetry"
@@ -62,6 +63,13 @@ type CalibrateState struct {
 	EffMaxPWM  int    `json:"eff_max_pwm,omitempty"`
 	Done       bool   `json:"done"`
 	Error      string `json:"error,omitempty"`
+
+	Progress  int           `json:"progress_pct"`
+	Kind      string        `json:"kind,omitempty"`
+	Summary   string        `json:"summary,omitempty"`
+	ErrorPct  float64       `json:"error_pct"`
+	NoisyTach bool          `json:"noisy_tach,omitempty"`
+	Table     []calib.Point `json:"table,omitempty"`
 }
 
 // FanStatus summarizes live state for a configured fan.
@@ -116,6 +124,7 @@ const (
 	calibrateMarginC    = 5.0
 	kickDuration        = 3 * time.Second
 	maxKickAttempts     = 3
+	stopMargin          = 2 // duty added above the measured stop and start points
 )
 
 // Engine executes fan curves, hysteresis, ramp smoothing, and VM TTL watchdog.
@@ -137,6 +146,7 @@ type Engine struct {
 	maxTemp    float64
 	calCancel  context.CancelCauseFunc
 	closed     bool
+	calSleep   func(context.Context, time.Duration) // tests only
 }
 
 func New(cfg *config.Config, cfgPath string, hw *hwmon.Manager) *Engine {
@@ -449,26 +459,6 @@ func (e *Engine) Status() StatusSnapshot {
 	return e.lastStatus
 }
 
-type pwmSample struct{ pwm, rpm int }
-
-func detectEffMax(samples []pwmSample) (effMaxPWM, maxRPM int) {
-	for _, s := range samples {
-		if s.rpm > maxRPM {
-			maxRPM = s.rpm
-		}
-	}
-	if maxRPM <= 0 {
-		return 100, 0
-	}
-	threshold := int(float64(maxRPM) * 0.97)
-	for _, s := range samples {
-		if s.rpm >= threshold {
-			return s.pwm, maxRPM
-		}
-	}
-	return 100, maxRPM
-}
-
 // scaleEffectivePWM maps logical 0..100% onto hardware effective range [effMin..effMax]
 // (e.g. nouveau Quadro K600 where 10% = min RPM and 40% = 100% max RPM).
 func scaleEffectivePWM(logicalPct, effMin, effMax int) int {
@@ -494,19 +484,6 @@ func scaleEffectivePWM(logicalPct, effMin, effMax int) int {
 	return int(math.Round(scaled))
 }
 
-func median3(a, b, c int) int {
-	if a > b {
-		a, b = b, a
-	}
-	if b > c {
-		b, c = c, b
-	}
-	if a > b {
-		a, b = b, a
-	}
-	return b
-}
-
 // StartIdentify pulses a single PWM channel at testPWM for duration while keeping other fans quiet.
 func (e *Engine) StartIdentify(driver, devPath string, pwmChannel, testPWM int, duration time.Duration, now time.Time) {
 	if duration <= 0 {
@@ -522,7 +499,7 @@ func (e *Engine) StartIdentify(driver, devPath string, pwmChannel, testPWM int, 
 		testPWM = 100
 	}
 	e.mu.Lock()
-	if e.closed || (e.calibrate != nil && e.calibrate.Active) {
+	if e.closed || e.cfg.Mode == config.ModeBIOS || (e.calibrate != nil && e.calibrate.Active) {
 		e.mu.Unlock()
 		return
 	}
@@ -642,6 +619,12 @@ func (e *Engine) Step(now time.Time) {
 
 	// Leaving the fail-safe needs a margin so it does not flap around the threshold.
 	failSafe := maxTemp >= e.cfg.CriticalTempC || (e.failSafe && maxTemp > e.cfg.CriticalTempC-failSafeHysteresisC)
+	bios := e.cfg.Mode == config.ModeBIOS
+	if bios {
+		// BIOS mode means the motherboard decides; PFC writes nothing.
+		failSafe, e.identify = false, nil
+		e.cancelCalibrateLocked(errors.New("switched to BIOS mode"))
+	}
 	e.failSafe = failSafe
 	e.maxTemp = maxTemp
 	if maxTemp >= e.cfg.CriticalTempC-calibrateMarginC {
@@ -677,6 +660,15 @@ func (e *Engine) Step(now time.Time) {
 			continue
 		}
 
+		if bios {
+			fs.SourceLabel = "BIOS"
+			if err := e.hw.RestoreBIOS(fan.Driver, fan.DevicePath, fan.PWMChannel); err != nil {
+				fs.LastError = err.Error()
+			}
+			statuses = append(statuses, fs)
+			continue
+		}
+
 		if e.calibrate != nil && e.calibrate.Active && e.calibrate.FanID == fan.ID && !failSafe {
 			fs.TargetPWM = e.calibrate.CurrentPWM
 			statuses = append(statuses, fs)
@@ -696,15 +688,6 @@ func (e *Engine) Step(now time.Time) {
 				if err := e.hw.SetPWMPercent(fan.Driver, fan.DevicePath, fan.PWMChannel, hardwarePWM(fan, targetPWM)); err != nil {
 					fs.LastError = err.Error()
 				}
-			}
-			statuses = append(statuses, fs)
-			continue
-		}
-
-		if e.cfg.Mode == config.ModeBIOS && !failSafe {
-			fs.SourceLabel = "BIOS Auto"
-			if err := e.hw.RestoreBIOS(fan.Driver, fan.DevicePath, fan.PWMChannel); err != nil {
-				fs.LastError = err.Error()
 			}
 			statuses = append(statuses, fs)
 			continue
@@ -765,6 +748,10 @@ func (e *Engine) Step(now time.Time) {
 	// Compute GPU fan directives (auto/Zero-RPM, fixed, or curve).
 	newGPUTargets := map[string]GPUFanDirective{}
 	for _, gc := range e.cfg.GPUControls {
+		// Guest GPUs are only ours in VM+Host mode; otherwise their driver decides.
+		if e.cfg.Mode != config.ModeVMAssisted {
+			break
+		}
 		if failSafe {
 			newGPUTargets[gc.ID] = GPUFanDirective{Mode: "manual", PWM: 100}
 			continue
@@ -860,12 +847,15 @@ func (e *Engine) stateFor(id string) *fanRuntimeState {
 // hardwarePWM converts a logical 0..100 target into the duty to write. The
 // calibrated stop floor is a raw duty, so it applies after range scaling.
 func hardwarePWM(fan config.FanConfig, logical int) int {
+	if fan.Kind == calib.KindPump {
+		return min(100, max(logical, fan.MinPWM, calib.PumpFloor))
+	}
 	raw := logical
 	if fan.EffMinPWM > 0 || (fan.EffMaxPWM > 0 && fan.EffMaxPWM < 100) {
 		raw = scaleEffectivePWM(logical, fan.EffMinPWM, fan.EffMaxPWM)
 	}
-	if logical > 0 && raw < fan.StopPWM {
-		raw = fan.StopPWM
+	if logical > 0 && fan.StopPWM > 0 && raw < fan.StopPWM+stopMargin {
+		raw = min(100, fan.StopPWM+stopMargin)
 	}
 	return raw
 }
@@ -879,13 +869,21 @@ func (e *Engine) spinGuard(fan config.FanConfig, raw int, fs *FanStatus, now tim
 		return raw
 	}
 	hasTach := st.seenRPM || fan.MaxRPM > 0
+	if fan.Kind == calib.KindPump && hasTach && fs.RPM == 0 {
+		fs.LastError = "pump reports 0 RPM: running it at full speed"
+		return 100
+	}
 	if fs.RPM > 0 {
 		st.seenRPM, st.stalls, st.kickTried = true, 0, false
 		if !now.Before(st.kickstartUntil) {
 			st.kickstartUntil = time.Time{}
 		}
 	}
-	kick := fan.StartPWM
+	start := fan.StartPWM
+	if start > 0 {
+		start = min(100, start+stopMargin)
+	}
+	kick := start
 	if st.stalls > 1 {
 		kick = 100
 	}
@@ -897,10 +895,10 @@ func (e *Engine) spinGuard(fan config.FanConfig, raw int, fs *FanStatus, now tim
 	}
 	if !hasTach {
 		// Without a tachometer to confirm it, a single kick is all we can do.
-		if !st.kickTried && fan.StartPWM > raw {
+		if !st.kickTried && start > raw {
 			st.kickTried = true
 			st.kickstartUntil = now.Add(kickDuration)
-			return fan.StartPWM
+			return start
 		}
 		return raw
 	}
@@ -913,7 +911,7 @@ func (e *Engine) spinGuard(fan config.FanConfig, raw int, fs *FanStatus, now tim
 	if st.stalls > 1 {
 		return 100
 	}
-	return max(raw, fan.StartPWM)
+	return max(raw, start)
 }
 
 func resolveCurveTemp(curve config.CurveConfig, hostTemps map[string]float64, vms map[string]VMTelemetry, allowVM bool) (float64, bool) {
@@ -1058,6 +1056,7 @@ func cleanTelemetry(sensors []VMSensor, gpus []telemetry.GPUInfo) ([]VMSensor, [
 	cp := append([]telemetry.GPUInfo(nil), gpus...)
 	for i := range cp {
 		cp[i].ID, cp[i].Name, cp[i].Vendor = config.CleanName(cp[i].ID), config.CleanName(cp[i].Name), config.CleanName(cp[i].Vendor)
+		cp[i].Note = config.CleanName(cp[i].Note)
 	}
 	return out, cp
 }

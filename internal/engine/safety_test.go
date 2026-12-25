@@ -67,8 +67,8 @@ func TestStopFloorAppliesAfterRangeScaling(t *testing.T) {
 	r := newRig(t)
 	e := r.engine(config.FanConfig{MaxPWM: 100, StopPWM: 30, EffMaxPWM: 80}, 30, "host")
 	e.Step(time.Now())
-	if got := r.read("pwm1"); got != "76" { // 30 % of 255, not 24 %
-		t.Fatalf("expected raw 76, got %s", got)
+	if got := r.read("pwm1"); got != "81" { // stop 30 % + margin, not the scaled 24 %
+		t.Fatalf("expected raw 81, got %s", got)
 	}
 }
 
@@ -207,5 +207,52 @@ func TestUnsafeConfigRejected(t *testing.T) {
 	next.CriticalTempC = 500
 	if err := e.UpdateConfig(&next); err == nil {
 		t.Fatal("a fail-safe at 500 C must be rejected")
+	}
+}
+
+func TestBIOSModeWritesNothingEvenWhenHot(t *testing.T) {
+	r := newRig(t)
+	e := r.engine(config.FanConfig{MaxPWM: 100}, 40, "host")
+	e.cfg.Mode = config.ModeBIOS
+	r.write("temp1_input", "99000")
+	e.Step(time.Now())
+	if r.read("pwm1_enable") != "5" || r.read("pwm1") != "128" || e.Status().FailSafe {
+		t.Fatal("BIOS mode must leave the hardware alone")
+	}
+	if err := e.StartCalibrate("f"); err == nil {
+		t.Fatal("calibration must be refused in BIOS mode")
+	}
+	e.StartIdentify("nct6798", "hwmon0", 1, 100, time.Second, time.Now())
+	if r.read("pwm1") != "128" {
+		t.Fatal("identify wrote in BIOS mode")
+	}
+}
+
+func TestPumpKeepsItsFloorAndGoesFullWhenStalled(t *testing.T) {
+	r := newRig(t)
+	e := r.engine(config.FanConfig{Kind: "pump", MinPWM: 0, MaxPWM: 100, MaxRPM: 2800}, 0, "host")
+	e.Step(time.Now())
+	if got := r.read("pwm1"); got != "76" { // 30 %
+		t.Fatalf("pump below its floor: %s", got)
+	}
+	r.write("fan1_input", "0")
+	e.Step(time.Now())
+	if r.read("pwm1") != "255" || e.Status().Fans[0].LastError == "" {
+		t.Fatal("stalled pump must run at full speed with an error")
+	}
+}
+
+func TestGuestGPUOnlyDrivenInVMMode(t *testing.T) {
+	r := newRig(t)
+	e := r.engine(config.FanConfig{MaxPWM: 100}, 40, "host")
+	e.cfg.GPUControls = []config.GPUControlConfig{{ID: "vm:x:gpu0", Mode: "fixed", FixedPWM: 60}}
+	e.Step(time.Now())
+	if len(e.GPUTargetsForVM("x")) != 0 {
+		t.Fatal("Host mode must leave guest GPUs alone")
+	}
+	e.cfg.Mode = config.ModeVMAssisted
+	e.Step(time.Now())
+	if e.GPUTargetsForVM("x")["gpu0"].PWM != 60 {
+		t.Fatal("VM+Host mode must drive the guest GPU")
 	}
 }

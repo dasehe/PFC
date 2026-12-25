@@ -143,18 +143,6 @@ func TestIdentifyPulseAndExpiry(t *testing.T) {
 	}
 }
 
-func TestMedian3(t *testing.T) {
-	if got := median3(0, 2591, 0); got != 0 {
-		t.Fatalf("expected median3(0, 2591, 0) = 0, got %d", got)
-	}
-	if got := median3(420, 415, 430); got != 420 {
-		t.Fatalf("expected median3(420, 415, 430) = 420, got %d", got)
-	}
-	if got := median3(100, 100, 100); got != 100 {
-		t.Fatalf("expected median3(100, 100, 100) = 100, got %d", got)
-	}
-}
-
 func TestCurveSwitchResetsHysteresis(t *testing.T) {
 	st := &fanRuntimeState{}
 	cpuCurve := config.CurveConfig{
@@ -179,30 +167,13 @@ func TestCurveSwitchResetsHysteresis(t *testing.T) {
 	}
 }
 
-func TestScaleEffectivePWMAndDetectEffMax(t *testing.T) {
-	// nouveau Quadro K600 scenario: 10% = min RPM plateau (~2250), 40% = max RPM plateau (~5800)
-	samples := []pwmSample{
-		{30, 5200},
-		{40, 5780},
-		{50, 5810},
-		{60, 5800},
-		{80, 5805},
-		{100, 5810},
+func TestScaleEffectivePWM(t *testing.T) {
+	// nouveau Quadro K600: 10% = min RPM plateau, 40% = max RPM plateau
+	for logical, want := range map[int]int{0: 10, 50: 25, 100: 40} {
+		if got := scaleEffectivePWM(logical, 10, 40); got != want {
+			t.Fatalf("expected %d%% -> %d%%, got %d%%", logical, want, got)
+		}
 	}
-	effMax, maxRPM := detectEffMax(samples)
-	if effMax != 40 || maxRPM != 5810 {
-		t.Fatalf("expected effMax=40 maxRPM=5810, got effMax=%d maxRPM=%d", effMax, maxRPM)
-	}
-	if got := scaleEffectivePWM(0, 10, 40); got != 10 {
-		t.Fatalf("expected 0%% -> 10%%, got %d%%", got)
-	}
-	if got := scaleEffectivePWM(50, 10, 40); got != 25 {
-		t.Fatalf("expected 50%% -> 25%%, got %d%%", got)
-	}
-	if got := scaleEffectivePWM(100, 10, 40); got != 40 {
-		t.Fatalf("expected 100%% -> 40%%, got %d%%", got)
-	}
-	// Default uncalibrated (0..100) must pass through untouched
 	if got := scaleEffectivePWM(37, 0, 0); got != 37 {
 		t.Fatalf("expected passthrough 37%%, got %d%%", got)
 	}

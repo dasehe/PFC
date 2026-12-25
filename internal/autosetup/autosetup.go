@@ -236,7 +236,10 @@ SRC="$(mktemp -d)"
 trap 'rm -rf "$SRC"' EXIT
 git clone --depth 1 https://github.com/frankcrawford/it87.git "$SRC"
 make -C "$SRC" dkms
-modprobe it87 || modprobe it87 ignore_resource_conflict=1 || true
+if ! modprobe it87; then
+  echo "options it87 ignore_resource_conflict=1" > /etc/modprobe.d/pfc-it87.conf
+  modprobe it87
+fi
 echo it87 > /etc/modules-load.d/pfc-it87.conf
 echo "it87-dkms installed and loaded."`
 	}

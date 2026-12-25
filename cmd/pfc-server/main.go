@@ -28,9 +28,22 @@ func main() {
 	listenOverride := flag.String("listen", "", "Optional listen address override")
 	statePath := flag.String("state", "/run/pfc/pwm_original.json", "Where the original fan modes are remembered until reboot")
 	restore := flag.Bool("restore", false, "Give fans back to their original mode and exit (used by systemd after a crash)")
+	provision := flag.Bool("provision", false, "Install the drivers and packages this machine needs, then exit (used by the installer)")
+	unprovision := flag.Bool("unprovision", false, "Remove the drivers PFC installed, then exit")
 	flag.Parse()
 
 	hw := hwmon.NewManager(*hwmonDir)
+	say := func(m string) { log.Print(m) }
+	if *provision {
+		if err := autosetup.Provision(context.Background(), hw, say); err != nil {
+			log.Fatalf("provision: %v", err)
+		}
+		return
+	}
+	if *unprovision {
+		autosetup.Unprovision(context.Background(), say)
+		return
+	}
 	if err := hw.SetStatePath(*statePath); err != nil {
 		log.Printf("warning: cannot read %s: %v", *statePath, err)
 	}

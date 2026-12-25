@@ -1,0 +1,141 @@
+package calib
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+)
+
+// sim is a fan with inertia, hysteresis between stop and start, and optional noise.
+type sim struct {
+	stop, start, sat, max, floor int
+	noTach, glitch, fixed        bool
+	duty, rpm, reads, lowest     int
+}
+
+func (s *sim) target() int {
+	switch {
+	case s.fixed:
+		return s.max
+	case s.duty < s.stop && s.floor == 0:
+		return 0
+	case s.rpm == 0 && s.duty < s.start && s.floor == 0:
+		return 0
+	}
+	d := min(s.duty, s.sat)
+	return max(s.floor, s.max*(d+10)/(s.sat+10))
+}
+
+func (s *sim) fan() Fan {
+	s.lowest = 100
+	return Fan{
+		Set: func(d int) error { s.duty = d; s.lowest = min(s.lowest, d); return nil },
+		Read: func() int {
+			if s.noTach {
+				return 0
+			}
+			s.reads++
+			if s.glitch && s.duty >= 60 && s.reads%3 == 0 {
+				return 38310
+			}
+			return s.rpm
+		},
+		Sleep: func(context.Context, time.Duration) {
+			t := s.target()
+			s.rpm += (t - s.rpm) * 3 / 4
+			if d := t - s.rpm; d > -20 && d < 20 {
+				s.rpm = t
+			}
+		},
+	}
+}
+
+func near(got, want, tol int) bool { return got >= want-tol && got <= want+tol }
+
+func TestNormalFanStopAndStart(t *testing.T) {
+	s := &sim{stop: 17, start: 29, sat: 90, max: 1500}
+	r, err := Run(context.Background(), s.fan(), KindFan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.CanStop || r.StopPWM != 17 || r.StartPWM != 29 || !near(r.MaxRPM, 1500, 20) || !near(r.EffMax, 87, 4) || r.ErrorPct > 5 || !r.Controllable {
+		t.Fatalf("%+v", r)
+	}
+}
+
+func TestGlitchingTachometerIsFiltered(t *testing.T) {
+	s := &sim{stop: 17, start: 29, sat: 100, max: 1200, glitch: true}
+	r, err := Run(context.Background(), s.fan(), KindFan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !near(r.MaxRPM, 1200, 30) || !r.NoisyTach {
+		t.Fatalf("glitches leaked into the result: %+v", r)
+	}
+}
+
+func TestFanThatNeverStops(t *testing.T) {
+	s := &sim{floor: 560, sat: 100, max: 3000}
+	r, err := Run(context.Background(), s.fan(), KindFan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.CanStop || r.StopPWM != 0 || r.StartPWM != 0 || !near(r.MinRPM, 560, 20) || r.EffMin < 5 {
+		t.Fatalf("%+v", r)
+	}
+}
+
+func TestPumpIsNeverTakenBelowItsFloor(t *testing.T) {
+	s := &sim{floor: 800, sat: 100, max: 2800}
+	r, err := Run(context.Background(), s.fan(), KindPump)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.lowest < PumpFloor || r.Kind != KindPump || !near(r.MaxRPM, 2800, 30) {
+		t.Fatalf("lowest duty %d: %+v", s.lowest, r)
+	}
+}
+
+func TestMissingTachometerAndFixedSpeed(t *testing.T) {
+	s := &sim{noTach: true, sat: 100, max: 1000}
+	if _, err := Run(context.Background(), s.fan(), KindFan); !errors.Is(err, ErrNoTachometer) {
+		t.Fatalf("expected no tachometer, got %v", err)
+	}
+	s = &sim{fixed: true, sat: 100, max: 1000, rpm: 1000}
+	r, err := Run(context.Background(), s.fan(), KindFan)
+	if err != nil || r.Controllable {
+		t.Fatalf("a fixed speed fan must be reported: %v %+v", err, r)
+	}
+}
+
+func TestCancelStopsWriting(t *testing.T) {
+	s := &sim{stop: 17, start: 29, sat: 100, max: 1500}
+	ctx, cancel := context.WithCancelCause(context.Background())
+	cancel(errors.New("too hot"))
+	if _, err := Run(ctx, s.fan(), KindFan); err == nil || err.Error() != "too hot" || s.duty != 0 {
+		t.Fatalf("err=%v duty=%d", err, s.duty)
+	}
+}
+
+func TestSteppedFanIsNotRescaled(t *testing.T) {
+	duty, rpm := 0, 0
+	fan := Fan{
+		Set:  func(d int) error { duty = d; return nil },
+		Read: func() int { return rpm },
+		Sleep: func(context.Context, time.Duration) {
+			switch {
+			case duty < 30:
+				rpm = 775
+			case duty < 78:
+				rpm = 1595
+			default:
+				rpm = 3280
+			}
+		},
+	}
+	r, err := Run(context.Background(), fan, KindFan)
+	if err != nil || r.Levels != 3 || r.EffMin != 0 || r.EffMax != 100 || r.CanStop {
+		t.Fatalf("%v %+v", err, r)
+	}
+}
