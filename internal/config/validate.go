@@ -42,7 +42,6 @@ func Sanitize(c *Config) {
 			*f = CleanName(*f)
 		}
 	}
-	clean(&c.ActiveProfile)
 	for i := range c.Fans {
 		f := &c.Fans[i]
 		clean(&f.ID, &f.Name, &f.Driver, &f.Mode, &f.CurveID, &f.Kind, &f.Calibration)
@@ -61,10 +60,6 @@ func Sanitize(c *Config) {
 			clean(&cu.Sources[j].Source, &cu.Sources[j].SensorID)
 		}
 	}
-	for i := range c.Profiles {
-		p := &c.Profiles[i]
-		clean(&p.ID, &p.Name)
-	}
 	for k, v := range c.UIPrefs.SensorAliases {
 		c.UIPrefs.SensorAliases[k] = CleanName(v)
 	}
@@ -76,9 +71,7 @@ func Validate(c *Config) error {
 		return fmt.Errorf("%w: %s", ErrInvalid, fmt.Sprintf(format, args...))
 	}
 	pct := func(v int) bool { return v >= 0 && v <= 100 }
-	switch c.Mode {
-	case ModeBIOS, ModeHost, ModeVMAssisted, ModeManual:
-	default:
+	if _, ok := ParseMode(c.Mode); !ok {
 		return bad("unknown mode %q", c.Mode)
 	}
 	if c.CriticalTempC < MinCriticalC || c.CriticalTempC > MaxCriticalC {

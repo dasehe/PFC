@@ -122,14 +122,13 @@ func main() {
 		sensors, gpus := telemetry.CollectAll()
 		lastGPUs = gpus
 		payload := map[string]any{
-			"vm_name":         cfg.VMName,
-			"os":              runtime.GOOS,
-			"arch":            runtime.GOARCH,
-			"version":         Version,
-			"ttl_seconds":     cfg.TTLSeconds,
-			"desired_profile": cfg.DesiredProfile,
-			"sensors":         sensors,
-			"gpus":            gpus,
+			"vm_name":     cfg.VMName,
+			"os":          runtime.GOOS,
+			"arch":        runtime.GOARCH,
+			"version":     Version,
+			"ttl_seconds": cfg.TTLSeconds,
+			"sensors":     sensors,
+			"gpus":        gpus,
 		}
 		body, _ := json.Marshal(payload)
 		url := strings.TrimRight(cfg.ServerURL, "/") + "/api/v1/telemetry"

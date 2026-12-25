@@ -15,7 +15,7 @@ import (
 )
 
 // APIVersion is bumped only when a documented field changes meaning or goes away.
-const APIVersion = 1
+const APIVersion = 2
 
 func stripSecrets(cfg *config.Config) {
 	cfg.Server.APITokens = nil

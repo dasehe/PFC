@@ -21,6 +21,7 @@ import (
 	"github.com/dasehe/pfc/internal/engine"
 	"github.com/dasehe/pfc/internal/history"
 	"github.com/dasehe/pfc/internal/hwmon"
+	"github.com/dasehe/pfc/internal/pve"
 	"github.com/dasehe/pfc/internal/tlsutil"
 	"github.com/dasehe/pfc/web"
 )
@@ -85,6 +86,8 @@ func main() {
 
 	hist := history.Open(*historyPath)
 	eng.Observe(alerts.New(eng.AlertSettings), hist)
+	guests := pve.New()
+	eng.SetVMPower(guests.State)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -110,6 +113,8 @@ func main() {
 			}
 		}
 	}()
+
+	go guests.Run(ctx)
 
 	handler := httpSrv.Handler
 	var tlsSrv *http.Server

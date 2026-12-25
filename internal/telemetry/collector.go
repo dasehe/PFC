@@ -31,13 +31,12 @@ type GPUInfo struct {
 
 // AgentConfig holds local VM agent settings.
 type AgentConfig struct {
-	ServerURL      string `json:"server_url"`
-	AuthToken      string `json:"auth_token"`
-	VMName         string `json:"vm_name"`
-	IntervalS      int    `json:"interval_s"`
-	TTLSeconds     int    `json:"ttl_seconds"`
-	DesiredProfile string `json:"desired_profile,omitempty"`
-	Enabled        bool   `json:"enabled"`
+	ServerURL  string `json:"server_url"`
+	AuthToken  string `json:"auth_token"`
+	VMName     string `json:"vm_name"`
+	IntervalS  int    `json:"interval_s"`
+	TTLSeconds int    `json:"ttl_seconds"`
+	Enabled    bool   `json:"enabled"`
 	// Fingerprint pins the server's self-signed HTTPS certificate.
 	Fingerprint string `json:"server_fingerprint,omitempty"`
 }

@@ -15,16 +15,15 @@ import (
 
 // AutoSetupState exposes live progress of the one-click Auto-Setup wizard.
 type AutoSetupState struct {
-	Active          bool     `json:"active"`
-	Step            string   `json:"step"`
-	ProgressPct     int      `json:"progress_pct"`
-	Message         string   `json:"message"`
-	Log             []string `json:"log"`
-	FansAdded       int      `json:"fans_added"`
-	CurvesCreated   int      `json:"curves_created"`
-	ProfilesCreated int      `json:"profiles_created"`
-	Error           string   `json:"error,omitempty"`
-	Done            bool     `json:"done"`
+	Active        bool     `json:"active"`
+	Step          string   `json:"step"`
+	ProgressPct   int      `json:"progress_pct"`
+	Message       string   `json:"message"`
+	Log           []string `json:"log"`
+	FansAdded     int      `json:"fans_added"`
+	CurvesCreated int      `json:"curves_created"`
+	Error         string   `json:"error,omitempty"`
+	Done          bool     `json:"done"`
 }
 
 func (e *Engine) AutoSetupStatus() *AutoSetupState {
@@ -90,9 +89,7 @@ func (e *Engine) runAutoSetup(installDrivers, calibrate bool) {
 	// Detection and calibration need control; BIOS mode would refuse to write.
 	e.mu.Lock()
 	previous := e.cfg.Mode
-	if previous == config.ModeBIOS {
-		e.cfg.Mode = config.ModeHost
-	}
+	e.cfg.Mode = config.ModeAuto
 	e.mu.Unlock()
 	restoreMode := func() {
 		if previous == config.ModeBIOS {
@@ -145,21 +142,25 @@ func (e *Engine) runAutoSetup(installDrivers, calibrate bool) {
 	}
 
 	e.mu.Lock()
-	profiles := e.defaultProfiles()
-	vm := hasCurveID(e.cfg.Curves, "auto-vm-host")
-	e.autoSetup.CurvesCreated, e.autoSetup.ProfilesCreated = curves, profiles
+	e.autoSetup.CurvesCreated = curves
+	configured := len(e.cfg.Fans)
 	e.mu.Unlock()
-	final := "host-auto"
-	if vm {
-		final = "vm-auto"
-	}
-	if previous == config.ModeBIOS && len(added) == 0 {
+	switch {
+	case configured == 0:
 		restoreMode()
-	} else if err := e.ActivateProfile(final); err != nil {
-		e.finishAutoSetup(err)
-		return
+	default:
+		if err := e.SetMode(config.ModeAuto); err != nil {
+			e.finishAutoSetup(err)
+			return
+		}
+		if len(added) > 0 {
+			if err := e.ApplyPreset("balanced"); err != nil {
+				e.finishAutoSetup(err)
+				return
+			}
+		}
 	}
-	e.setAutoSetup("done", 100, fmt.Sprintf("Done: %d fan(s) added, %d curve(s), %d profile(s)", len(added), curves, profiles))
+	e.setAutoSetup("done", 100, fmt.Sprintf("Done: %d fan(s) added, %d curve(s)", len(added), curves))
 	e.finishAutoSetup(nil)
 }
 
@@ -274,19 +275,9 @@ func (e *Engine) defaultCurves(added []string) (created int) {
 		host = []config.SensorRef{{Source: "host", SensorID: cpu}}
 	}
 	p := func(t float64, pwm int) config.CurvePoint { return config.CurvePoint{TempC: t, PWM: pwm} }
-	add("auto-host-cpu", "Quiet (CPU)", host, p(45, 25), p(60, 35), p(72, 60), p(82, 100))
-	add("auto-pump", "Pump (quiet)", host, p(60, 35), p(70, 50), p(80, 100))
-	guest := append([]config.SensorRef(nil), host...)
-	for _, vm := range e.vms {
-		for _, s := range vm.Sensors {
-			if strings.HasPrefix(s.ID, "gpu_edge") {
-				guest = append(guest, config.SensorRef{Source: "vm:" + vm.VMName, SensorID: s.ID})
-			}
-		}
-	}
-	if len(guest) > len(host) {
-		add("auto-vm-host", "Quiet (CPU + VM GPU)", guest, p(45, 25), p(60, 35), p(72, 65), p(82, 100))
-	}
+	system := append(append([]config.SensorRef(nil), host...), config.SensorRef{Source: config.SourceGuestGPUs})
+	add(config.SystemCurveID, "System (CPU + GPUs)", system, p(45, 25), p(60, 35), p(72, 60), p(82, 100))
+	add("auto-pump", "Pump", host, p(60, 35), p(70, 50), p(80, 100))
 	for i := range e.cfg.Fans {
 		f := &e.cfg.Fans[i]
 		if !slices.Contains(added, f.ID) {
@@ -306,7 +297,7 @@ func (e *Engine) defaultCurves(added []string) (created int) {
 			}
 		}
 		if f.CurveID == "" {
-			f.CurveID = "auto-host-cpu"
+			f.CurveID = config.SystemCurveID
 		}
 	}
 	// Unwired Super I/O inputs only add noise to the dashboard; they can be shown again.
@@ -319,41 +310,9 @@ func (e *Engine) defaultCurves(added []string) (created int) {
 	return created
 }
 
-// defaultProfiles (re)builds the Host and VM+Host profiles. Callers hold e.mu.
-func (e *Engine) defaultProfiles() (created int) {
-	build := func(id, name string, mode config.Mode, shared string) {
-		if hasProfileID(e.cfg.Profiles, id) {
-			return
-		}
-		curves := map[string]string{}
-		for _, f := range e.cfg.Fans {
-			curves[f.ID] = f.CurveID
-			if shared != "" && f.CurveID == "auto-host-cpu" {
-				curves[f.ID] = shared
-			}
-		}
-		e.cfg.Profiles = append(e.cfg.Profiles, config.ProfileConfig{ID: id, Name: name, Mode: mode, FanCurves: curves})
-		created++
-	}
-	build("host-auto", "Host (auto)", config.ModeHost, "")
-	if hasCurveID(e.cfg.Curves, "auto-vm-host") {
-		build("vm-auto", "VM+Host (auto)", config.ModeVMAssisted, "auto-vm-host")
-	}
-	return created
-}
-
 func hasCurveID(list []config.CurveConfig, id string) bool {
 	for _, c := range list {
 		if c.ID == id {
-			return true
-		}
-	}
-	return false
-}
-
-func hasProfileID(list []config.ProfileConfig, id string) bool {
-	for _, p := range list {
-		if p.ID == id {
 			return true
 		}
 	}

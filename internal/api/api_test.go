@@ -260,10 +260,10 @@ func TestBackupInspectRestoreAndPreservedFlow(t *testing.T) {
 	futureBackup := `{
 		"format": "pfc-backup-v1",
 		"app_version": "v1.2.0-dev",
-		"schema_version": 2,
+		"schema_version": 99,
 		"includes_auth": false,
 		"config": {
-			"schema_version": 2,
+			"schema_version": 99,
 			"mode": "host",
 			"critical_temp_c": 80,
 			"poll_interval_s": 1,
@@ -285,15 +285,14 @@ func TestBackupInspectRestoreAndPreservedFlow(t *testing.T) {
 		t.Fatalf("expected 200 inspect, got %d: %s", rec.Code, rec.Body.String())
 	}
 	var insp struct {
-		UnknownFields []string `json:"unknown_fields"`
-		IsNewerSchema bool     `json:"is_newer_schema"`
+		IsNewerSchema bool `json:"is_newer_schema"`
 	}
 	_ = json.Unmarshal(rec.Body.Bytes(), &insp)
-	if !insp.IsNewerSchema || len(insp.UnknownFields) != 2 {
+	if !insp.IsNewerSchema {
 		t.Fatalf("unexpected inspect result: %+v", insp)
 	}
 
-	// Restore future backup -> known fields applied, unknown preserved.
+	// Restore a future backup: known fields are applied, unknown ones ignored.
 	req = httptest.NewRequest(http.MethodPost, "/api/v1/backup/restore", bytes.NewBufferString(futureBackup))
 	req.AddCookie(adminCookie)
 	rec = httptest.NewRecorder()
@@ -301,38 +300,7 @@ func TestBackupInspectRestoreAndPreservedFlow(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200 restore, got %d: %s", rec.Code, rec.Body.String())
 	}
-	if srv.eng.Config().Mode != config.ModeHost || len(srv.eng.Config().Curves) != 1 || srv.eng.Config().Curves[0].Name != "Saved Curve" {
+	if srv.eng.Config().Mode != config.ModeAuto || len(srv.eng.Config().Curves) != 1 || srv.eng.Config().Curves[0].Name != "Saved Curve" {
 		t.Fatalf("expected restored curve and mode")
-	}
-
-	// Preserved endpoint lists the 2 future fields.
-	req = httptest.NewRequest(http.MethodGet, "/api/v1/backup/preserved", nil)
-	req.AddCookie(adminCookie)
-	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-	var pres struct {
-		Exists bool     `json:"exists"`
-		Fields []string `json:"fields"`
-	}
-	_ = json.Unmarshal(rec.Body.Bytes(), &pres)
-	if !pres.Exists || len(pres.Fields) != 2 {
-		t.Fatalf("unexpected preserved response: %+v", pres)
-	}
-
-	// User discards preserved fields cleanly.
-	req = httptest.NewRequest(http.MethodDelete, "/api/v1/backup/preserved", nil)
-	req.AddCookie(adminCookie)
-	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200 deleting preserved fields, got %d", rec.Code)
-	}
-	req = httptest.NewRequest(http.MethodGet, "/api/v1/backup/preserved", nil)
-	req.AddCookie(adminCookie)
-	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-	_ = json.Unmarshal(rec.Body.Bytes(), &pres)
-	if pres.Exists {
-		t.Fatalf("expected preserved fields cleared after DELETE")
 	}
 }

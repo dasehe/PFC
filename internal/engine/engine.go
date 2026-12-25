@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -26,15 +27,14 @@ type VMSensor struct {
 
 // VMTelemetry represents the latest heartbeat from a VM agent.
 type VMTelemetry struct {
-	VMName         string              `json:"vm_name"`
-	OS             string              `json:"os"`
-	Arch           string              `json:"arch,omitempty"`
-	Version        string              `json:"version,omitempty"`
-	DesiredProfile string              `json:"desired_profile,omitempty"`
-	Sensors        []VMSensor          `json:"sensors"`
-	GPUs           []telemetry.GPUInfo `json:"gpus,omitempty"`
-	UpdatedAt      time.Time           `json:"updated_at"`
-	ExpiresAt      time.Time           `json:"expires_at"`
+	VMName    string              `json:"vm_name"`
+	OS        string              `json:"os"`
+	Arch      string              `json:"arch,omitempty"`
+	Version   string              `json:"version,omitempty"`
+	Sensors   []VMSensor          `json:"sensors"`
+	GPUs      []telemetry.GPUInfo `json:"gpus,omitempty"`
+	UpdatedAt time.Time           `json:"updated_at"`
+	ExpiresAt time.Time           `json:"expires_at"`
 }
 
 type fanRuntimeState struct {
@@ -108,15 +108,15 @@ type GPUFanDirective struct {
 
 // StatusSnapshot is returned by GET /api/v1/status.
 type StatusSnapshot struct {
-	Mode          config.Mode            `json:"mode"`
-	ActiveProfile string                 `json:"active_profile"`
-	FailSafe      bool                   `json:"fail_safe"`
-	Identify      *IdentifyState         `json:"identify,omitempty"`
-	Calibrate     *CalibrateState        `json:"calibrate,omitempty"`
-	Temps         []hwmon.TempSensor     `json:"temps"`
-	Fans          []FanStatus            `json:"fans"`
-	VMs           map[string]VMTelemetry `json:"vms"`
-	UpdatedAt     time.Time              `json:"updated_at"`
+	Mode      config.Mode            `json:"mode"`
+	Preset    string                 `json:"preset"`
+	FailSafe  bool                   `json:"fail_safe"`
+	Identify  *IdentifyState         `json:"identify,omitempty"`
+	Calibrate *CalibrateState        `json:"calibrate,omitempty"`
+	Temps     []hwmon.TempSensor     `json:"temps"`
+	Fans      []FanStatus            `json:"fans"`
+	VMs       map[string]VMTelemetry `json:"vms"`
+	UpdatedAt time.Time              `json:"updated_at"`
 }
 
 const (
@@ -155,6 +155,8 @@ type Engine struct {
 	alerts  *alerts.Manager
 	history *history.Store
 	seenVMs map[string]bool
+	// vmPower reports whether the hypervisor says a machine is running.
+	vmPower func(name string) (running, known bool)
 }
 
 func New(cfg *config.Config, cfgPath string, hw *hwmon.Manager) *Engine {
@@ -169,7 +171,7 @@ func New(cfg *config.Config, cfgPath string, hw *hwmon.Manager) *Engine {
 }
 
 // IngestTelemetry stores VM metrics with a TTL watchdog.
-func (e *Engine) IngestTelemetry(vmName, osName, arch, version, desiredProfile string, ttl time.Duration, sensors []VMSensor, gpus []telemetry.GPUInfo, now time.Time) {
+func (e *Engine) IngestTelemetry(vmName, osName, arch, version string, ttl time.Duration, sensors []VMSensor, gpus []telemetry.GPUInfo, now time.Time) {
 	if ttl <= 0 {
 		ttl = 10 * time.Second
 	}
@@ -180,7 +182,7 @@ func (e *Engine) IngestTelemetry(vmName, osName, arch, version, desiredProfile s
 	if vmName == "" {
 		return
 	}
-	osName, arch, version, desiredProfile = config.CleanName(osName), config.CleanName(arch), config.CleanName(version), config.CleanName(desiredProfile)
+	osName, arch, version = config.CleanName(osName), config.CleanName(arch), config.CleanName(version)
 	sensors, gpus = cleanTelemetry(sensors, gpus)
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -205,20 +207,23 @@ func (e *Engine) IngestTelemetry(vmName, osName, arch, version, desiredProfile s
 	}
 
 	e.vms[vmName] = VMTelemetry{
-		VMName:         vmName,
-		OS:             osName,
-		Arch:           arch,
-		Version:        version,
-		DesiredProfile: desiredProfile,
-		Sensors:        sensors,
-		GPUs:           gpus,
-		UpdatedAt:      now,
-		ExpiresAt:      now.Add(ttl),
+		VMName:    vmName,
+		OS:        osName,
+		Arch:      arch,
+		Version:   version,
+		Sensors:   sensors,
+		GPUs:      gpus,
+		UpdatedAt: now,
+		ExpiresAt: now.Add(ttl),
 	}
 }
 
 // SetMode changes the active operating mode and persists it.
 func (e *Engine) SetMode(mode config.Mode) error {
+	mode, ok := config.ParseMode(mode)
+	if !ok {
+		return fmt.Errorf("%w: mode must be bios or auto", config.ErrInvalid)
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.cfg.Mode = mode
@@ -231,112 +236,21 @@ func (e *Engine) SetMode(mode config.Mode) error {
 	return config.Save(e.cfgPath, e.cfg)
 }
 
-// ActivateProfile switches mode and fan/GPU settings to a named profile.
-func (e *Engine) ActivateProfile(profileID string) error {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	for _, p := range e.cfg.Profiles {
-		if p.ID == profileID {
-			e.cfg.ActiveProfile = p.ID
-			if p.Mode != "" && p.Mode != config.ModeBIOS {
-				e.cfg.Mode = p.Mode
-			}
-			for i := range e.cfg.Fans {
-				fid := e.cfg.Fans[i].ID
-				if fs, ok := p.FanSettings[fid]; ok {
-					if fs.Mode != "" {
-						e.cfg.Fans[i].Mode = fs.Mode
-					}
-					if fs.CurveID != "" {
-						e.cfg.Fans[i].CurveID = fs.CurveID
-					}
-					if fs.ManualPWM > 0 {
-						e.cfg.Fans[i].ManualPWM = fs.ManualPWM
-					}
-				} else if cid, ok := p.FanCurves[fid]; ok {
-					e.cfg.Fans[i].CurveID = cid
-				}
-			}
-			if len(p.GPUControls) > 0 {
-				e.cfg.GPUControls = append([]config.GPUControlConfig(nil), p.GPUControls...)
-			}
-			e.fanState = map[string]*fanRuntimeState{} // apply new profile curves immediately
-			return config.Save(e.cfgPath, e.cfg)
-		}
-	}
-	return fmt.Errorf("profile %q not found", profileID)
-}
-
-// SaveProfile snapshots the current mode, fan settings, and GPU controls into a named profile.
-func (e *Engine) SaveProfile(id, name string) (config.ProfileConfig, error) {
-	id, name = config.CleanName(id), config.CleanName(name)
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if e.cfg.Mode == config.ModeBIOS {
-		return config.ProfileConfig{}, fmt.Errorf("profiles cannot be saved in BIOS mode")
-	}
-	fanSettings := map[string]config.ProfileFanSetting{}
-	fanCurves := map[string]string{}
-	for _, f := range e.cfg.Fans {
-		m := f.Mode
-		if m == "" {
-			m = "curve"
-		}
-		fanSettings[f.ID] = config.ProfileFanSetting{
-			Mode:      m,
-			CurveID:   f.CurveID,
-			ManualPWM: f.ManualPWM,
-		}
-		fanCurves[f.ID] = f.CurveID
-	}
-	prof := config.ProfileConfig{
-		ID:          id,
-		Name:        name,
-		Mode:        e.cfg.Mode,
-		FanCurves:   fanCurves,
-		FanSettings: fanSettings,
-		GPUControls: append([]config.GPUControlConfig(nil), e.cfg.GPUControls...),
-	}
-	replaced := false
-	for i := range e.cfg.Profiles {
-		if e.cfg.Profiles[i].ID == id {
-			e.cfg.Profiles[i] = prof
-			replaced = true
-			break
-		}
-	}
-	if !replaced {
-		e.cfg.Profiles = append(e.cfg.Profiles, prof)
-	}
-	e.cfg.ActiveProfile = prof.ID
-	return prof, config.Save(e.cfgPath, e.cfg)
-}
-
-// DeleteProfile removes a profile by ID.
-func (e *Engine) DeleteProfile(id string) error {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	out := make([]config.ProfileConfig, 0, len(e.cfg.Profiles))
-	for _, p := range e.cfg.Profiles {
-		if p.ID != id {
-			out = append(out, p)
-		}
-	}
-	e.cfg.Profiles = out
-	if e.cfg.ActiveProfile == id {
-		e.cfg.ActiveProfile = ""
-	}
-	return config.Save(e.cfgPath, e.cfg)
-}
-
 // UpdateConfig validates, replaces the running config and persists it.
 func (e *Engine) UpdateConfig(next *config.Config) error {
 	config.Sanitize(next)
+	config.Migrate(next)
 	if err := config.Validate(next); err != nil {
 		return err
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	// Editing fans or curves by hand leaves the preset.
+	if behaviour(next) != behaviour(e.cfg) {
+		next.Preset, next.Custom = "custom", nil
+	} else {
+		next.Preset, next.Custom = e.cfg.Preset, e.cfg.Custom
+	}
 	// Server and alert settings only change through their own endpoints.
 	next.Server = e.cfg.Server
 	next.Alerts = e.cfg.Alerts
@@ -630,7 +544,7 @@ func (e *Engine) Step(now time.Time) {
 			maxTemp = t.TempC
 		}
 	}
-	if e.cfg.Mode == config.ModeVMAssisted {
+	if e.cfg.Mode != config.ModeBIOS {
 		for _, vm := range activeVMs {
 			for _, s := range vm.Sensors {
 				if s.TempC > maxTemp {
@@ -720,7 +634,7 @@ func (e *Engine) Step(now time.Time) {
 		curve, hasCurve := curvesByID[fan.CurveID]
 		tempC, hasTemp := 0.0, false
 		if hasCurve {
-			tempC, hasTemp = resolveCurveTemp(curve, hostTemps, activeVMs, e.cfg.Mode == config.ModeVMAssisted)
+			tempC, hasTemp = resolveCurveTemp(curve, hostTemps, activeVMs)
 		}
 		if hasTemp {
 			tc := tempC
@@ -732,7 +646,7 @@ func (e *Engine) Step(now time.Time) {
 			mt := maxTemp
 			fs.SourceTempC = &mt
 			fs.SourceLabel = "FAIL-SAFE"
-		case e.cfg.Mode == config.ModeManual || fan.Mode == "manual":
+		case fan.Mode == "manual":
 			targetPWM = clampPWM(fan.ManualPWM, fan.MinPWM, fan.MaxPWM)
 			fs.SourceLabel = "Manual"
 		case hasTemp:
@@ -772,8 +686,8 @@ func (e *Engine) Step(now time.Time) {
 	// Compute GPU fan directives (auto/Zero-RPM, fixed, or curve).
 	newGPUTargets := map[string]GPUFanDirective{}
 	for _, gc := range e.cfg.GPUControls {
-		// Guest GPUs are only ours in VM+Host mode; otherwise their driver decides.
-		if e.cfg.Mode != config.ModeVMAssisted {
+		// In BIOS mode guest GPUs stay with their driver.
+		if e.cfg.Mode == config.ModeBIOS {
 			break
 		}
 		if failSafe {
@@ -785,7 +699,7 @@ func (e *Engine) Step(now time.Time) {
 			newGPUTargets[gc.ID] = GPUFanDirective{Mode: "manual", PWM: clampPWM(gc.FixedPWM, 0, 100)}
 		case "curve":
 			if curve, ok := curvesByID[gc.CurveID]; ok {
-				if tempC, hasTemp := resolveCurveTemp(curve, hostTemps, activeVMs, true); hasTemp {
+				if tempC, hasTemp := resolveCurveTemp(curve, hostTemps, activeVMs); hasTemp {
 					st := e.fanState["gpu:"+gc.ID]
 					if st == nil {
 						st = &fanRuntimeState{}
@@ -814,15 +728,15 @@ func (e *Engine) Step(now time.Time) {
 	}
 
 	e.lastStatus = StatusSnapshot{
-		Mode:          e.cfg.Mode,
-		ActiveProfile: e.cfg.ActiveProfile,
-		FailSafe:      failSafe,
-		Identify:      idCopy,
-		Calibrate:     calCopy,
-		Temps:         e.lastSnap.Temps,
-		Fans:          statuses,
-		VMs:           activeVMs,
-		UpdatedAt:     now,
+		Mode:      e.cfg.Mode,
+		Preset:    e.cfg.Preset,
+		FailSafe:  failSafe,
+		Identify:  idCopy,
+		Calibrate: calCopy,
+		Temps:     e.lastSnap.Temps,
+		Fans:      statuses,
+		VMs:       activeVMs,
+		UpdatedAt: now,
 	}
 	e.observe(now, statuses, failSafe, maxTemp, activeVMs)
 }
@@ -939,16 +853,24 @@ func (e *Engine) spinGuard(fan config.FanConfig, raw int, fs *FanStatus, now tim
 	return max(raw, start)
 }
 
-func resolveCurveTemp(curve config.CurveConfig, hostTemps map[string]float64, vms map[string]VMTelemetry, allowVM bool) (float64, bool) {
+func resolveCurveTemp(curve config.CurveConfig, hostTemps map[string]float64, vms map[string]VMTelemetry) (float64, bool) {
 	var vals []float64
 	for _, src := range curve.Sources {
-		if src.Source == "host" {
+		switch {
+		case src.Source == "host":
 			if v, ok := hostTemps[src.SensorID]; ok {
 				vals = append(vals, v)
 			}
-		} else if allowVM && len(src.Source) > 3 && src.Source[:3] == "vm:" {
-			vmName := src.Source[3:]
-			if vm, ok := vms[vmName]; ok {
+		case src.Source == config.SourceGuestGPUs:
+			for _, vm := range vms {
+				for _, g := range vm.GPUs {
+					if g.TempEdgeC > 0 {
+						vals = append(vals, g.TempEdgeC)
+					}
+				}
+			}
+		case strings.HasPrefix(src.Source, "vm:"):
+			if vm, ok := vms[src.Source[3:]]; ok {
 				for _, s := range vm.Sensors {
 					if s.ID == src.SensorID {
 						vals = append(vals, s.TempC)

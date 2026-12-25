@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/dasehe/pfc/internal/alerts"
 	"github.com/dasehe/pfc/internal/config"
 	"github.com/dasehe/pfc/internal/hwmon"
 	"github.com/dasehe/pfc/internal/telemetry"
@@ -48,7 +49,7 @@ func (r *rig) read(name string) string {
 
 func (r *rig) engine(fan config.FanConfig, pwm int, sources ...string) *Engine {
 	cfg := config.DefaultConfig()
-	cfg.Mode = config.ModeHost
+	cfg.Mode = config.ModeAuto
 	fan.ID, fan.Driver, fan.DevicePath, fan.PWMChannel, fan.Enabled, fan.CurveID = "f", "nct6798", "hwmon0", 1, true, "c"
 	cfg.Fans = []config.FanConfig{fan}
 	curve := config.CurveConfig{ID: "c", Points: []config.CurvePoint{{TempC: 30, PWM: pwm}}}
@@ -187,7 +188,7 @@ func TestGuestInputIsBoundedAndSanitized(t *testing.T) {
 	r := newRig(t)
 	e := r.engine(config.FanConfig{MaxPWM: 100}, 40, "host")
 	now := time.Now()
-	e.IngestTelemetry(`<img src=x onerror='a()'>`, "linux", "", "", "", 24*time.Hour,
+	e.IngestTelemetry(`<img src=x onerror='a()'>`, "linux", "", "", 24*time.Hour,
 		[]VMSensor{{ID: "a", TempC: 5000}, {ID: "b", Label: `x"y`, TempC: 50}},
 		[]telemetry.GPUInfo{{ID: "g'0", Name: "<b>"}}, now)
 	for name, vm := range e.vms {
@@ -242,18 +243,80 @@ func TestPumpKeepsItsFloorAndGoesFullWhenStalled(t *testing.T) {
 	}
 }
 
-func TestGuestGPUOnlyDrivenInVMMode(t *testing.T) {
+func TestGuestGPUsFollowTheModeAndFeedTheSystemCurve(t *testing.T) {
 	r := newRig(t)
 	e := r.engine(config.FanConfig{MaxPWM: 100}, 40, "host")
 	e.cfg.GPUControls = []config.GPUControlConfig{{ID: "vm:x:gpu0", Mode: "fixed", FixedPWM: 60}}
-	e.Step(time.Now())
-	if len(e.GPUTargetsForVM("x")) != 0 {
-		t.Fatal("Host mode must leave guest GPUs alone")
+	e.cfg.Curves[0].Sources = append(e.cfg.Curves[0].Sources, config.SensorRef{Source: config.SourceGuestGPUs})
+	// A machine that did not exist when the curve was made.
+	now := time.Now()
+	e.IngestTelemetry("x", "linux", "", "", time.Minute, nil, []telemetry.GPUInfo{{ID: "gpu0", TempEdgeC: 77}}, now)
+	e.Step(now)
+	if got := *e.Status().Fans[0].SourceTempC; got != 77 {
+		t.Fatalf("the hottest guest GPU must drive the curve, got %v", got)
 	}
-	e.cfg.Mode = config.ModeVMAssisted
-	e.Step(time.Now())
 	if e.GPUTargetsForVM("x")["gpu0"].PWM != 60 {
-		t.Fatal("VM+Host mode must drive the guest GPU")
+		t.Fatal("automatic mode must drive the guest GPU")
+	}
+	if err := e.SetMode(config.ModeBIOS); err != nil {
+		t.Fatal(err)
+	}
+	e.Step(now)
+	if len(e.GPUTargetsForVM("x")) != 0 {
+		t.Fatal("BIOS mode must leave guest GPUs alone")
+	}
+}
+
+func TestPoweredOffVMRaisesNoAlert(t *testing.T) {
+	r := newRig(t)
+	e := r.engine(config.FanConfig{MaxPWM: 100}, 40, "host")
+	running := false
+	e.Observe(alerts.New(func() alerts.Settings { return alerts.Settings{} }), nil)
+	e.SetVMPower(func(string) (bool, bool) { return running, true })
+	t0 := time.Now()
+	e.IngestTelemetry("x", "linux", "", "", 5*time.Second, nil, nil, t0)
+	e.Step(t0)
+	for s := 10; s <= 40; s += 10 {
+		e.Step(t0.Add(time.Duration(s) * time.Second))
+	}
+	if _, active, _ := e.Alerts().Snapshot(); len(active) != 0 {
+		t.Fatalf("a machine that is off is not a problem: %v", active)
+	}
+	running = true
+	for s := 50; s <= 80; s += 10 {
+		e.Step(t0.Add(time.Duration(s) * time.Second))
+	}
+	if _, active, _ := e.Alerts().Snapshot(); len(active) != 1 {
+		t.Fatalf("a running machine that went silent is: %v", active)
+	}
+}
+
+func TestCustomBehaviourSurvivesPresetsAndHandEditsLeaveThem(t *testing.T) {
+	r := newRig(t)
+	e := r.engine(config.FanConfig{MaxPWM: 100}, 40, "host")
+	e.cfg.Preset = "custom"
+	if err := e.ApplyPreset("quiet"); err != nil {
+		t.Fatal(err)
+	}
+	if e.cfg.Fans[0].CurveID == "c" || e.cfg.Preset != "quiet" {
+		t.Fatalf("preset not applied: %+v", e.cfg.Fans[0])
+	}
+	if err := e.ApplyPreset("custom"); err != nil {
+		t.Fatal(err)
+	}
+	if e.cfg.Fans[0].CurveID != "c" {
+		t.Fatal("the hand made setup was not restored")
+	}
+	_ = e.ApplyPreset("quiet")
+	next := e.Config()
+	next.UIPrefs.HiddenSensors = []string{"x"}
+	if err := e.UpdateConfig(&next); err != nil || e.cfg.Preset != "quiet" {
+		t.Fatalf("an unrelated save left the preset: %v %s", err, e.cfg.Preset)
+	}
+	edit := e.Config() // the engine keeps the pointer it was given
+	edit.Fans[0].Mode, edit.Fans[0].ManualPWM = "manual", 50
+	if err := e.UpdateConfig(&edit); err != nil || e.cfg.Preset != "custom" {
+		t.Fatalf("a hand edit must show as custom: %v %s", err, e.cfg.Preset)
 	}
 }
 

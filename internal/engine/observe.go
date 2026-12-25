@@ -27,6 +27,22 @@ func (e *Engine) Observe(a *alerts.Manager, h *history.Store) {
 	e.alerts, e.history, e.seenVMs = a, h, map[string]bool{}
 }
 
+// SetVMPower plugs in the hypervisor, so a machine that was shut down on
+// purpose does not raise an alert.
+func (e *Engine) SetVMPower(f func(name string) (running, known bool)) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.vmPower = f
+}
+
+func (e *Engine) poweredOff(name string) bool {
+	if e.vmPower == nil {
+		return false
+	}
+	running, known := e.vmPower(name)
+	return known && !running
+}
+
 // AlertSettings returns where notifications go.
 func (e *Engine) AlertSettings() alerts.Settings {
 	e.mu.RLock()
@@ -72,7 +88,7 @@ func (e *Engine) observe(now time.Time, fans []FanStatus, failSafe bool, maxTemp
 		for _, vm := range e.cfg.VMs {
 			if _, live := vms[vm.Name]; live {
 				e.seenVMs[vm.Name] = true
-			} else if vm.Enabled && e.seenVMs[vm.Name] && e.cfg.Mode == config.ModeVMAssisted {
+			} else if vm.Enabled && e.seenVMs[vm.Name] && e.cfg.Mode != config.ModeBIOS && !e.poweredOff(vm.Name) {
 				present["vm:"+vm.Name] = alerts.Condition{Message: "VM " + vm.Name + " stopped reporting its sensors"}
 			}
 		}

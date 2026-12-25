@@ -41,7 +41,7 @@ func (e *Engine) StartCalibrate(fanID string) error {
 	case e.calibrate != nil && e.calibrate.Active:
 		return fmt.Errorf("calibration already running")
 	case e.cfg.Mode == config.ModeBIOS:
-		return fmt.Errorf("the motherboard controls the fans in BIOS mode: switch to Host or VM+Host first")
+		return fmt.Errorf("the motherboard controls the fans in BIOS mode: switch to Automatic first")
 	case e.closed || e.failSafe || e.maxTemp >= e.cfg.CriticalTempC-calibrateMarginC:
 		return fmt.Errorf("temperature too high to calibrate (%.0f C)", e.maxTemp)
 	}

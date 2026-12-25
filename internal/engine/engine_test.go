@@ -53,7 +53,7 @@ func TestEngineVMAssistedWithTTLFallbackAndFailSafe(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(hw0, "pwm1_enable"), []byte("2\n"), 0o644)
 
 	cfg := config.DefaultConfig()
-	cfg.Mode = config.ModeVMAssisted
+	cfg.Mode = config.ModeAuto
 	cfg.CriticalTempC = 85
 	cfg.Fans = []config.FanConfig{
 		{
@@ -88,7 +88,7 @@ func TestEngineVMAssistedWithTTLFallbackAndFailSafe(t *testing.T) {
 	t0 := time.Now()
 
 	// VM reports 80C -> fan should target 90%
-	eng.IngestTelemetry("gaming", "windows", "amd64", "v0.1.0", "", 5*time.Second, []VMSensor{{ID: "gpu_edge", TempC: 80}}, nil, t0)
+	eng.IngestTelemetry("gaming", "windows", "amd64", "v0.1.0", 5*time.Second, []VMSensor{{ID: "gpu_edge", TempC: 80}}, nil, t0)
 	eng.Step(t0)
 	if st := eng.Status(); st.Fans[0].TargetPWM != 90 {
 		t.Fatalf("expected 90%% from VM temp, got %d%%", st.Fans[0].TargetPWM)
@@ -119,7 +119,7 @@ func TestIdentifyPulseAndExpiry(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(hw0, "pwm1_enable"), []byte("2\n"), 0o644)
 
 	cfg := config.DefaultConfig()
-	cfg.Mode = config.ModeHost
+	cfg.Mode = config.ModeAuto
 	cfg.Fans = []config.FanConfig{{
 		ID: "f1", Name: "Fan 1", Driver: "nct6798", DevicePath: "hwmon0",
 		PWMChannel: 1, FanChannel: 1, MinPWM: 25, MaxPWM: 100, Enabled: true, CurveID: "flat",

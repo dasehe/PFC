@@ -19,14 +19,33 @@ import (
 type Mode string
 
 const (
-	ModeBIOS       Mode = "bios"
-	ModeHost       Mode = "host"
-	ModeVMAssisted Mode = "vm-assisted"
-	ModeManual     Mode = "manual"
+	// ModeBIOS leaves every fan to the motherboard.
+	ModeBIOS Mode = "bios"
+	// ModeAuto lets PFC drive the fans from every sensor it has, host and guests.
+	ModeAuto Mode = "auto"
 )
 
+// Sources of a curve besides "host" and "vm:<name>".
 const (
-	CurrentSchemaVersion = 1
+	// SourceGuestGPUs is the hottest GPU of any virtual machine, including
+	// machines added after the curve was made.
+	SourceGuestGPUs = "gpus"
+	SystemCurveID   = "auto-system"
+)
+
+// ParseMode also accepts the names used before 0.15.
+func ParseMode(s Mode) (Mode, bool) {
+	switch s {
+	case ModeBIOS:
+		return ModeBIOS, true
+	case ModeAuto, "host", "vm-assisted", "manual":
+		return ModeAuto, true
+	}
+	return "", false
+}
+
+const (
+	CurrentSchemaVersion = 2
 )
 
 // Config holds the full persistent configuration for pfc-server.
@@ -34,17 +53,18 @@ type Config struct {
 	SchemaVersion int                `json:"schema_version,omitempty"`
 	Server        ServerConfig       `json:"server"`
 	Mode          Mode               `json:"mode"`
-	ActiveProfile string             `json:"active_profile"`
 	CriticalTempC float64            `json:"critical_temp_c"`
 	PollIntervalS int                `json:"poll_interval_s"`
 	Fans          []FanConfig        `json:"fans"`
 	VMs           []VMConfig         `json:"vms,omitempty"`
 	GPUControls   []GPUControlConfig `json:"gpu_controls,omitempty"`
 	Curves        []CurveConfig      `json:"curves"`
-	Profiles      []ProfileConfig    `json:"profiles"`
 	UIPrefs       UIPrefs            `json:"ui_prefs,omitempty"`
 	Alerts        alerts.Settings    `json:"alerts,omitempty"`
-	Preset        string             `json:"preset,omitempty"` // last one-click preset applied
+	// Preset is the behaviour in use: quiet, balanced, performance or custom.
+	Preset string `json:"preset,omitempty"`
+	// Custom remembers the hand made assignment while a preset is in use.
+	Custom map[string]FanAssignment `json:"custom,omitempty"`
 }
 
 // VMConfig persists linked/configured VMs.
@@ -56,13 +76,17 @@ type VMConfig struct {
 	TokenHash string `json:"token_hash,omitempty"`
 }
 
-// UIPrefs stores Web UI section order, visibility, collapsed state, and sensor aliases.
+// UIPrefs stores sensor aliases and which sensors the dashboard hides.
 type UIPrefs struct {
-	SectionOrder      []string          `json:"section_order,omitempty"`
-	HiddenSections    []string          `json:"hidden_sections,omitempty"`
-	CollapsedSections []string          `json:"collapsed_sections,omitempty"`
-	HiddenSensors     []string          `json:"hidden_sensors,omitempty"`
-	SensorAliases     map[string]string `json:"sensor_aliases,omitempty"`
+	HiddenSensors []string          `json:"hidden_sensors,omitempty"`
+	SensorAliases map[string]string `json:"sensor_aliases,omitempty"`
+}
+
+// FanAssignment is how one fan is regulated.
+type FanAssignment struct {
+	Mode      string `json:"mode,omitempty"`
+	CurveID   string `json:"curve_id,omitempty"`
+	ManualPWM int    `json:"manual_pwm,omitempty"`
 }
 
 // GPUControlConfig defines fan control for a host or VM-passthrough GPU.
@@ -261,9 +285,8 @@ type FanConfig struct {
 }
 
 type SensorRef struct {
-	Source   string  `json:"source"`    // "host" or "vm:<vm_name>"
-	SensorID string  `json:"sensor_id"` // e.g. "k10temp:temp1" or "gpu_edge"
-	Weight   float64 `json:"weight,omitempty"`
+	Source   string `json:"source"`    // "host" or "vm:<vm_name>"
+	SensorID string `json:"sensor_id"` // e.g. "k10temp:temp1" or "gpu_edge"
 }
 
 type CurvePoint struct {
@@ -285,21 +308,6 @@ type CurveConfig struct {
 	ResponseS float64 `json:"response_s,omitempty"`
 }
 
-type ProfileFanSetting struct {
-	Mode      string `json:"mode,omitempty"`
-	CurveID   string `json:"curve_id,omitempty"`
-	ManualPWM int    `json:"manual_pwm,omitempty"`
-}
-
-type ProfileConfig struct {
-	ID          string                       `json:"id"`
-	Name        string                       `json:"name"`
-	Mode        Mode                         `json:"mode"`
-	FanCurves   map[string]string            `json:"fan_curves,omitempty"` // legacy fan_id -> curve_id
-	FanSettings map[string]ProfileFanSetting `json:"fan_settings,omitempty"`
-	GPUControls []GPUControlConfig           `json:"gpu_controls,omitempty"`
-}
-
 // DefaultConfig returns a safe baseline configuration.
 func DefaultConfig() *Config {
 	return &Config{
@@ -315,7 +323,6 @@ func DefaultConfig() *Config {
 			}
 		}(),
 		Mode:          ModeBIOS,
-		ActiveProfile: "balanced",
 		CriticalTempC: 85.0,
 		PollIntervalS: 1,
 		Fans:          []FanConfig{},
@@ -334,20 +341,6 @@ func DefaultConfig() *Config {
 					{TempC: 70, PWM: 65},
 					{TempC: 82, PWM: 100},
 				},
-			},
-		},
-		Profiles: []ProfileConfig{
-			{
-				ID:        "balanced",
-				Name:      "Balanced (Host)",
-				Mode:      ModeHost,
-				FanCurves: map[string]string{},
-			},
-			{
-				ID:        "gaming",
-				Name:      "Gaming (VM Assisted)",
-				Mode:      ModeVMAssisted,
-				FanCurves: map[string]string{},
 			},
 		},
 	}
@@ -386,6 +379,7 @@ func Load(path string) (*Config, error) {
 	// A hand-edited file must not be able to disable the fail-safe.
 	cfg.CriticalTempC = min(max(cfg.CriticalTempC, MinCriticalC), MaxCriticalC)
 	Sanitize(&cfg)
+	Migrate(&cfg)
 	return &cfg, nil
 }
 
