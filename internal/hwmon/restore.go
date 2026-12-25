@@ -17,6 +17,10 @@ type original struct {
 	HasEnable  bool   `json:"has_enable"`
 	Enable     int    `json:"enable"`
 	PWM        int    `json:"pwm"` // raw 0..255, -1 if unreadable
+	// Active means PFC has written since the last restore. The entry itself is
+	// kept until reboot, so a later takeover can never mistake our own manual
+	// mode for what the BIOS had.
+	Active bool `json:"active"`
 }
 
 func channelKey(driver, devPath string, ch int) string {
@@ -70,10 +74,15 @@ func (m *Manager) remember(dir, driver, devPath string, ch int) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	key := channelKey(driver, devPath, ch)
-	if _, ok := m.originals[key]; ok {
+	if o, ok := m.originals[key]; ok {
+		if !o.Active {
+			o.Active = true
+			m.originals[key] = o
+			m.persistLocked()
+		}
 		return
 	}
-	o := original{Driver: driver, DevicePath: devPath, Channel: ch, PWM: -1}
+	o := original{Driver: driver, DevicePath: devPath, Channel: ch, PWM: -1, Active: true}
 	enableFile := filepath.Join(dir, fmt.Sprintf("pwm%d_enable", ch))
 	if _, err := os.Stat(enableFile); err == nil {
 		o.HasEnable = true
@@ -108,8 +117,14 @@ func (m *Manager) HandsOffIsAutomatic(driver, devPath string, ch int) bool {
 }
 
 // RestoreBIOS gives a channel back in the mode it had before PFC took it over.
-// Channels PFC never wrote to are left untouched.
+// Channels PFC has not written to since the last restore are left untouched.
 func (m *Manager) RestoreBIOS(driver, devPath string, pwmChannel int) error {
+	return m.restore(driver, devPath, pwmChannel, false)
+}
+
+// restore with force also rewrites channels believed to be released already:
+// after a crash or a second process the belief may be stale.
+func (m *Manager) restore(driver, devPath string, pwmChannel int, force bool) error {
 	if pwmChannel <= 0 {
 		return nil
 	}
@@ -117,7 +132,7 @@ func (m *Manager) RestoreBIOS(driver, devPath string, pwmChannel int) error {
 	defer m.mu.Unlock()
 	key := channelKey(driver, devPath, pwmChannel)
 	o, ok := m.originals[key]
-	if !ok {
+	if !ok || (!o.Active && !force) {
 		return nil
 	}
 	dir, err := m.findHwmonDir(driver, devPath)
@@ -139,12 +154,13 @@ func (m *Manager) RestoreBIOS(driver, devPath string, pwmChannel int) error {
 			}
 		}
 	}
-	delete(m.originals, key)
+	o.Active = false
+	m.originals[key] = o
 	m.persistLocked()
 	return nil
 }
 
-// RestoreAll releases every channel that is still taken over.
+// RestoreAll releases every channel PFC has ever taken over since boot.
 func (m *Manager) RestoreAll() error {
 	m.mu.Lock()
 	list := make([]original, 0, len(m.originals))
@@ -154,7 +170,7 @@ func (m *Manager) RestoreAll() error {
 	m.mu.Unlock()
 	var errs []error
 	for _, o := range list {
-		errs = append(errs, m.RestoreBIOS(o.Driver, o.DevicePath, o.Channel))
+		errs = append(errs, m.restore(o.Driver, o.DevicePath, o.Channel, true))
 	}
 	return errors.Join(errs...)
 }
