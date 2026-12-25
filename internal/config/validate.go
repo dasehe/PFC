@@ -1,0 +1,116 @@
+package config
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"unicode"
+)
+
+const (
+	MinCriticalC = 40.0
+	MaxCriticalC = 110.0
+	maxNameRunes = 128
+)
+
+// ErrInvalid marks a configuration rejected by Validate.
+var ErrInvalid = errors.New("invalid configuration")
+
+// Names reach HTML, attributes and inline handlers in the Web UI, so characters
+// that could break out of any of them are swapped for harmless look-alikes.
+var nameReplacer = strings.NewReplacer("<", "\u2039", ">", "\u203a", `"`, "\u201d", "'", "\u2019", "`", "\u2019", "&", "\uff06", `\`, "\uff3c")
+
+// CleanName sanitizes a user or guest supplied label.
+func CleanName(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' {
+			return -1
+		}
+		return r
+	}, s)
+	if r := []rune(s); len(r) > maxNameRunes {
+		s = string(r[:maxNameRunes])
+	}
+	return nameReplacer.Replace(s)
+}
+
+// Sanitize cleans every free-text field of the configuration.
+func Sanitize(c *Config) {
+	clean := func(fields ...*string) {
+		for _, f := range fields {
+			*f = CleanName(*f)
+		}
+	}
+	clean(&c.ActiveProfile)
+	for i := range c.Fans {
+		f := &c.Fans[i]
+		clean(&f.ID, &f.Name, &f.Driver, &f.Mode, &f.CurveID)
+	}
+	for i := range c.VMs {
+		clean(&c.VMs[i].Name, &c.VMs[i].OS)
+	}
+	for i := range c.GPUControls {
+		g := &c.GPUControls[i]
+		clean(&g.ID, &g.Name, &g.Mode, &g.CurveID)
+	}
+	for i := range c.Curves {
+		cu := &c.Curves[i]
+		clean(&cu.ID, &cu.Name, &cu.CombineMode)
+		for j := range cu.Sources {
+			clean(&cu.Sources[j].Source, &cu.Sources[j].SensorID)
+		}
+	}
+	for i := range c.Profiles {
+		p := &c.Profiles[i]
+		clean(&p.ID, &p.Name)
+	}
+	for k, v := range c.UIPrefs.SensorAliases {
+		c.UIPrefs.SensorAliases[k] = CleanName(v)
+	}
+}
+
+// Validate rejects values that would make cooling unsafe or meaningless.
+func Validate(c *Config) error {
+	bad := func(format string, args ...any) error {
+		return fmt.Errorf("%w: %s", ErrInvalid, fmt.Sprintf(format, args...))
+	}
+	pct := func(v int) bool { return v >= 0 && v <= 100 }
+	switch c.Mode {
+	case ModeBIOS, ModeHost, ModeVMAssisted, ModeManual:
+	default:
+		return bad("unknown mode %q", c.Mode)
+	}
+	if c.CriticalTempC < MinCriticalC || c.CriticalTempC > MaxCriticalC {
+		return bad("critical_temp_c must be between %.0f and %.0f", MinCriticalC, MaxCriticalC)
+	}
+	for _, f := range c.Fans {
+		if !pct(f.MinPWM) || !pct(f.MaxPWM) || !pct(f.ManualPWM) || !pct(f.StartPWM) || !pct(f.StopPWM) {
+			return bad("fan %q: PWM values must be 0..100", f.ID)
+		}
+		if f.MaxPWM > 0 && f.MinPWM > f.MaxPWM {
+			return bad("fan %q: min_pwm is above max_pwm", f.ID)
+		}
+	}
+	for _, cu := range c.Curves {
+		if len(cu.Points) == 0 {
+			return bad("curve %q has no points", cu.ID)
+		}
+		for _, p := range cu.Points {
+			if !pct(p.PWM) || p.TempC < -40 || p.TempC > 150 {
+				return bad("curve %q: point out of range", cu.ID)
+			}
+		}
+	}
+	return nil
+}
+
+// Clone returns a deep copy, safe to read or modify without the engine lock.
+func (c *Config) Clone() Config {
+	var out Config
+	data, err := json.Marshal(c)
+	if err != nil || json.Unmarshal(data, &out) != nil {
+		return *c
+	}
+	return out
+}

@@ -1,0 +1,211 @@
+package engine
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/dasehe/pfc/internal/config"
+	"github.com/dasehe/pfc/internal/hwmon"
+	"github.com/dasehe/pfc/internal/telemetry"
+)
+
+type rig struct {
+	t    *testing.T
+	dir  string
+	base string
+}
+
+// newRig fakes a Nuvoton chip whose BIOS mode is Smart Fan IV (pwm1_enable=5).
+func newRig(t *testing.T) *rig {
+	t.Helper()
+	base := t.TempDir()
+	r := &rig{t: t, base: base, dir: filepath.Join(base, "hwmon0")}
+	if err := os.MkdirAll(r.dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for k, v := range map[string]string{"name": "nct6798", "temp1_input": "50000", "pwm1": "128", "pwm1_enable": "5", "fan1_input": "900"} {
+		r.write(k, v)
+	}
+	return r
+}
+
+func (r *rig) write(name, value string) {
+	if err := os.WriteFile(filepath.Join(r.dir, name), []byte(value), 0o644); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+func (r *rig) read(name string) string {
+	b, err := os.ReadFile(filepath.Join(r.dir, name))
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return strings.TrimSpace(string(b))
+}
+
+func (r *rig) engine(fan config.FanConfig, pwm int, sources ...string) *Engine {
+	cfg := config.DefaultConfig()
+	cfg.Mode = config.ModeHost
+	fan.ID, fan.Driver, fan.DevicePath, fan.PWMChannel, fan.Enabled, fan.CurveID = "f", "nct6798", "hwmon0", 1, true, "c"
+	cfg.Fans = []config.FanConfig{fan}
+	curve := config.CurveConfig{ID: "c", Points: []config.CurvePoint{{TempC: 30, PWM: pwm}}}
+	for _, s := range sources {
+		if s == "vm" {
+			curve.Sources = append(curve.Sources, config.SensorRef{Source: "vm:x", SensorID: "gpu_edge"})
+		} else {
+			curve.Sources = append(curve.Sources, config.SensorRef{Source: "host", SensorID: "nct6798:hwmon0:temp1"})
+		}
+	}
+	cfg.Curves = []config.CurveConfig{curve}
+	return New(cfg, filepath.Join(r.base, "config.json"), hwmon.NewManager(r.base))
+}
+
+func TestStopFloorAppliesAfterRangeScaling(t *testing.T) {
+	r := newRig(t)
+	e := r.engine(config.FanConfig{MaxPWM: 100, StopPWM: 30, EffMaxPWM: 80}, 30, "host")
+	e.Step(time.Now())
+	if got := r.read("pwm1"); got != "76" { // 30 % of 255, not 24 %
+		t.Fatalf("expected raw 76, got %s", got)
+	}
+}
+
+func TestMissingSensorReturnsToBIOS(t *testing.T) {
+	r := newRig(t)
+	e := r.engine(config.FanConfig{MaxPWM: 100}, 70, "vm")
+	e.Step(time.Now())
+	if r.read("pwm1_enable") != "5" || r.read("pwm1") != "128" {
+		t.Fatalf("fan must stay with the BIOS, enable=%s pwm=%s", r.read("pwm1_enable"), r.read("pwm1"))
+	}
+
+	// A sensor that disappears while driving the fan hands it back.
+	r2 := newRig(t)
+	e = r2.engine(config.FanConfig{MaxPWM: 100}, 70, "host")
+	e.Step(time.Now())
+	if r2.read("pwm1_enable") != "1" {
+		t.Fatal("expected manual control")
+	}
+	_ = os.Remove(filepath.Join(r2.dir, "temp1_input"))
+	e.Step(time.Now())
+	if got := r2.read("pwm1_enable"); got != "5" {
+		t.Fatalf("expected original mode 5, got %s", got)
+	}
+}
+
+func TestMissingSensorFullSpeedWhenBIOSModeIsManual(t *testing.T) {
+	r := newRig(t)
+	r.write("pwm1_enable", "1")
+	e := r.engine(config.FanConfig{MaxPWM: 100}, 40, "vm")
+	e.Step(time.Now())
+	if got := r.read("pwm1"); got != "255" {
+		t.Fatalf("expected full speed, got %s", got)
+	}
+}
+
+func TestShutdownRestoresOriginalModeAndStopsWriting(t *testing.T) {
+	r := newRig(t)
+	e := r.engine(config.FanConfig{MaxPWM: 100}, 40, "host")
+	e.Step(time.Now())
+	e.Shutdown()
+	if got := r.read("pwm1_enable"); got != "5" {
+		t.Fatalf("expected original mode 5, got %s", got)
+	}
+	e.Step(time.Now())
+	if got := r.read("pwm1_enable"); got != "5" {
+		t.Fatalf("step after shutdown took control again (%s)", got)
+	}
+}
+
+func TestRemovingFanRestoresIt(t *testing.T) {
+	r := newRig(t)
+	e := r.engine(config.FanConfig{MaxPWM: 100}, 40, "host")
+	e.Step(time.Now())
+	next := e.Config()
+	next.Fans = nil
+	if err := e.UpdateConfig(&next); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.read("pwm1_enable"); got != "5" {
+		t.Fatalf("expected original mode 5, got %s", got)
+	}
+}
+
+func TestStalledFanIsRetriedThenFullSpeed(t *testing.T) {
+	r := newRig(t)
+	r.write("fan1_input", "0")
+	e := r.engine(config.FanConfig{MaxPWM: 100, StartPWM: 60, MaxRPM: 1500}, 30, "host")
+	start := time.Now()
+	for s := 0; s <= 12; s++ {
+		e.Step(start.Add(time.Duration(s) * time.Second))
+	}
+	st := e.Status().Fans[0]
+	if r.read("pwm1") != "255" || st.LastError == "" {
+		t.Fatalf("expected full speed with a stall error, pwm=%s err=%q", r.read("pwm1"), st.LastError)
+	}
+}
+
+func TestCalibrationAbortsOnHeatAndKeepsValues(t *testing.T) {
+	r := newRig(t)
+	e := r.engine(config.FanConfig{MaxPWM: 100, StopPWM: 22, StartPWM: 33}, 40, "host")
+	e.Step(time.Now())
+	if err := e.StartCalibrate("f"); err != nil {
+		t.Fatal(err)
+	}
+	e.cfg.Curves[0].Sources = []config.SensorRef{{Source: "host", SensorID: "nct6798:hwmon0:temp1"}}
+	r.write("temp1_input", "90000")
+	e.Step(time.Now())
+	if r.read("pwm1") != "255" {
+		t.Fatalf("fail-safe must override calibration, pwm=%s", r.read("pwm1"))
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		e.mu.RLock()
+		done, cause := e.calibrate.Done, e.calibrate.Error
+		e.mu.RUnlock()
+		if done {
+			if cause == "" {
+				t.Fatal("expected an abort reason")
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("calibration did not stop")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if f := e.Config().Fans[0]; f.StopPWM != 22 || f.StartPWM != 33 {
+		t.Fatalf("aborted run overwrote the calibration: %+v", f)
+	}
+	if err := e.StartCalibrate("f"); err == nil {
+		t.Fatal("calibration must be refused while hot")
+	}
+}
+
+func TestGuestInputIsBoundedAndSanitized(t *testing.T) {
+	r := newRig(t)
+	e := r.engine(config.FanConfig{MaxPWM: 100}, 40, "host")
+	now := time.Now()
+	e.IngestTelemetry(`<img src=x onerror='a()'>`, "linux", "", "", "", 24*time.Hour,
+		[]VMSensor{{ID: "a", TempC: 5000}, {ID: "b", Label: `x"y`, TempC: 50}},
+		[]telemetry.GPUInfo{{ID: "g'0", Name: "<b>"}}, now)
+	for name, vm := range e.vms {
+		if strings.ContainsAny(name+vm.Sensors[0].Label+vm.GPUs[0].ID+vm.GPUs[0].Name, `<>"'`) {
+			t.Fatalf("markup survived: %q %+v", name, vm)
+		}
+		if len(vm.Sensors) != 1 || vm.ExpiresAt.Sub(now) > maxTelemetryTTL {
+			t.Fatalf("limits not applied: %+v", vm)
+		}
+	}
+}
+
+func TestUnsafeConfigRejected(t *testing.T) {
+	r := newRig(t)
+	e := r.engine(config.FanConfig{MaxPWM: 100}, 40, "host")
+	next := e.Config()
+	next.CriticalTempC = 500
+	if err := e.UpdateConfig(&next); err == nil {
+		t.Fatal("a fail-safe at 500 C must be rejected")
+	}
+}

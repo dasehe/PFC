@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"math"
 	"sort"
@@ -38,6 +40,9 @@ type fanRuntimeState struct {
 	lastTempC      float64
 	currentPWM     int
 	kickstartUntil time.Time
+	kickTried      bool
+	seenRPM        bool
+	stalls         int
 	hasState       bool
 }
 
@@ -56,6 +61,7 @@ type CalibrateState struct {
 	EffMinPWM  int    `json:"eff_min_pwm,omitempty"`
 	EffMaxPWM  int    `json:"eff_max_pwm,omitempty"`
 	Done       bool   `json:"done"`
+	Error      string `json:"error,omitempty"`
 }
 
 // FanStatus summarizes live state for a configured fan.
@@ -101,6 +107,17 @@ type StatusSnapshot struct {
 	UpdatedAt     time.Time              `json:"updated_at"`
 }
 
+const (
+	maxTelemetryTTL     = 60 * time.Second
+	maxVMs              = 32
+	maxVMSensors        = 64
+	maxVMGPUs           = 16
+	failSafeHysteresisC = 3.0
+	calibrateMarginC    = 5.0
+	kickDuration        = 3 * time.Second
+	maxKickAttempts     = 3
+)
+
 // Engine executes fan curves, hysteresis, ramp smoothing, and VM TTL watchdog.
 type Engine struct {
 	mu         sync.RWMutex
@@ -116,6 +133,10 @@ type Engine struct {
 	lastSnap   *hwmon.Snapshot
 	lastStatus StatusSnapshot
 	lastStep   time.Time
+	failSafe   bool
+	maxTemp    float64
+	calCancel  context.CancelCauseFunc
+	closed     bool
 }
 
 func New(cfg *config.Config, cfgPath string, hw *hwmon.Manager) *Engine {
@@ -134,6 +155,15 @@ func (e *Engine) IngestTelemetry(vmName, osName, arch, version, desiredProfile s
 	if ttl <= 0 {
 		ttl = 10 * time.Second
 	}
+	if ttl > maxTelemetryTTL {
+		ttl = maxTelemetryTTL
+	}
+	vmName = config.CleanName(vmName)
+	if vmName == "" {
+		return
+	}
+	osName, arch, version, desiredProfile = config.CleanName(osName), config.CleanName(arch), config.CleanName(version), config.CleanName(desiredProfile)
+	sensors, gpus = cleanTelemetry(sensors, gpus)
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
@@ -149,6 +179,9 @@ func (e *Engine) IngestTelemetry(vmName, osName, arch, version, desiredProfile s
 		}
 	}
 	if !found {
+		if len(e.cfg.VMs) >= maxVMs {
+			return
+		}
 		e.cfg.VMs = append(e.cfg.VMs, config.VMConfig{Name: vmName, OS: osName, Enabled: true})
 		_ = config.Save(e.cfgPath, e.cfg)
 	}
@@ -172,6 +205,7 @@ func (e *Engine) SetMode(mode config.Mode) error {
 	defer e.mu.Unlock()
 	e.cfg.Mode = mode
 	if mode == config.ModeBIOS {
+		e.cancelCalibrateLocked(errors.New("switched to BIOS mode"))
 		for _, f := range e.cfg.Fans {
 			_ = e.hw.RestoreBIOS(f.Driver, f.DevicePath, f.PWMChannel)
 		}
@@ -217,6 +251,7 @@ func (e *Engine) ActivateProfile(profileID string) error {
 
 // SaveProfile snapshots the current mode, fan settings, and GPU controls into a named profile.
 func (e *Engine) SaveProfile(id, name string) (config.ProfileConfig, error) {
+	id, name = config.CleanName(id), config.CleanName(name)
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.cfg.Mode == config.ModeBIOS {
@@ -276,8 +311,12 @@ func (e *Engine) DeleteProfile(id string) error {
 	return config.Save(e.cfgPath, e.cfg)
 }
 
-// UpdateConfig replaces the running config and persists it.
+// UpdateConfig validates, replaces the running config and persists it.
 func (e *Engine) UpdateConfig(next *config.Config) error {
+	config.Sanitize(next)
+	if err := config.Validate(next); err != nil {
+		return err
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if next.Server.AuthToken == "" {
@@ -294,9 +333,27 @@ func (e *Engine) UpdateConfig(next *config.Config) error {
 	}
 	next.Server.GuestEnabled = e.cfg.Server.GuestEnabled
 	next.Server.NoAuth = e.cfg.Server.NoAuth
+	// Give back every channel that the new config no longer drives.
+	for _, old := range e.cfg.Fans {
+		if old.Enabled && !drives(next.Fans, old) {
+			if e.calibrate != nil && e.calibrate.Active && e.calibrate.FanID == old.ID {
+				e.cancelCalibrateLocked(errors.New("fan removed or disabled"))
+			}
+			_ = e.hw.RestoreBIOS(old.Driver, old.DevicePath, old.PWMChannel)
+		}
+	}
 	e.cfg = next
 	e.fanState = map[string]*fanRuntimeState{} // reset hysteresis/ramp so edited curves take effect immediately
 	return config.Save(e.cfgPath, e.cfg)
+}
+
+func drives(fans []config.FanConfig, old config.FanConfig) bool {
+	for _, f := range fans {
+		if f.Enabled && f.Driver == old.Driver && f.DevicePath == old.DevicePath && f.PWMChannel == old.PWMChannel {
+			return true
+		}
+	}
+	return false
 }
 
 // UpdateAuthSettings safely updates ServerConfig auth fields and persists to disk.
@@ -325,6 +382,7 @@ func (e *Engine) GPUTargetsForVM(vmName string) map[string]GPUFanDirective {
 
 // UpsertVM adds or updates a VM entry in config.
 func (e *Engine) UpsertVM(vm config.VMConfig) error {
+	vm.Name, vm.OS = config.CleanName(vm.Name), config.CleanName(vm.OS)
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if !vm.Enabled {
@@ -357,6 +415,7 @@ func (e *Engine) RemoveVM(name string) error {
 
 // SetGPUControl updates or creates a GPUControlConfig and persists it.
 func (e *Engine) SetGPUControl(ctrl config.GPUControlConfig) error {
+	ctrl.ID, ctrl.Name, ctrl.Mode, ctrl.CurveID = config.CleanName(ctrl.ID), config.CleanName(ctrl.Name), config.CleanName(ctrl.Mode), config.CleanName(ctrl.CurveID)
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	found := false
@@ -376,7 +435,7 @@ func (e *Engine) SetGPUControl(ctrl config.GPUControlConfig) error {
 func (e *Engine) Config() config.Config {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
-	return *e.cfg
+	return e.cfg.Clone()
 }
 
 // ConfigPath returns the filesystem path where config.json is persisted.
@@ -388,264 +447,6 @@ func (e *Engine) Status() StatusSnapshot {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
 	return e.lastStatus
-}
-
-// StartCalibrate runs an asynchronous Start/Stop PWM calibration for a fan.
-func (e *Engine) StartCalibrate(fanID string) error {
-	e.mu.Lock()
-	var target *config.FanConfig
-	for i := range e.cfg.Fans {
-		if e.cfg.Fans[i].ID == fanID {
-			f := e.cfg.Fans[i]
-			target = &f
-			break
-		}
-	}
-	if target == nil {
-		e.mu.Unlock()
-		return fmt.Errorf("fan %q not found", fanID)
-	}
-	if e.calibrate != nil && e.calibrate.Active {
-		e.mu.Unlock()
-		return fmt.Errorf("calibration already running")
-	}
-	e.calibrate = &CalibrateState{Active: true, FanID: fanID, Phase: "spin-up", CurrentPWM: 50}
-	e.mu.Unlock()
-
-	go func(fan config.FanConfig) {
-		readRPMOnce := func() int {
-			snap, err := e.hw.Discover()
-			if err != nil {
-				return 0
-			}
-			for _, f := range snap.Fans {
-				if f.Driver == fan.Driver && f.DevicePath == fan.DevicePath && f.PWMChannel == fan.PWMChannel {
-					return f.RPM
-				}
-			}
-			return 0
-		}
-		// Multi-sample median eliminates single-reading tach glitches (e.g. nct6798 stall spikes).
-		readStableRPM := func() int {
-			a := readRPMOnce()
-			time.Sleep(450 * time.Millisecond)
-			b := readRPMOnce()
-			time.Sleep(450 * time.Millisecond)
-			c := readRPMOnce()
-			return median3(a, b, c)
-		}
-		setCal := func(phase string, pwm int, wait time.Duration) int {
-			_ = e.hw.SetPWMPercent(fan.Driver, fan.DevicePath, fan.PWMChannel, pwm)
-			e.mu.Lock()
-			if e.calibrate != nil {
-				e.calibrate.Phase = phase
-				e.calibrate.CurrentPWM = pwm
-			}
-			e.mu.Unlock()
-			time.Sleep(wait)
-			rpm := readStableRPM()
-			e.mu.Lock()
-			if e.calibrate != nil {
-				e.calibrate.CurrentRPM = rpm
-			}
-			e.mu.Unlock()
-			return rpm
-		}
-		waitStopped := func(phase string) {
-			zeros := 0
-			for w := 0; w < 8; w++ {
-				if setCal(phase, 0, 2*time.Second) == 0 {
-					zeros++
-					if zeros >= 2 {
-						return
-					}
-				} else {
-					zeros = 0
-				}
-			}
-		}
-
-		// 1. Spin up to 60% to stabilize fan
-		setCal("spin-up", 60, 4*time.Second)
-
-		// 2. Coarse sweep down (50% -> 0% in 5% steps, 4.5s settle)
-		coarseStall := 0
-		for p := 50; p >= 0; p -= 5 {
-			if setCal("finding-stop-coarse", p, 4500*time.Millisecond) == 0 {
-				coarseStall = p
-				break
-			}
-		}
-
-		// 3. Fine 1% sweep down around coarseStall
-		stopPWM := coarseStall + 5
-		if stopPWM > 100 {
-			stopPWM = 100
-		}
-		setCal("re-spin", 60, 4*time.Second)
-		hi := coarseStall + 7
-		if hi > 60 {
-			hi = 60
-		}
-		lo := coarseStall - 2
-		if lo < 0 {
-			lo = 0
-		}
-		for p := hi; p >= lo; p-- {
-			if setCal("finding-stop-fine", p, 5*time.Second) == 0 {
-				stopPWM = p + 1
-				break
-			}
-		}
-
-		// 4. Verify stopPWM with sustained hold (bump +1% if it stalls, up to +5%)
-		minRPM := 0
-		for attempt := 0; attempt <= 5 && stopPWM <= 100; attempt++ {
-			r1 := setCal("verify-stop", stopPWM, 4*time.Second)
-			r2 := setCal("verify-stop", stopPWM, 4*time.Second)
-			if r1 > 0 && r2 > 0 {
-				minRPM = r2
-				break
-			}
-			stopPWM++
-		}
-
-		// 5. Full stop -> coarse sweep up (5% steps) to find coarseStart
-		waitStopped("stopping")
-		neverStops := readStableRPM() > 0 // e.g. nouveau GPUs with a hardware min RPM floor
-		effMinPWM := 0
-		coarseStart := 100
-		startRPM := 0
-		startPWM := stopPWM
-		if neverStops {
-			// Fan never reaches 0 RPM; use verified minimum floor PWM as EffMinPWM.
-			effMinPWM = stopPWM
-			startPWM = stopPWM
-			startRPM = minRPM
-		} else {
-			for p := 10; p <= 100; p += 5 {
-				if setCal("finding-start-coarse", p, 4500*time.Millisecond) > 0 {
-					coarseStart = p
-					break
-				}
-			}
-
-			// 6. Full stop -> fine 1% sweep up around coarseStart
-			waitStopped("stopping-fine")
-			sLo := coarseStart - 6
-			if sLo < 1 {
-				sLo = 1
-			}
-			sHi := coarseStart + 1
-			if sHi > 100 {
-				sHi = 100
-			}
-			startPWM = coarseStart
-			for p := sLo; p <= sHi; p++ {
-				if setCal("finding-start-fine", p, 5*time.Second) > 0 {
-					startPWM = p
-					break
-				}
-			}
-
-			// 7. Verify cold-start reliability at startPWM (bump +1% if it fails, up to +5%)
-			for attempt := 0; attempt <= 5 && startPWM <= 100; attempt++ {
-				waitStopped("verify-start-stop")
-				r1 := setCal("verify-start", startPWM, 5*time.Second)
-				r2 := setCal("verify-start", startPWM, 2*time.Second)
-				if r1 > 0 && r2 > 0 {
-					startRPM = r2
-					break
-				}
-				startPWM++
-			}
-		}
-
-		// Ensure StartPWM >= StopPWM (physical sanity guard)
-		if startPWM < stopPWM {
-			startPWM = stopPWM
-		}
-
-		// 8. Coarse sweep 20% -> 100% in 10% steps to find true MaxRPM and coarse EffMaxPWM plateau
-		samples := make([]pwmSample, 0, 9)
-		for p := 20; p <= 100; p += 10 {
-			samples = append(samples, pwmSample{pwm: p, rpm: setCal("measuring-max-coarse", p, 3500*time.Millisecond)})
-		}
-		coarseEffMax, maxRPM := detectEffMax(samples)
-
-		// 9. Fine 1% sweep around coarseEffMax to pinpoint exact EffMaxPWM plateau
-		fineLo := coarseEffMax - 12
-		if fineLo < stopPWM {
-			fineLo = stopPWM
-		}
-		if fineLo < 5 {
-			fineLo = 5
-		}
-		fineHi := coarseEffMax + 4
-		if fineHi > 100 {
-			fineHi = 100
-		}
-		fineSamples := make([]pwmSample, 0, fineHi-fineLo+1)
-		for p := fineLo; p <= fineHi; p++ {
-			fineSamples = append(fineSamples, pwmSample{pwm: p, rpm: setCal("measuring-max-fine", p, 3500*time.Millisecond)})
-		}
-		effMaxPWM, fineMaxRPM := detectEffMax(fineSamples)
-		if fineMaxRPM > maxRPM {
-			maxRPM = fineMaxRPM
-		}
-
-		// 10. On fans that never stop (e.g. nouveau GPUs), do a fine 1% sweep upward from 0%
-		// to find the exact EffMinPWM where RPM actually starts climbing above the hardware floor.
-		if neverStops {
-			floorRPM := setCal("measuring-min-fine", 0, 4*time.Second)
-			if floorRPM > 0 {
-				minRPM = floorRPM
-			}
-			effMinPWM = 0
-			for p := 1; p <= effMaxPWM && p <= 50; p++ {
-				rpm := setCal("measuring-min-fine", p, 3500*time.Millisecond)
-				if rpm > floorRPM+60 {
-					effMinPWM = p - 1
-					if effMinPWM < 0 {
-						effMinPWM = 0
-					}
-					break
-				}
-			}
-			stopPWM = effMinPWM
-			startPWM = effMinPWM
-			startRPM = minRPM
-		}
-
-		e.mu.Lock()
-		for i := range e.cfg.Fans {
-			if e.cfg.Fans[i].ID == fan.ID {
-				e.cfg.Fans[i].StopPWM = stopPWM
-				e.cfg.Fans[i].StartPWM = startPWM
-				e.cfg.Fans[i].EffMinPWM = effMinPWM
-				e.cfg.Fans[i].EffMaxPWM = effMaxPWM
-				e.cfg.Fans[i].MinRPM = minRPM
-				e.cfg.Fans[i].MaxRPM = maxRPM
-				break
-			}
-		}
-		_ = config.Save(e.cfgPath, e.cfg)
-		if e.calibrate != nil {
-			e.calibrate.StopPWM = stopPWM
-			e.calibrate.StartPWM = startPWM
-			e.calibrate.MinRPM = minRPM
-			e.calibrate.StartRPM = startRPM
-			e.calibrate.MaxRPM = maxRPM
-			e.calibrate.EffMinPWM = effMinPWM
-			e.calibrate.EffMaxPWM = effMaxPWM
-			e.calibrate.Phase = "done"
-			e.calibrate.Active = false
-			e.calibrate.Done = true
-		}
-		e.mu.Unlock()
-	}(*target)
-
-	return nil
 }
 
 type pwmSample struct{ pwm, rpm int }
@@ -711,6 +512,9 @@ func (e *Engine) StartIdentify(driver, devPath string, pwmChannel, testPWM int, 
 	if duration <= 0 {
 		duration = 10 * time.Second
 	}
+	if duration > time.Minute {
+		duration = time.Minute
+	}
 	if testPWM < 0 {
 		testPWM = 0
 	}
@@ -718,6 +522,10 @@ func (e *Engine) StartIdentify(driver, devPath string, pwmChannel, testPWM int, 
 		testPWM = 100
 	}
 	e.mu.Lock()
+	if e.closed || (e.calibrate != nil && e.calibrate.Active) {
+		e.mu.Unlock()
+		return
+	}
 	baseRPM := 0
 	if e.lastSnap != nil {
 		for _, f := range e.lastSnap.Fans {
@@ -767,6 +575,9 @@ func (e *Engine) Step(now time.Time) {
 	snap, err := e.hw.Discover()
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if e.closed {
+		return
+	}
 
 	dt := 1.0
 	if !e.lastStep.IsZero() {
@@ -779,8 +590,8 @@ func (e *Engine) Step(now time.Time) {
 
 	if err == nil {
 		e.lastSnap = snap
-	} else if e.lastSnap == nil {
-		e.lastSnap = &hwmon.Snapshot{}
+	} else {
+		e.lastSnap = &hwmon.Snapshot{} // never regulate on stale temperatures
 	}
 
 	// Prune expired VM telemetry.
@@ -829,7 +640,13 @@ func (e *Engine) Step(now time.Time) {
 		}
 	}
 
-	failSafe := maxTemp >= e.cfg.CriticalTempC
+	// Leaving the fail-safe needs a margin so it does not flap around the threshold.
+	failSafe := maxTemp >= e.cfg.CriticalTempC || (e.failSafe && maxTemp > e.cfg.CriticalTempC-failSafeHysteresisC)
+	e.failSafe = failSafe
+	e.maxTemp = maxTemp
+	if maxTemp >= e.cfg.CriticalTempC-calibrateMarginC {
+		e.cancelCalibrateLocked(errors.New("temperature too high"))
+	}
 
 	if e.identify != nil && (!now.Before(e.identify.ExpiresAt) || failSafe) {
 		prev := e.identify
@@ -860,7 +677,7 @@ func (e *Engine) Step(now time.Time) {
 			continue
 		}
 
-		if e.calibrate != nil && e.calibrate.Active && e.calibrate.FanID == fan.ID {
+		if e.calibrate != nil && e.calibrate.Active && e.calibrate.FanID == fan.ID && !failSafe {
 			fs.TargetPWM = e.calibrate.CurrentPWM
 			statuses = append(statuses, fs)
 			continue
@@ -876,7 +693,7 @@ func (e *Engine) Step(now time.Time) {
 			} else {
 				targetPWM := fan.MinPWM
 				fs.TargetPWM = targetPWM
-				if err := e.hw.SetPWMPercent(fan.Driver, fan.DevicePath, fan.PWMChannel, targetPWM); err != nil {
+				if err := e.hw.SetPWMPercent(fan.Driver, fan.DevicePath, fan.PWMChannel, hardwarePWM(fan, targetPWM)); err != nil {
 					fs.LastError = err.Error()
 				}
 			}
@@ -894,60 +711,46 @@ func (e *Engine) Step(now time.Time) {
 		}
 
 		targetPWM := fan.MinPWM
-		if failSafe {
+		curve, hasCurve := curvesByID[fan.CurveID]
+		tempC, hasTemp := 0.0, false
+		if hasCurve {
+			tempC, hasTemp = resolveCurveTemp(curve, hostTemps, activeVMs, e.cfg.Mode == config.ModeVMAssisted)
+		}
+		if hasTemp {
+			tc := tempC
+			fs.SourceTempC = &tc
+		}
+		switch {
+		case failSafe:
 			targetPWM = 100
 			mt := maxTemp
 			fs.SourceTempC = &mt
 			fs.SourceLabel = "FAIL-SAFE"
-		} else if e.cfg.Mode == config.ModeManual || fan.Mode == "manual" {
+		case e.cfg.Mode == config.ModeManual || fan.Mode == "manual":
 			targetPWM = clampPWM(fan.ManualPWM, fan.MinPWM, fan.MaxPWM)
 			fs.SourceLabel = "Manual"
-			if curve, ok := curvesByID[fan.CurveID]; ok {
-				if tempC, hasTemp := resolveCurveTemp(curve, hostTemps, activeVMs, e.cfg.Mode == config.ModeVMAssisted); hasTemp {
-					tc := tempC
-					fs.SourceTempC = &tc
+		case hasTemp:
+			fs.SourceLabel = curve.Name
+			targetPWM = clampPWM(evalCurveWithSmoothing(curve, tempC, e.stateFor(fan.ID), dt), fan.MinPWM, fan.MaxPWM)
+		default:
+			// No curve or no live sensor: never guess a low speed.
+			delete(e.fanState, fan.ID)
+			if e.hw.HandsOffIsAutomatic(fan.Driver, fan.DevicePath, fan.PWMChannel) {
+				fs.SourceLabel = "No live sensor: BIOS"
+				if err := e.hw.RestoreBIOS(fan.Driver, fan.DevicePath, fan.PWMChannel); err != nil {
+					fs.LastError = err.Error()
 				}
+				statuses = append(statuses, fs)
+				continue
 			}
-		} else if curve, ok := curvesByID[fan.CurveID]; ok {
-			tempC, hasTemp := resolveCurveTemp(curve, hostTemps, activeVMs, e.cfg.Mode == config.ModeVMAssisted)
-			if hasTemp {
-				tc := tempC
-				fs.SourceTempC = &tc
-				fs.SourceLabel = curve.Name
-				st := e.fanState[fan.ID]
-				if st == nil {
-					st = &fanRuntimeState{}
-					e.fanState[fan.ID] = st
-				}
-				targetPWM = evalCurveWithSmoothing(curve, tempC, st, dt)
-				if fan.StopPWM > 0 && targetPWM > 0 && targetPWM < fan.StopPWM {
-					targetPWM = fan.StopPWM
-				}
-				targetPWM = clampPWM(targetPWM, fan.MinPWM, fan.MaxPWM)
-			}
-		}
-
-		// Kickstart from 0 RPM if StartPWM is configured.
-		if !failSafe && targetPWM > 0 && fan.StartPWM > targetPWM {
-			st := e.fanState[fan.ID]
-			if st == nil {
-				st = &fanRuntimeState{}
-				e.fanState[fan.ID] = st
-			}
-			if fs.RPM == 0 && st.kickstartUntil.IsZero() {
-				st.kickstartUntil = now.Add(2 * time.Second)
-			}
-			if now.Before(st.kickstartUntil) {
-				targetPWM = fan.StartPWM
-			} else if fs.RPM > 0 {
-				st.kickstartUntil = time.Time{}
-			}
+			targetPWM = 100
+			fs.SourceLabel = "No live sensor: full speed"
 		}
 
 		fs.TargetPWM = targetPWM
 		hwPWM := targetPWM
-		if !failSafe && (fan.EffMinPWM > 0 || (fan.EffMaxPWM > 0 && fan.EffMaxPWM < 100)) {
-			hwPWM = scaleEffectivePWM(targetPWM, fan.EffMinPWM, fan.EffMaxPWM)
+		if !failSafe {
+			hwPWM = e.spinGuard(fan, hardwarePWM(fan, targetPWM), &fs, now)
 		}
 		if err := e.hw.SetPWMPercent(fan.Driver, fan.DevicePath, fan.PWMChannel, hwPWM); err != nil {
 			fs.LastError = err.Error()
@@ -1012,15 +815,105 @@ func (e *Engine) Step(now time.Time) {
 	}
 }
 
-// Shutdown restores BIOS control on all configured fans.
+// SeedDefaultCurve points the factory curve at the CPU sensor while it has no
+// source, so a freshly added fan is regulated instead of staying on BIOS.
+func (e *Engine) SeedDefaultCurve() {
+	snap, err := e.hw.Discover()
+	if err != nil {
+		return
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for i := range e.cfg.Curves {
+		c := &e.cfg.Curves[i]
+		if c.ID != "default-quiet" || len(c.Sources) > 0 {
+			continue
+		}
+		for _, t := range snap.Temps {
+			if t.Driver == "k10temp" || t.Driver == "coretemp" || t.Driver == "zenpower" {
+				c.Sources = []config.SensorRef{{Source: "host", SensorID: t.ID}}
+				_ = config.Save(e.cfgPath, e.cfg)
+				return
+			}
+		}
+	}
+}
+
+// Shutdown stops all writers and gives every channel back.
 func (e *Engine) Shutdown() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	for _, f := range e.cfg.Fans {
-		if f.Enabled {
-			_ = e.hw.RestoreBIOS(f.Driver, f.DevicePath, f.PWMChannel)
+	e.closed = true
+	e.cancelCalibrateLocked(errors.New("server stopping"))
+	_ = e.hw.RestoreAll()
+}
+
+func (e *Engine) stateFor(id string) *fanRuntimeState {
+	st := e.fanState[id]
+	if st == nil {
+		st = &fanRuntimeState{}
+		e.fanState[id] = st
+	}
+	return st
+}
+
+// hardwarePWM converts a logical 0..100 target into the duty to write. The
+// calibrated stop floor is a raw duty, so it applies after range scaling.
+func hardwarePWM(fan config.FanConfig, logical int) int {
+	raw := logical
+	if fan.EffMinPWM > 0 || (fan.EffMaxPWM > 0 && fan.EffMaxPWM < 100) {
+		raw = scaleEffectivePWM(logical, fan.EffMinPWM, fan.EffMaxPWM)
+	}
+	if logical > 0 && raw < fan.StopPWM {
+		raw = fan.StopPWM
+	}
+	return raw
+}
+
+// spinGuard kick-starts a stopped fan and keeps retrying while the tachometer
+// reads zero, ending at full speed with an error if it never turns.
+func (e *Engine) spinGuard(fan config.FanConfig, raw int, fs *FanStatus, now time.Time) int {
+	st := e.stateFor(fan.ID)
+	if raw <= 0 {
+		st.kickstartUntil, st.kickTried, st.stalls = time.Time{}, false, 0
+		return raw
+	}
+	hasTach := st.seenRPM || fan.MaxRPM > 0
+	if fs.RPM > 0 {
+		st.seenRPM, st.stalls, st.kickTried = true, 0, false
+		if !now.Before(st.kickstartUntil) {
+			st.kickstartUntil = time.Time{}
 		}
 	}
+	kick := fan.StartPWM
+	if st.stalls > 1 {
+		kick = 100
+	}
+	if now.Before(st.kickstartUntil) {
+		return max(raw, kick)
+	}
+	if fs.RPM > 0 {
+		return raw
+	}
+	if !hasTach {
+		// Without a tachometer to confirm it, a single kick is all we can do.
+		if !st.kickTried && fan.StartPWM > raw {
+			st.kickTried = true
+			st.kickstartUntil = now.Add(kickDuration)
+			return fan.StartPWM
+		}
+		return raw
+	}
+	if st.stalls >= maxKickAttempts {
+		fs.LastError = "fan stalled: 0 RPM after repeated kick-starts"
+		return 100
+	}
+	st.stalls++
+	st.kickstartUntil = now.Add(kickDuration)
+	if st.stalls > 1 {
+		return 100
+	}
+	return max(raw, fan.StartPWM)
 }
 
 func resolveCurveTemp(curve config.CurveConfig, hostTemps map[string]float64, vms map[string]VMTelemetry, allowVM bool) (float64, bool) {
@@ -1143,4 +1036,28 @@ func clampPWM(v, minV, maxV int) int {
 		return maxV
 	}
 	return v
+}
+
+// cleanTelemetry bounds and sanitizes what a guest sent: it is untrusted input
+// that ends up in the Web UI and in fan decisions.
+func cleanTelemetry(sensors []VMSensor, gpus []telemetry.GPUInfo) ([]VMSensor, []telemetry.GPUInfo) {
+	out := make([]VMSensor, 0, min(len(sensors), maxVMSensors))
+	for _, s := range sensors {
+		if len(out) == maxVMSensors {
+			break
+		}
+		if !(s.TempC >= -40 && s.TempC <= 150) {
+			continue
+		}
+		s.ID, s.Label = config.CleanName(s.ID), config.CleanName(s.Label)
+		out = append(out, s)
+	}
+	if len(gpus) > maxVMGPUs {
+		gpus = gpus[:maxVMGPUs]
+	}
+	cp := append([]telemetry.GPUInfo(nil), gpus...)
+	for i := range cp {
+		cp[i].ID, cp[i].Name, cp[i].Vendor = config.CleanName(cp[i].ID), config.CleanName(cp[i].Name), config.CleanName(cp[i].Vendor)
+	}
+	return out, cp
 }

@@ -122,7 +122,12 @@ func TestIdentifyPulseAndExpiry(t *testing.T) {
 	cfg.Mode = config.ModeHost
 	cfg.Fans = []config.FanConfig{{
 		ID: "f1", Name: "Fan 1", Driver: "nct6798", DevicePath: "hwmon0",
-		PWMChannel: 1, FanChannel: 1, MinPWM: 25, MaxPWM: 100, Enabled: true,
+		PWMChannel: 1, FanChannel: 1, MinPWM: 25, MaxPWM: 100, Enabled: true, CurveID: "flat",
+	}}
+	cfg.Curves = []config.CurveConfig{{
+		ID:      "flat",
+		Sources: []config.SensorRef{{Source: "host", SensorID: "nct6798:hwmon0:temp1"}},
+		Points:  []config.CurvePoint{{TempC: 40, PWM: 25}},
 	}}
 	eng := New(cfg, filepath.Join(tmp, "config.json"), hwmon.NewManager(tmp))
 	t0 := time.Now()

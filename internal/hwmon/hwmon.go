@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 const DefaultBaseDir = "/sys/class/hwmon"
@@ -45,13 +46,17 @@ type Snapshot struct {
 // Manager discovers and controls hwmon devices on Linux.
 type Manager struct {
 	baseDir string
+
+	mu        sync.Mutex
+	statePath string
+	originals map[string]original // channels currently taken over by PFC
 }
 
 func NewManager(baseDir string) *Manager {
 	if baseDir == "" {
 		baseDir = DefaultBaseDir
 	}
-	return &Manager{baseDir: baseDir}
+	return &Manager{baseDir: baseDir, originals: map[string]original{}}
 }
 
 // Discover scans baseDir for all temperature sensors and PWM/fan channels.
@@ -151,6 +156,7 @@ func (m *Manager) SetPWMPercent(driver, devPath string, pwmChannel, percent int)
 		percent = 100
 	}
 	rawPWM := (percent * 255) / 100
+	m.remember(dir, driver, devPath, pwmChannel)
 
 	enableFile := filepath.Join(dir, fmt.Sprintf("pwm%d_enable", pwmChannel))
 	if _, err := os.Stat(enableFile); err == nil {
@@ -166,22 +172,6 @@ func (m *Manager) SetPWMPercent(driver, devPath string, pwmChannel, percent int)
 		return fmt.Errorf("write pwm%d=%d: %w", pwmChannel, rawPWM, err)
 	}
 	return nil
-}
-
-// RestoreBIOS sets pwmN_enable back to 2 (automatic BIOS control).
-func (m *Manager) RestoreBIOS(driver, devPath string, pwmChannel int) error {
-	if pwmChannel <= 0 {
-		return nil
-	}
-	dir, err := m.findHwmonDir(driver, devPath)
-	if err != nil {
-		return err
-	}
-	enableFile := filepath.Join(dir, fmt.Sprintf("pwm%d_enable", pwmChannel))
-	if _, err := os.Stat(enableFile); err != nil {
-		return nil
-	}
-	return os.WriteFile(enableFile, []byte("2"), 0o644)
 }
 
 func (m *Manager) findHwmonDir(driver, devPath string) (string, error) {

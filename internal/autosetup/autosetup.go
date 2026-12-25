@@ -71,7 +71,24 @@ func Diagnose(hw *hwmon.Manager) DiagnosisReport {
 		}
 	}
 
-	return BuildDiagnosis(runtime.GOOS, vendor, board, kernel, tempCount, pwmCount, hasCommand("sensors-detect"))
+	rep := BuildDiagnosis(runtime.GOOS, vendor, board, kernel, tempCount, pwmCount, hasCommand("sensors-detect"))
+	if c := Conflicts(); len(c) > 0 {
+		rep.Summary = fmt.Sprintf("WARNING: %s is also controlling fans, disable it (systemctl disable --now %s). %s",
+			strings.Join(c, ", "), strings.Join(c, " "), rep.Summary)
+	}
+	return rep
+}
+
+// Conflicts lists other fan control services running on this host. PFC is
+// self-contained, and two controllers writing the same PWM fight each other.
+func Conflicts() []string {
+	var found []string
+	for _, unit := range []string{"coolercontrold", "fancontrol", "fan2go", "thinkfan"} {
+		if exec.Command("systemctl", "is-active", "--quiet", unit).Run() == nil {
+			found = append(found, unit)
+		}
+	}
+	return found
 }
 
 // BuildDiagnosis builds a DiagnosisReport from observed facts (easy to unit test).
@@ -215,11 +232,10 @@ else
   HDR="pve-headers"
 fi
 apt-get install -y -qq dkms git build-essential "${HDR}"
-rm -rf /tmp/pfc-it87
-git clone --depth 1 https://github.com/frankcrawford/it87.git /tmp/pfc-it87
-cd /tmp/pfc-it87
-make dkms
-rm -rf /tmp/pfc-it87
+SRC="$(mktemp -d)"
+trap 'rm -rf "$SRC"' EXIT
+git clone --depth 1 https://github.com/frankcrawford/it87.git "$SRC"
+make -C "$SRC" dkms
 modprobe it87 || modprobe it87 ignore_resource_conflict=1 || true
 echo it87 > /etc/modules-load.d/pfc-it87.conf
 echo "it87-dkms installed and loaded."`

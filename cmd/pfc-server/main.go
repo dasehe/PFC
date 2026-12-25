@@ -4,6 +4,7 @@ import (
 	"context"
 	"flag"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/dasehe/pfc/internal/api"
+	"github.com/dasehe/pfc/internal/autosetup"
 	"github.com/dasehe/pfc/internal/config"
 	"github.com/dasehe/pfc/internal/engine"
 	"github.com/dasehe/pfc/internal/hwmon"
@@ -24,7 +26,20 @@ func main() {
 	cfgPath := flag.String("config", "/etc/pfc/config.json", "Path to PFC JSON configuration")
 	hwmonDir := flag.String("hwmon", hwmon.DefaultBaseDir, "Path to sysfs hwmon directory")
 	listenOverride := flag.String("listen", "", "Optional listen address override")
+	statePath := flag.String("state", "/run/pfc/pwm_original.json", "Where the original fan modes are remembered until reboot")
+	restore := flag.Bool("restore", false, "Give fans back to their original mode and exit (used by systemd after a crash)")
 	flag.Parse()
+
+	hw := hwmon.NewManager(*hwmonDir)
+	if err := hw.SetStatePath(*statePath); err != nil {
+		log.Printf("warning: cannot read %s: %v", *statePath, err)
+	}
+	if *restore {
+		if err := hw.RestoreAll(); err != nil {
+			log.Fatalf("restore fans: %v", err)
+		}
+		return
+	}
 
 	cfg, err := config.Load(*cfgPath)
 	if err != nil {
@@ -34,8 +49,11 @@ func main() {
 		cfg.Server.ListenAddr = *listenOverride
 	}
 
-	hw := hwmon.NewManager(*hwmonDir)
+	for _, name := range autosetup.Conflicts() {
+		log.Printf("warning: %s is active and may fight PFC for the fans; disable it", name)
+	}
 	eng := engine.New(cfg, *cfgPath, hw)
+	eng.SeedDefaultCurve()
 	eng.Step(time.Now())
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -50,7 +68,7 @@ func main() {
 	}
 
 	go func() {
-		ticker := time.NewTicker(time.Duration(cfg.PollIntervalS) * time.Second)
+		ticker := time.NewTicker(time.Duration(min(max(cfg.PollIntervalS, 1), 10)) * time.Second)
 		defer ticker.Stop()
 		for {
 			select {
@@ -58,6 +76,7 @@ func main() {
 				return
 			case now := <-ticker.C:
 				eng.Step(now)
+				sdNotify("WATCHDOG=1")
 			}
 		}
 	}()
@@ -75,4 +94,18 @@ func main() {
 	defer cancel()
 	_ = httpSrv.Shutdown(shutCtx)
 	eng.Shutdown()
+}
+
+// sdNotify sends a state message to systemd when the unit asks for it.
+func sdNotify(state string) {
+	addr := os.Getenv("NOTIFY_SOCKET")
+	if addr == "" {
+		return
+	}
+	conn, err := net.Dial("unixgram", addr)
+	if err != nil {
+		return
+	}
+	defer conn.Close()
+	_, _ = conn.Write([]byte(state))
 }
