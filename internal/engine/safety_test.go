@@ -256,3 +256,43 @@ func TestGuestGPUOnlyDrivenInVMMode(t *testing.T) {
 		t.Fatal("VM+Host mode must drive the guest GPU")
 	}
 }
+
+func TestResponseTimeSmoothsSpikesButNotTheFailSafe(t *testing.T) {
+	r := newRig(t)
+	e := r.engine(config.FanConfig{MaxPWM: 100}, 30, "host")
+	e.cfg.Curves[0].Points = []config.CurvePoint{{TempC: 40, PWM: 20}, {TempC: 80, PWM: 100}}
+	e.cfg.Curves[0].ResponseS = 10
+	t0 := time.Now()
+	e.Step(t0)
+	calm := e.Status().Fans[0].TargetPWM
+	r.write("temp1_input", "70000")
+	e.Step(t0.Add(time.Second))
+	if got := e.Status().Fans[0].TargetPWM; got > calm+10 {
+		t.Fatalf("a one second spike moved the fan %d -> %d", calm, got)
+	}
+	r.write("temp1_input", "95000")
+	e.Step(t0.Add(2 * time.Second))
+	if e.Status().Fans[0].TargetPWM != 100 {
+		t.Fatal("the fail-safe must not wait for the average")
+	}
+}
+
+func TestPresetsRewriteAutomaticCurves(t *testing.T) {
+	r := newRig(t)
+	r.write("temp1_input", "62000")
+	e := r.engine(config.FanConfig{MaxPWM: 100}, 40, "host")
+	targets := map[string]int{}
+	for _, name := range []string{"quiet", "balanced", "performance"} {
+		if err := e.ApplyPreset(name); err != nil {
+			t.Fatal(err)
+		}
+		e.Step(time.Now())
+		targets[name] = e.Status().Fans[0].TargetPWM
+	}
+	if !(targets["quiet"] < targets["balanced"] && targets["balanced"] < targets["performance"]) {
+		t.Fatalf("%v", targets)
+	}
+	if e.ApplyPreset("turbo") == nil {
+		t.Fatal("unknown preset accepted")
+	}
+}

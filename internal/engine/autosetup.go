@@ -266,7 +266,7 @@ func (e *Engine) defaultCurves(added []string) (created int) {
 			return
 		}
 		e.cfg.Curves = append(e.cfg.Curves, config.CurveConfig{ID: id, Name: name, CombineMode: "max", Sources: sources,
-			HysteresisC: 3, RampUpPctPerS: 10, RampDnPctPerS: 3, Points: points})
+			HysteresisC: 3, RampUpPctPerS: 10, RampDnPctPerS: 3, ResponseS: presets["balanced"].responseS, Points: points})
 		created++
 	}
 	var host []config.SensorRef
