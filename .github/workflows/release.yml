@@ -31,7 +31,11 @@ jobs:
           GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.Version=${VERSION}" -o dist/pfc-agent-linux-amd64 ./cmd/pfc-agent
           GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.Version=${VERSION}" -o dist/pfc-agent-linux-arm64 ./cmd/pfc-agent
           GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -H=windowsgui -X main.Version=${VERSION}" -o dist/pfc-agent-windows-amd64.exe ./cmd/pfc-agent
+          cp scripts/install-server.sh scripts/install-agent.sh scripts/install-agent.ps1 dist/
+          # Installers default to the release they ship in.
+          sed -i "s|releases/latest/download|releases/download/${VERSION}|" dist/install-*
           (cd dist && sha256sum * > checksums.txt)
+          awk -v v="## ${VERSION#v}" '$0 ~ "^## " {on = index($0, v) == 1} on' CHANGELOG.md > notes.md
       - name: Determine release channel
         if: startsWith(github.ref, 'refs/tags/')
         id: rel
@@ -47,4 +51,5 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: dist/*
+          body_path: notes.md
           prerelease: ${{ steps.rel.outputs.prerelease == 'true' }}

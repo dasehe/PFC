@@ -102,15 +102,15 @@ A killed Windows agent releases the GPU fan when it starts again. A GPU at 88 °
 
 - **Stable release** (default):
   ```bash
-  curl -fsSL https://raw.githubusercontent.com/dasehe/PFC/main/scripts/install-server.sh | bash
+  curl -fsSL https://github.com/dasehe/PFC/releases/latest/download/install-server.sh | bash
   ```
 - **Dev pre-release**:
   ```bash
-  curl -fsSL https://raw.githubusercontent.com/dasehe/PFC/main/scripts/install-server.sh | bash -s -- --channel dev
+  curl -fsSL https://github.com/dasehe/PFC/releases/latest/download/install-server.sh | bash -s -- --channel dev
   ```
 - **Uninstall** (preserves `/etc/pfc`):
   ```bash
-  curl -fsSL https://raw.githubusercontent.com/dasehe/PFC/main/scripts/install-server.sh | bash -s -- --uninstall
+  curl -fsSL https://github.com/dasehe/PFC/releases/latest/download/install-server.sh | bash -s -- --uninstall
   ```
 
 After installation, open `http://<PROXMOX_IP>:9876` and sign in with **`admin` / `admin`**. Change the default password from the user button in the top bar.
@@ -123,12 +123,12 @@ Manual commands:
 
 - **Linux VM**:
   ```bash
-  curl -fsSL https://raw.githubusercontent.com/dasehe/PFC/main/scripts/install-agent.sh | bash -s -- \
+  curl -fsSL https://github.com/dasehe/PFC/releases/latest/download/install-agent.sh | bash -s -- \
     --server http://<PROXMOX_IP>:9876 --vm <VM_NAME> [--token <TOKEN>] [--channel stable|dev]
   ```
 - **Windows VM (PowerShell as Administrator)**:
   ```powershell
-  irm https://raw.githubusercontent.com/dasehe/PFC/main/scripts/install-agent.ps1 -OutFile $env:TEMP\pfc-install.ps1
+  irm https://github.com/dasehe/PFC/releases/latest/download/install-agent.ps1 -OutFile $env:TEMP\pfc-install.ps1
   & $env:TEMP\pfc-install.ps1 -ServerUrl "http://<PROXMOX_IP>:9876" -VmName "<VM_NAME>" -Token "<TOKEN>"
   ```
   Pass `-NoAuth` instead of `-Token` if agent tokens are disabled on the server.
@@ -148,6 +148,13 @@ curl -fsSL .../install-agent.sh  | bash -s -- --uninstall  # Linux guest
 All installers accept a local mirror of a release (`--base-url` / `-BaseUrl`) holding the binaries and `checksums.txt`.
 
 ---
+
+## Notifications, history and integration
+
+- **Config -> Notifications**: ntfy or webhook warnings for stopped fans or pumps, emergency cooling, missing sensors and silent VMs.
+- **History**: temperatures and fan speeds for the last hour up to seven days.
+- **Other panels**: [integration API](docs/INTEGRATION.md) with read only tokens and an embeddable view.
+- The token agents use only sends telemetry. Scripts need an API token.
 
 ## Documentation
 

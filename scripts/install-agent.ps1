@@ -7,6 +7,7 @@ param(
     [string]$VmName = $env:COMPUTERNAME,
     [switch]$NoAuth,
     [string]$BaseUrl = "",
+    [string]$Fingerprint = "",
     [switch]$Uninstall
 )
 
@@ -61,6 +62,7 @@ $Cfg = @{
     server_url = $ServerUrl
     auth_token = $Token
     vm_name = $VmName
+    server_fingerprint = $Fingerprint
     interval_s = 3
     ttl_seconds = 10
     enabled = $true
