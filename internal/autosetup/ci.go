@@ -6,6 +6,9 @@ package autosetup
 func CIBuildScript() string {
 	return distroScript + `
 set -e
+# Rolling mirrors fail now and then while they are being published.
+eval "$(declare -f pkg_install | sed '1s/pkg_install/pkg_install_once/')"
+pkg_install() { pkg_install_once "$@" || { sleep 60; pkg_refresh; pkg_install_once "$@"; }; }
 pkg_refresh
 case $PM in
   apt) if [ -e /etc/os-release ] && grep -q '^ID=ubuntu' /etc/os-release; then pkg_install linux-headers-generic; else pkg_install linux-headers-amd64; fi ;;
