@@ -287,6 +287,14 @@
 
   <!-- TAB 1: MONITOR (Default view for watching & adjusting cooling) -->
   <div id="tab-monitor" class="tab-view active">
+    <div id="biosBanner" class="card" style="display:none;border-color:var(--amber);margin-bottom:12px">
+      <strong>BIOS mode:</strong> the motherboard controls every fan. PFC writes nothing and the settings below are locked. Choose Host or VM+Host to take control.
+    </div>
+    <div id="setupBanner" class="card" style="display:none;border-color:var(--accent);margin-bottom:12px">
+      <strong>No fans configured yet.</strong>
+      <p class="hint">PFC can install the drivers this machine needs, find every connected fan and pump, measure them and create quiet curves. It takes a few minutes per fan and fans will change speed while it works.</p>
+      <button class="primary" onclick="startSetup()">Detect &amp; calibrate my fans</button>
+    </div>
     <div class="grid-monitor">
       <section id="monLeft">
         <div class="card" data-sec="hostSensorsCard">
@@ -353,7 +361,7 @@
           </label>
           <label style="display:flex;align-items:center;gap:6px;font-size:0.8rem;color:var(--muted);cursor:pointer">
             <input id="asCalibrate" type="checkbox" checked />
-            Run exhaustive 8-phase calibration
+            Measure every fan (a few minutes each)
           </label>
         </div>
         <div id="asDiagBox" class="hint">Click <b>Check Hardware &amp; Drivers</b> to inspect motherboard, kernel drivers, and PWM availability.</div>
@@ -1283,6 +1291,7 @@
       renderCurveEditor();
       applyUIPrefs();
       renderLive();
+      applyModeLock();
     }
 
     function ensureUIPrefs() {
@@ -1477,7 +1486,7 @@
         const pwmEl = document.getElementById('pwm-' + f.id);
         const barEl = document.getElementById('bar-' + f.id);
         if (rpmEl) rpmEl.textContent = f.rpm + ' RPM';
-        if (pwmEl) pwmEl.textContent = f.target_pwm + '%';
+        if (pwmEl) pwmEl.textContent = cfg?.mode === 'bios' ? 'BIOS' : f.target_pwm + '%';
         const srctEl = document.getElementById('srct-' + f.id);
         if (srctEl) {
           if (typeof f.source_temp_c === 'number') {
@@ -1492,7 +1501,14 @@
       });
       renderGPUs();
       renderIdentifyBox();
+      applyModeLock();
       renderCalibrateBox();
+    }
+
+    // Some drivers report only a percentage, not RPM.
+    function gpuFanLabel(g) {
+      if (g.fan_rpm > 0) return `${g.fan_rpm} RPM (${g.fan_pct}%)`;
+      return g.fan_pct > 0 ? `${g.fan_pct}%` : 'Stopped / Auto';
     }
 
     function renderGPUs() {
@@ -1511,12 +1527,12 @@
         grid.innerHTML = '<span class="hint">No active GPUs reported (check VM agent)</span>';
         return;
       }
-      const keys = items.map(i => i.key).join(',');
+      const keys = items.map(i => i.key + ':' + i.fan_control).join(',');
       if (keys === lastGPUKeys) {
         items.forEach(g => {
           const safeId = g.key.replace(/[^a-zA-Z0-9_-]/g, '_');
           const hs = g.temp_hotspot_c ? ` · Hotspot: <strong>${g.temp_hotspot_c.toFixed(0)} °C</strong>` : '';
-          const fanLabel = g.fan_rpm > 0 || g.fan_pct > 0 ? `${g.fan_rpm} RPM (${g.fan_pct}%)` : '0 RPM (Zero-RPM / Auto)';
+          const fanLabel = gpuFanLabel(g);
           const tEl = document.getElementById('gtemp-' + safeId);
           const fEl = document.getElementById('gfan-' + safeId);
           const bEl = document.getElementById('gbar-' + safeId);
@@ -1530,7 +1546,7 @@
       const gpuCtrls = cfg?.gpu_controls || [];
       grid.innerHTML = items.map(g => {
         const hs = g.temp_hotspot_c ? ` · Hotspot: <strong>${g.temp_hotspot_c.toFixed(0)} °C</strong>` : '';
-        const fanLabel = g.fan_rpm > 0 || g.fan_pct > 0 ? `${g.fan_rpm} RPM (${g.fan_pct}%)` : '0 RPM (Zero-RPM / Auto)';
+        const fanLabel = gpuFanLabel(g);
         const ctrl = gpuCtrls.find(c => c.id === g.key) || { id: g.key, name: g.name, mode: 'auto', fixed_pwm: 50, curve_id: cfg?.curves?.[0]?.id || '', min_pwm: 0, max_pwm: 100 };
         const safeId = g.key.replace(/[^a-zA-Z0-9_-]/g, '_');
         return `
@@ -1542,6 +1558,8 @@
             <div class="bar"><div id="gbar-${safeId}" style="width:${g.fan_pct || 0}%;background:var(--amber)"></div></div>
             <div class="field"><span>Temperature</span><span id="gtemp-${safeId}"><strong>${g.temp_edge_c.toFixed(1)} °C</strong>${hs}</span></div>
             <div class="field"><span>GPU Fan</span><strong id="gfan-${safeId}">${fanLabel}</strong></div>
+            ${g.fan_control === false ? `<div class="hint">Fan control not available: ${g.note || 'not supported'}. The driver manages this fan.</div>` : ''}
+            <div style="display:${g.fan_control === false ? 'none' : 'block'}">
             <div class="field"><span>Fan Mode</span>
               <select id="gmode-${safeId}" onchange="toggleGPUFields('${safeId}')">
                 <option value="auto" ${ctrl.mode==='auto'?'selected':''}>Auto / Zero-RPM</option>
@@ -1556,6 +1574,7 @@
               </select>
             </div>
             <button class="primary" onclick="applyGPUControl('${g.key}','${g.name.replace(/'/g,'')}','${safeId}')">Apply GPU Fan</button>
+            </div>
           </div>
         `;
       }).join('');
@@ -1717,6 +1736,12 @@
           </div>
           <div class="bar"><div id="bar-${f.id}" style="width:0%"></div></div>
           <div id="ferr-${f.id}" class="hint" style="color:var(--red)"></div>
+          <div class="field"><span>Type</span>
+            <select onchange="setFanKind(${idx}, this.value)">
+              <option value="fan" ${f.kind!=='pump'?'selected':''}>Fan</option>
+              <option value="pump" ${f.kind==='pump'?'selected':''}>AIO pump (never stops)</option>
+            </select>
+          </div>
           <div class="field"><span>Target PWM</span><strong id="pwm-${f.id}">--%</strong></div>
           <div class="field"><span>Source Temp</span><strong id="srct-${f.id}" style="color:var(--text)">--</strong></div>
           <div class="field"><span>Enabled</span><input type="checkbox" ${f.enabled ? 'checked' : ''} onchange="cfg.fans[${idx}].enabled=this.checked" style="width:auto" /></div>
@@ -1750,7 +1775,8 @@
               <input type="number" min="0" max="100" value="${f.eff_max_pwm||100}" onchange="cfg.fans[${idx}].eff_max_pwm=+this.value" style="width:60px" title="Raw PWM% for logical 100% (max RPM plateau)" />
             </span>
           </div>
-          ${(f.min_rpm || f.max_rpm) ? `<div class="hint" style="margin:0 0 8px">Calibrated: <b>${f.min_rpm||0}–${f.max_rpm||0} RPM</b></div>` : ''}
+          ${f.calibration ? `<div class="hint" style="margin:0 0 4px">Measured: <b>${f.calibration}</b></div>` : '<div class="hint" style="margin:0 0 8px">Not calibrated yet</div>'}
+          ${rpmChart(f.rpm_table)}
           <div class="controls">
             <button onclick="calibrateFan('${f.id}')" style="padding:3px 7px;font-size:0.75rem">Calibrate</button>
             <button onclick="moveFan(${idx},-1)" style="padding:3px 7px;font-size:0.75rem">▲</button>
@@ -1761,11 +1787,60 @@
       `}).join('') || '<span class="hint">No fans configured yet. Add a PWM channel in the Config tab.</span>';
     }
 
+    // Measured speed for each duty, as recorded by the calibration.
+    function rpmChart(table) {
+      if (!table || table.length < 2) return '';
+      const top = Math.max(...table.map(p => p.rpm), 1);
+      const pts = table.map(p => `${(p.pwm * 2.6 + 2).toFixed(1)},${(56 - p.rpm / top * 52).toFixed(1)}`).join(' ');
+      const dots = table.map(p => `<circle cx="${p.pwm * 2.6 + 2}" cy="${56 - p.rpm / top * 52}" r="2.2" fill="#2f81f7"><title>${p.pwm}% = ${p.rpm} RPM</title></circle>`).join('');
+      return `<svg viewBox="0 0 266 60" style="width:100%;margin-bottom:8px;background:#0d1117;border-radius:4px"><polyline fill="none" stroke="#2f81f7" stroke-width="1.5" points="${pts}"/>${dots}</svg>`;
+    }
+
+    function setFanKind(idx, kind) {
+      const f = cfg.fans[idx];
+      f.kind = kind;
+      f.rpm_table = [];
+      f.calibration = '';
+      if (kind === 'pump') { f.min_pwm = Math.max(f.min_pwm || 0, 35); f.start_pwm = 0; f.stop_pwm = 0; f.eff_min_pwm = 0; f.eff_max_pwm = 100; }
+      renderFans();
+      applyModeLock();
+    }
+
+    // BIOS mode is read only: the motherboard decides.
+    function applyModeLock() {
+      const bios = cfg?.mode === 'bios';
+      document.getElementById('biosBanner').style.display = bios ? 'block' : 'none';
+      document.getElementById('setupBanner').style.display = (cfg && !cfg.fans.length && isAdmin()) ? 'block' : 'none';
+      ['fansGrid', 'gpusGrid'].forEach(id => {
+        const el = document.getElementById(id);
+        el.querySelectorAll('input, select, button').forEach(c => { c.disabled = bios; });
+        el.style.opacity = bios ? '0.55' : '';
+      });
+      const curve = document.querySelector('[data-sec="curveCard"]');
+      curve.style.pointerEvents = bios ? 'none' : '';
+      curve.style.opacity = bios ? '0.55' : '';
+    }
+
+    function startSetup() {
+      if (authState?.default_password) {
+        alert('Change the default admin password first: the setup installs drivers as root.');
+        openMyAccountModal();
+        return;
+      }
+      switchTab('config');
+      switchCfgPage('cooling');
+      runFullAutoSetup();
+    }
+
     async function calibrateFan(fanId) {
       const f = cfg.fans.find(x => x.id === fanId);
       const label = f ? f.name : fanId;
-      if (!confirm(`Run exhaustive calibration on "${label}"?\nThe fan will sweep down to min/0 RPM and up to 100% to measure Start, Stop, Min/Max RPM, and effective PWM range (~2 minutes).`)) return;
-      await api('/api/v1/fans/calibrate', { method: 'POST', body: JSON.stringify({ fan_id: fanId }) });
+      const what = f?.kind === 'pump' ? 'The pump is measured from 30% to 100% and never stopped.' : 'The fan is measured from 100% down to stopped to find its real start, stop, minimum and maximum.';
+      if (!confirm(`Calibrate "${label}"?\n${what} It takes a few minutes.`)) return;
+      try {
+        await api('/api/v1/config', { method: 'PUT', body: JSON.stringify(cfg) });
+        await api('/api/v1/fans/calibrate', { method: 'POST', body: JSON.stringify({ fan_id: fanId }) });
+      } catch (e) { alert(e.message); }
       await pollStatus();
     }
 
@@ -1778,29 +1853,28 @@
       const box = document.getElementById('calibrateBox');
       const cal = statusData?.calibrate;
       if (!cal || (!cal.active && !cal.done)) { box.style.display = 'none'; return; }
-      const calKey = `${cal.fan_id}:${cal.phase}:${cal.start_pwm}:${cal.stop_pwm}:${cal.done}`;
+      const calKey = `${cal.fan_id}:${cal.summary}:${cal.error}:${cal.done}`;
       if (cal.done && dismissedCalKey === calKey) { box.style.display = 'none'; return; }
       if (cal.done && !cal.error && !lastCalDone) {
         lastCalDone = true;
         // Merge only the newly calibrated fan's measured values so unsaved edits (e.g. Min/Max %, curves, other fans) are never wiped.
-        const target = cfg?.fans?.find(x => x.id === cal.fan_id);
-        if (target) {
-          target.start_pwm = cal.start_pwm;
-          target.stop_pwm = cal.stop_pwm;
-          target.eff_min_pwm = cal.eff_min_pwm || 0;
-          target.eff_max_pwm = cal.eff_max_pwm || 100;
-          target.min_rpm = cal.min_rpm || 0;
-          target.max_rpm = cal.max_rpm || 0;
+        // Merge only the measured values so unsaved edits are never wiped.
+        api('/api/v1/config').then(fresh => {
+          const target = cfg?.fans?.find(x => x.id === cal.fan_id);
+          const measured = fresh.fans.find(x => x.id === cal.fan_id);
+          if (!target || !measured) return;
+          for (const k of ['start_pwm', 'stop_pwm', 'eff_min_pwm', 'eff_max_pwm', 'min_rpm', 'max_rpm', 'min_pwm', 'rpm_table', 'calibration']) target[k] = measured[k];
           renderFans();
-        }
+          applyModeLock();
+        });
       }
       if (cal.active) { lastCalDone = false; dismissedCalKey = ''; }
       box.style.display = 'block';
       const body = cal.error
         ? `<strong style="color:var(--red)">Calibration aborted (${cal.fan_id})</strong>: ${cal.error}. Previous values kept.`
         : cal.active
-        ? `<strong>Calibrating ${cal.fan_id}</strong> (${cal.phase}): ${cal.current_pwm}% → ${cal.current_rpm} RPM <button onclick="stopCalibrate()" style="padding:1px 8px;font-size:0.75rem;color:var(--red)">Stop</button>`
-        : `<strong>Calibration complete (${cal.fan_id})</strong>: Start = <strong>${cal.start_pwm}%</strong>${cal.start_rpm ? ` (${cal.start_rpm} RPM)` : ''} · Stop = <strong>${cal.stop_pwm}%</strong>${cal.min_rpm ? ` (${cal.min_rpm} RPM)` : ''}${cal.max_rpm ? ` · Max = <strong>${cal.max_rpm} RPM</strong>` : ''}${(cal.eff_min_pwm || (cal.eff_max_pwm && cal.eff_max_pwm < 100)) ? ` · Eff Range = <strong>${cal.eff_min_pwm||0}%–${cal.eff_max_pwm||100}%</strong>` : ''}`;
+        ? `<strong>Calibrating ${cal.fan_id}</strong> · ${cal.progress_pct || 0}% (${cal.phase}): ${cal.current_pwm}% → ${cal.current_rpm} RPM <button onclick="stopCalibrate()" style="padding:1px 8px;font-size:0.75rem;color:var(--red)">Stop</button>`
+        : `<strong>Calibration complete (${cal.fan_id})</strong>: ${cal.summary}. Self-test deviation ${cal.error_pct}%.`;
       box.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><span>${body}</span><button onclick="dismissedCalKey='${calKey}';document.getElementById('calibrateBox').style.display='none'" title="Close" style="padding:1px 7px;font-size:0.78rem;flex-shrink:0">×</button></div>`;
     }
 
