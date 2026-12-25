@@ -92,7 +92,7 @@ func Provision(ctx context.Context, hw *hwmon.Manager, log func(string)) error {
 
 	for _, unit := range Conflicts() {
 		log("Disabling " + unit + ": two programs cannot control the same fans")
-		_, _ = shell(ctx, "systemctl disable --now "+unit)
+		_, _ = shell(ctx, "systemctl disable --now "+unit+" 2>/dev/null || { rc-service "+unit+" stop; rc-update del "+unit+"; }")
 	}
 	if !hasCommand("sensors") {
 		log("Installing lm-sensors")
@@ -109,6 +109,7 @@ func Provision(ctx context.Context, hw *hwmon.Manager, log func(string)) error {
 		return motherboardPWM(hw) > before
 	}
 	persist := func(module string) {
+		_ = os.MkdirAll("/etc/modules-load.d", 0o755)
 		if os.WriteFile("/etc/modules-load.d/pfc-"+module+".conf", []byte(module+"\n"), 0o644) == nil {
 			st.Modules = append(st.Modules, module)
 		}
@@ -117,6 +118,12 @@ func Provision(ctx context.Context, hw *hwmon.Manager, log func(string)) error {
 	if _, err := os.Stat("/sys/module/drivetemp"); err != nil {
 		if _, err := shell(ctx, "modprobe drivetemp"); err == nil {
 			persist("drivetemp")
+		}
+	}
+	// A driver built earlier may only be missing for this kernel.
+	if motherboardPWM(hw) == 0 {
+		if err := Repair(ctx, hw, log); err != nil {
+			log("repair: " + err.Error())
 		}
 	}
 	vendor := readTrim("/sys/class/dmi/id/board_vendor")
@@ -136,9 +143,17 @@ func Provision(ctx context.Context, hw *hwmon.Manager, log func(string)) error {
 		out, err := RunAction(ctx, "install_it87_dkms")
 		if err == nil && motherboardPWM(hw) > 0 {
 			st.DKMSIt87 = true
+			saveProvisioned(st)
 			log("it87 driver installed")
 		} else {
 			log("it87 build did not expose fans: " + lastLine(out))
+		}
+	}
+	if usesIt87Build(ctx) {
+		st.DKMSIt87 = true
+		log("Keeping kernel headers that follow kernel updates")
+		if out, err := shell(ctx, distroScript+"install_headers"); err != nil {
+			log("headers: " + lastLine(out))
 		}
 	}
 	log(fmt.Sprintf("%d controllable fan channel(s) available", pwmCount(hw)))
@@ -150,7 +165,7 @@ func Unprovision(ctx context.Context, log func(string)) {
 	st := loadProvisioned()
 	if st.DKMSIt87 {
 		log("Removing it87 DKMS driver")
-		_, _ = shell(ctx, `modprobe -r it87; dkms status 2>/dev/null | grep '^it87' | cut -d, -f1 | sort -u | while read -r m; do dkms remove "$m" --all; rm -rf "/usr/src/${m%/*}-${m#*/}"; done; rm -f /etc/modules-load.d/pfc-it87.conf /etc/modprobe.d/pfc-it87.conf`)
+		_, _ = shell(ctx, `modprobe -r it87; command -v dkms >/dev/null && dkms status 2>/dev/null | grep '^it87' | cut -d, -f1 | sort -u | while read -r m; do dkms remove "$m" --all; rm -rf "/usr/src/${m%/*}-${m#*/}"; done; rm -f /etc/modules-load.d/pfc-it87.conf /etc/modprobe.d/pfc-it87.conf; rm -rf /var/lib/pfc/it87; find /lib/modules -name it87.ko -path "*updates*" -delete 2>/dev/null; depmod`)
 	}
 	for _, m := range st.Modules {
 		log("Removing driver autoload " + m)

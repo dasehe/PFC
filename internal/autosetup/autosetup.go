@@ -84,7 +84,8 @@ func Diagnose(hw *hwmon.Manager) DiagnosisReport {
 func Conflicts() []string {
 	var found []string
 	for _, unit := range []string{"coolercontrold", "fancontrol", "fan2go", "thinkfan"} {
-		if exec.Command("systemctl", "is-active", "--quiet", unit).Run() == nil {
+		if exec.Command("systemctl", "is-active", "--quiet", unit).Run() == nil ||
+			exec.Command("rc-service", unit, "status").Run() == nil {
 			found = append(found, unit)
 		}
 	}
@@ -216,35 +217,12 @@ func RunAction(ctx context.Context, actionID string) (string, error) {
 	case "modprobe_it87":
 		script = `set -e; modprobe it87 || modprobe it87 ignore_resource_conflict=1; echo it87 > /etc/modules-load.d/pfc-it87.conf; echo "it87 loaded and persisted."`
 	case "install_lm_sensors":
-		script = `set -e; DEBIAN_FRONTEND=noninteractive apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq lm-sensors && echo "lm-sensors installed."`
+		script = distroScript + `set -e; pkg_refresh; pkg_install "$(sensors_package)"; echo "lm-sensors installed."`
 	case "install_it87_dkms":
-		script = `set -e
-KVER="$(uname -r)"
-export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq
-if apt-cache show "proxmox-headers-${KVER}" >/dev/null 2>&1; then
-  HDR="proxmox-headers-${KVER}"
-elif apt-cache show "pve-headers-${KVER}" >/dev/null 2>&1; then
-  HDR="pve-headers-${KVER}"
-elif apt-cache show "linux-headers-${KVER}" >/dev/null 2>&1; then
-  HDR="linux-headers-${KVER}"
-else
-  HDR="pve-headers"
-fi
-apt-get install -y -qq dkms git build-essential "${HDR}"
-SRC="$(mktemp -d)"
-trap 'rm -rf "$SRC"' EXIT
-git clone --depth 1 https://github.com/frankcrawford/it87.git "$SRC"
-make -C "$SRC" dkms
-if ! modprobe it87; then
-  echo "options it87 ignore_resource_conflict=1" > /etc/modprobe.d/pfc-it87.conf
-  modprobe it87
-fi
-echo it87 > /etc/modules-load.d/pfc-it87.conf
-echo "it87-dkms installed and loaded."`
+		script = distroScript + it87BuildScript
 	}
 
-	c, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	c, cancel := context.WithTimeout(ctx, 15*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(c, "bash", "-c", script)
 	var buf bytes.Buffer

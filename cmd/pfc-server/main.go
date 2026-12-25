@@ -30,6 +30,7 @@ func main() {
 	restore := flag.Bool("restore", false, "Give fans back to their original mode and exit (used by systemd after a crash)")
 	provision := flag.Bool("provision", false, "Install the drivers and packages this machine needs, then exit (used by the installer)")
 	unprovision := flag.Bool("unprovision", false, "Remove the drivers PFC installed, then exit")
+	repair := flag.Bool("repair", false, "Rebuild the fan driver if the running kernel lacks it, then exit (run by systemd before start)")
 	flag.Parse()
 
 	hw := hwmon.NewManager(*hwmonDir)
@@ -37,6 +38,12 @@ func main() {
 	if *provision {
 		if err := autosetup.Provision(context.Background(), hw, say); err != nil {
 			log.Fatalf("provision: %v", err)
+		}
+		return
+	}
+	if *repair {
+		if err := autosetup.Repair(context.Background(), hw, say); err != nil {
+			log.Fatalf("repair: %v", err)
 		}
 		return
 	}
