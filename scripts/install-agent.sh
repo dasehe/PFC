@@ -9,7 +9,7 @@ SVC_PATH="/etc/systemd/system/pfc-agent.service"
 SERVER_URL=""
 TOKEN=""
 CHANNEL="stable"
-VM_NAME="$(hostname)"
+VM_NAME="$(hostname 2>/dev/null || cat /etc/hostname 2>/dev/null || uname -n)"
 UNINSTALL="false"
 BASE_URL=""
 
@@ -30,16 +30,49 @@ if [[ $EUID -ne 0 ]]; then
   exit 1
 fi
 
+if command -v systemctl >/dev/null 2>&1 && [[ -d /run/systemd/system ]]; then
+  INIT=systemd
+elif command -v rc-service >/dev/null 2>&1; then
+  INIT=openrc
+  SVC_PATH="/etc/init.d/pfc-agent"
+else
+  INIT=none
+fi
+
+# Add or remove a kernel argument with whichever boot loader tool exists.
+boot_arg() {
+  local action="$1" arg="$2"
+  if command -v update-grub >/dev/null 2>&1; then
+    mkdir -p /etc/default/grub.d
+    if [[ $action == add ]]; then
+      printf 'GRUB_CMDLINE_LINUX_DEFAULT="$GRUB_CMDLINE_LINUX_DEFAULT %s"\n' "$arg" > /etc/default/grub.d/99-pfc-amdgpu.cfg
+    else
+      rm -f /etc/default/grub.d/99-pfc-amdgpu.cfg
+    fi
+    update-grub >/dev/null 2>&1
+  elif command -v grubby >/dev/null 2>&1; then
+    if [[ $action == add ]]; then grubby --update-kernel=ALL --args="$arg"; else grubby --update-kernel=ALL --remove-args="amdgpu.ppfeaturemask"; fi
+  else
+    if [[ $action == add ]]; then echo "Add '$arg' to the kernel command line of this guest and reboot it."; fi
+    return 1
+  fi
+}
+
 if [[ "$UNINSTALL" == "true" ]]; then
-  systemctl disable --now pfc-agent.service 2>/dev/null || true
+  case $INIT in
+    systemd) systemctl disable --now pfc-agent.service 2>/dev/null || true ;;
+    openrc) rc-service pfc-agent stop 2>/dev/null || true; rc-update del pfc-agent 2>/dev/null || true ;;
+    none) pkill -x pfc-agent 2>/dev/null || true ;;
+  esac
   [[ -x "$BIN_PATH" ]] && "$BIN_PATH" -release 2>/dev/null || true
   rm -f "$SVC_PATH" "$BIN_PATH" "${BIN_PATH}.bak" "$CFG_PATH" "${CFG_DIR}/gpufans.manual"
   rmdir "$CFG_DIR" 2>/dev/null || true
-  if [[ -f /etc/default/grub.d/99-pfc-amdgpu.cfg ]]; then
-    rm -f /etc/default/grub.d/99-pfc-amdgpu.cfg
-    update-grub >/dev/null 2>&1 || true
+  # Only undo the kernel argument this installer added.
+  if [[ -f /etc/default/grub.d/99-pfc-amdgpu.cfg || -f ${CFG_DIR}.amdgpu-arg ]]; then
+    boot_arg del amdgpu.ppfeaturemask || true
+    rm -f "${CFG_DIR}.amdgpu-arg"
   fi
-  systemctl daemon-reload
+  if [[ $INIT == systemd ]]; then systemctl daemon-reload; fi
   echo "pfc-agent uninstalled."
   exit 0
 fi
@@ -69,7 +102,7 @@ TMP="$(mktemp)"
 
 curl -fsSL "$URL" -o "$TMP"
 SUM="$(curl -fsSL "${URL%/*}/checksums.txt" | awk -v a="$ASSET" '$2 == a {print $1}')"
-if [[ -z "$SUM" ]] || ! echo "${SUM}  ${TMP}" | sha256sum -c --status; then
+if [[ -z "$SUM" ]] || ! echo "${SUM}  ${TMP}" | sha256sum -c - >/dev/null 2>&1; then
   echo "Checksum verification failed for ${ASSET}"
   rm -f "$TMP"
   exit 1
@@ -90,6 +123,8 @@ cat > "$CFG_PATH" <<EOF
 EOF
 chmod 0600 "$CFG_PATH"
 
+case $INIT in
+systemd)
 cat > "$SVC_PATH" <<EOF
 [Unit]
 Description=PFC - VM Telemetry Agent
@@ -109,19 +144,38 @@ EOF
 systemctl daemon-reload
 systemctl enable pfc-agent.service
 systemctl restart pfc-agent.service
+;;
+openrc)
+cat > "$SVC_PATH" <<EOF
+#!/sbin/openrc-run
+description="PFC - VM Telemetry Agent"
+supervisor=supervise-daemon
+command=${BIN_PATH}
+command_args="-config ${CFG_PATH}"
+respawn_delay=5
+respawn_max=0
+output_log=/var/log/pfc-agent.log
+error_log=/var/log/pfc-agent.log
+depend() { need localmount; after net; }
+EOF
+chmod 0755 "$SVC_PATH"
+rc-update add pfc-agent default >/dev/null
+rc-service pfc-agent restart
+;;
+*) echo "No systemd or OpenRC found: start '${BIN_PATH} -config ${CFG_PATH}' from your init system." ;;
+esac
+
 echo "pfc-agent installed and reporting to ${SERVER_URL} as ${VM_NAME}."
 "$BIN_PATH" -config "$CFG_PATH" -detect 2>/dev/null || true
 
 # Recent AMD cards only allow fan control with the amdgpu overdrive feature.
 MASK_FILE=/sys/module/amdgpu/parameters/ppfeaturemask
-if [[ -r $MASK_FILE ]] && command -v update-grub >/dev/null 2>&1 \
-   && ! compgen -G '/sys/class/drm/card*/device/gpu_od/fan_ctrl' >/dev/null; then
+if [[ -r $MASK_FILE ]] && ! compgen -G '/sys/class/drm/card*/device/gpu_od/fan_ctrl' >/dev/null; then
   MASK=$(( $(cat $MASK_FILE) ))
   if (( (MASK & 0x4000) == 0 )); then
-    mkdir -p /etc/default/grub.d
-    printf 'GRUB_CMDLINE_LINUX_DEFAULT="$GRUB_CMDLINE_LINUX_DEFAULT amdgpu.ppfeaturemask=0x%x"\n' $(( (MASK | 0x4000) & 0xffffffff )) \
-      > /etc/default/grub.d/99-pfc-amdgpu.cfg
-    update-grub >/dev/null 2>&1
-    echo "AMD GPU fan control enabled for the next boot: reboot this guest."
+    if boot_arg add "$(printf 'amdgpu.ppfeaturemask=0x%x' $(( (MASK | 0x4000) & 0xffffffff )))"; then
+      touch "${CFG_DIR}.amdgpu-arg"
+      echo "AMD GPU fan control enabled for the next boot: reboot this guest."
+    fi
   fi
 fi
