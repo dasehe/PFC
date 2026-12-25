@@ -11,6 +11,7 @@ TOKEN=""
 CHANNEL="stable"
 VM_NAME="$(hostname)"
 UNINSTALL="false"
+BASE_URL=""
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -18,7 +19,8 @@ while [[ $# -gt 0 ]]; do
     --token) TOKEN="$2"; shift 2 ;;
     --vm) VM_NAME="$2"; shift 2 ;;
     --channel) CHANNEL="$2"; shift 2 ;;
-    --uninstall) UNINSTALL="true"; shift ;;
+    --uninstall|--purge) UNINSTALL="true"; shift ;;
+    --base-url) BASE_URL="${2%/}"; shift 2 ;;
     *) echo "Unknown flag: $1"; exit 1 ;;
   esac
 done
@@ -30,7 +32,9 @@ fi
 
 if [[ "$UNINSTALL" == "true" ]]; then
   systemctl disable --now pfc-agent.service 2>/dev/null || true
-  rm -f "$SVC_PATH" "$BIN_PATH"
+  [[ -x "$BIN_PATH" ]] && "$BIN_PATH" -release 2>/dev/null || true
+  rm -f "$SVC_PATH" "$BIN_PATH" "${BIN_PATH}.bak" "$CFG_PATH" "${CFG_DIR}/gpufans.manual"
+  rmdir "$CFG_DIR" 2>/dev/null || true
   systemctl daemon-reload
   echo "pfc-agent uninstalled."
   exit 0
@@ -49,7 +53,9 @@ case "$ARCH" in
 esac
 
 ASSET="pfc-agent-linux-${GOARCH}"
-if [[ "$CHANNEL" == "dev" ]]; then
+if [[ -n "$BASE_URL" ]]; then
+  URL="${BASE_URL}/${ASSET}"
+elif [[ "$CHANNEL" == "dev" ]]; then
   TAG="$(curl -fsSL "https://github.com/${REPO}/releases.atom" | grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?' | head -n 1)"
   URL="https://github.com/${REPO}/releases/download/${TAG}/${ASSET}"
 else
@@ -99,3 +105,4 @@ EOF
 systemctl daemon-reload
 systemctl enable --now pfc-agent.service
 echo "pfc-agent installed and reporting to ${SERVER_URL} as ${VM_NAME}."
+"$BIN_PATH" -config "$CFG_PATH" -detect 2>/dev/null || true

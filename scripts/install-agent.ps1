@@ -3,6 +3,7 @@ param(
     [string]$Token = "",
     [string]$VmName = $env:COMPUTERNAME,
     [switch]$NoAuth,
+    [string]$BaseUrl = "",
     [switch]$Uninstall
 )
 
@@ -18,7 +19,9 @@ $TaskName = "PFC-Agent"
 if ($Uninstall) {
     Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false -ErrorAction SilentlyContinue
     Stop-Process -Name "pfc-agent" -Force -ErrorAction SilentlyContinue
-    Remove-Item -Path $BinPath -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Seconds 1
+    if (Test-Path $BinPath) { Start-Process $BinPath -ArgumentList "-release -config `"$CfgPath`"" -Wait }
+    Remove-Item -Path $InstallDir, $CfgDir -Recurse -Force -ErrorAction SilentlyContinue
     Write-Host "PFC Agent uninstalled."
     exit 0
 }
@@ -29,7 +32,7 @@ if (-not $NoAuth -and -not $Token) { $Token = Read-Host "Enter PFC Agent Token (
 New-Item -ItemType Directory -Force -Path $InstallDir, $CfgDir | Out-Null
 
 $Asset = "pfc-agent-windows-amd64.exe"
-$Base = "https://github.com/$Repo/releases/latest/download"
+$Base = if ($BaseUrl) { $BaseUrl.TrimEnd("/") } else { "https://github.com/$Repo/releases/latest/download" }
 Write-Host "Downloading pfc-agent.exe..."
 $Tmp = "$BinPath.download"
 Invoke-WebRequest -Uri "$Base/$Asset" -OutFile $Tmp -UseBasicParsing
@@ -43,7 +46,13 @@ if (-not $Line -or (Get-FileHash $Tmp -Algorithm SHA256).Hash -ne ($Line -split 
 }
 Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
 Stop-Process -Name "pfc-agent" -Force -ErrorAction SilentlyContinue
-Move-Item -Path $Tmp -Destination $BinPath -Force
+# The file stays locked until the process is really gone.
+Get-Process -Name "pfc-agent" -ErrorAction SilentlyContinue | Wait-Process -Timeout 20 -ErrorAction SilentlyContinue
+for ($i = 1; ; $i++) {
+    try { Copy-Item -Path $Tmp -Destination $BinPath -Force; break }
+    catch { if ($i -ge 10) { throw }; Start-Sleep -Seconds 1 }
+}
+Remove-Item -Path $Tmp -Force
 
 $Cfg = @{
     server_url = $ServerUrl
@@ -67,3 +76,7 @@ Register-ScheduledTask -TaskName $TaskName -Action $Action -Trigger $Trigger -Pr
 Start-ScheduledTask -TaskName $TaskName
 
 Write-Host "PFC Agent installed and started as '$TaskName' reporting to $ServerUrl."
+# The agent is a windowed binary: capture its report through a file.
+$Report = Join-Path $env:TEMP "pfc-detect.txt"
+Start-Process $BinPath -ArgumentList "-detect -config `"$CfgPath`"" -Wait -RedirectStandardOutput $Report
+Get-Content $Report -ErrorAction SilentlyContinue
