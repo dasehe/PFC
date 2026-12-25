@@ -64,16 +64,17 @@ Calibration records the real stop and start duty, minimum and maximum RPM, the s
 
 The crash and hang protection lives in the systemd unit: installations upgraded from an older version must run `install-server.sh` again (and reboot once, so the BIOS fan modes the old version overwrote come back).
 
-A killed Windows agent releases the GPU fan when it starts again.
+A killed Windows agent releases the GPU fan when it starts again. A GPU at 88 °C (hotspot 103 °C) is handed back to its driver, and the AMD manual curve always reaches 100 % at 90 °C.
 
 ### GPU fan control inside a VM
 
 | GPU / guest | Temperature | Fan control |
 |---|---|---|
 | NVIDIA on Windows | yes | yes (NVML, minimum 30 %) |
-| AMD on Windows | yes | only with a signed-in desktop session; the service cannot (tested on RX 7600 XT) |
-| AMD / nouveau on Linux | yes | where the guest exposes a writable `pwm` |
-| NVIDIA proprietary on Linux | yes | no |
+| AMD RDNA on Windows | yes | yes, with nobody signed in (Overdrive8, 20-100 %; tested on RX 7600 XT) |
+| AMD RDNA3 on Linux | yes | yes, kernel 6.7+; the installer enables the overdrive feature, reboot once. Below about 50 °C the card keeps its fan stopped unless the kernel is 6.13+ (that part is untested) |
+| Older AMD / nouveau on Linux | yes | where the guest exposes a writable `pwm` |
+| NVIDIA proprietary on Linux | yes | yes (NVML through `python3`, minimum 30 %) |
 
 ---
 
