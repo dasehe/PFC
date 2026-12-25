@@ -2,6 +2,8 @@ package telemetry
 
 import (
 	"errors"
+	"os"
+	"strings"
 	"time"
 )
 
@@ -17,9 +19,49 @@ type GPUDirective struct {
 type GPUFans struct {
 	Apply  func(gpuID, mode string, pwm int) error
 	Expiry time.Duration
+	// StatePath, when set, lists GPUs left in manual so that a restarted agent
+	// can release them after being killed.
+	StatePath string
 
 	applied  map[string]GPUDirective
 	lastSeen time.Time
+}
+
+func (g *GPUFans) save() {
+	if g.StatePath == "" {
+		return
+	}
+	var manual []string
+	for id, d := range g.applied {
+		if d.Mode != "auto" {
+			manual = append(manual, id)
+		}
+	}
+	if len(manual) == 0 {
+		_ = os.Remove(g.StatePath)
+		return
+	}
+	_ = os.WriteFile(g.StatePath, []byte(strings.Join(manual, "\n")), 0o600)
+}
+
+// Recover releases whatever a previous run of the agent left in manual.
+func (g *GPUFans) Recover() error {
+	if g.StatePath == "" {
+		return nil
+	}
+	data, err := os.ReadFile(g.StatePath)
+	if err != nil {
+		return nil
+	}
+	if g.applied == nil {
+		g.applied = map[string]GPUDirective{}
+	}
+	for _, id := range strings.Fields(string(data)) {
+		g.applied[id] = GPUDirective{Mode: "manual"}
+	}
+	err = g.ReleaseAll()
+	g.save()
+	return err
 }
 
 // Sync applies the directives from a successful heartbeat.
@@ -47,6 +89,7 @@ func (g *GPUFans) Sync(want map[string]GPUDirective, now time.Time) error {
 			errs = append(errs, g.release(id))
 		}
 	}
+	g.save()
 	return errors.Join(errs...)
 }
 
@@ -64,6 +107,7 @@ func (g *GPUFans) ReleaseAll() error {
 	for id := range g.applied {
 		errs = append(errs, g.release(id))
 	}
+	g.save()
 	return errors.Join(errs...)
 }
 

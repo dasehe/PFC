@@ -10,7 +10,9 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -37,7 +39,38 @@ func main() {
 	token := flag.String("token", "", "Override Bearer auth token")
 	vmName := flag.String("vm", "", "Override VM name")
 	once := flag.Bool("once", false, "Send one telemetry sample and exit")
+	detect := flag.Bool("detect", false, "Print the sensors and GPU fan control found on this guest and exit")
+	release := flag.Bool("release", false, "Return GPU fans to driver control and exit")
+	testFan := flag.String("test-fan", "", "Set every GPU fan to this percentage (or \"auto\"), report the result and exit")
 	flag.Parse()
+
+	gpuState := filepath.Join(filepath.Dir(*cfgPath), "gpufans.manual")
+	if *detect {
+		sensors, gpus := telemetry.CollectAll()
+		fmt.Printf("%d temperature sensor(s)\n", len(sensors))
+		for _, line := range telemetry.Capabilities(gpus) {
+			fmt.Println(line)
+		}
+		return
+	}
+	if *testFan != "" {
+		_, gpus := telemetry.CollectAll()
+		mode, pct := "auto", 0
+		if n, err := strconv.Atoi(*testFan); err == nil {
+			mode, pct = "manual", min(max(n, 0), 100)
+		}
+		for _, g := range gpus {
+			fmt.Printf("%s %s -> %s: %v\n", g.ID, g.Name, *testFan, telemetry.ApplyGPUFan(g.ID, mode, pct))
+		}
+		return
+	}
+	if *release {
+		g := &telemetry.GPUFans{Apply: telemetry.ApplyGPUFan, StatePath: gpuState}
+		if err := g.Recover(); err != nil {
+			log.Fatalf("release GPU fans: %v", err)
+		}
+		return
+	}
 
 	cfg, err := telemetry.LoadConfig(*cfgPath)
 	if err != nil {
@@ -67,6 +100,13 @@ func main() {
 	gpuFans := &telemetry.GPUFans{
 		Apply:  telemetry.ApplyGPUFan,
 		Expiry: time.Duration(max(cfg.TTLSeconds, 3*cfg.IntervalS)) * time.Second,
+
+		StatePath: gpuState,
+	}
+	if !*once {
+		if err := gpuFans.Recover(); err != nil {
+			log.Printf("could not release GPU fans from a previous run: %v", err)
+		}
 	}
 
 	client := &http.Client{Timeout: 4 * time.Second}
@@ -119,6 +159,18 @@ func main() {
 		}
 		log.Println("telemetry sent successfully")
 		return
+	}
+
+	// The Windows agent has no console: keep a small log next to its config.
+	if runtime.GOOS == "windows" {
+		logPath := filepath.Join(filepath.Dir(*cfgPath), "agent.log")
+		if st, err := os.Stat(logPath); err == nil && st.Size() > 1<<20 {
+			_ = os.Rename(logPath, logPath+".old")
+		}
+		if f, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600); err == nil {
+			defer f.Close()
+			log.SetOutput(f)
+		}
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

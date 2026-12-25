@@ -125,7 +125,30 @@ if ($sensors.Count -eq 0) {
 		}
 	}
 
+	for i := range gpus {
+		describeFanControl(&gpus[i])
+	}
 	return out, gpus
+}
+
+func describeFanControl(g *GPUInfo) {
+	switch {
+	case strings.HasPrefix(g.ID, "nv"):
+		i, _ := strconv.Atoi(strings.TrimPrefix(g.ID, "nv"))
+		if _, fans, err := nvidiaFans(i); err != nil {
+			g.setControl(false, err.Error())
+		} else {
+			g.setControl(true, fmt.Sprintf("%d fan(s), NVML", fans))
+		}
+	case g.Vendor == "AMD":
+		if _, err := getADLXSystem(); err != nil {
+			g.setControl(false, "the AMD driver only allows fan control from a signed-in desktop session")
+		} else {
+			g.setControl(true, "AMD ADLX")
+		}
+	default:
+		g.setControl(false, "no supported fan control interface")
+	}
 }
 
 func CollectSensors() []SensorReading {
@@ -135,11 +158,18 @@ func CollectSensors() []SensorReading {
 
 // ApplyGPUFan applies an onboard GPU fan directive ("auto" or "manual" with pwmPct).
 func ApplyGPUFan(gpuID, mode string, pwmPct int) error {
+	if index, ok := strings.CutPrefix(gpuID, "nv"); ok {
+		i, err := strconv.Atoi(index)
+		if err != nil {
+			return fmt.Errorf("unknown GPU %q", gpuID)
+		}
+		return setNVIDIAFan(i, mode, pwmPct)
+	}
 	if err := setADLXGPUFan(mode, pwmPct); err != nil {
 		if err2 := setAMDGPUFan(mode, pwmPct); err2 != nil {
 			return fmt.Errorf("adlx: %v; adl2: %w", err, err2)
 		}
-		return fmt.Errorf("adlx failed (%v), used adl2 fallback", err)
+		return nil
 	}
 	return nil
 }

@@ -76,6 +76,19 @@ func CollectAll() ([]SensorReading, []GPUInfo) {
 			})
 		}
 	}
+	controllable := false
+	if snap, err := gpuFans().Discover(); err == nil {
+		for _, f := range snap.Fans {
+			controllable = controllable || ((f.Driver == "amdgpu" || f.Driver == "nouveau") && f.PWMChannel > 0)
+		}
+	}
+	for i := range gpus {
+		if controllable && gpus[i].Vendor != "NVIDIA" {
+			gpus[i].setControl(true, "hwmon")
+		} else {
+			gpus[i].setControl(false, "no writable fan interface in this guest")
+		}
+	}
 	return out, gpus
 }
 

@@ -23,6 +23,10 @@ type GPUInfo struct {
 	TempHotspotC float64 `json:"temp_hotspot_c,omitempty"`
 	FanRPM       int     `json:"fan_rpm"`
 	FanPct       int     `json:"fan_pct"`
+	// FanControl is false when this guest cannot drive the fan; Note says why.
+	// Agents older than v0.14 send neither.
+	FanControl *bool  `json:"fan_control,omitempty"`
+	Note       string `json:"note,omitempty"`
 }
 
 // AgentConfig holds local VM agent settings.
@@ -64,4 +68,24 @@ func SaveConfig(path string, cfg *AgentConfig) error {
 		return err
 	}
 	return os.WriteFile(path, append(data, '\n'), 0o600)
+}
+
+func (g *GPUInfo) setControl(ok bool, note string) {
+	g.FanControl, g.Note = &ok, note
+}
+
+// Capabilities describes, in plain words, what fan control this guest offers.
+func Capabilities(gpus []GPUInfo) []string {
+	var out []string
+	for _, g := range gpus {
+		state := "temperature and fan control"
+		if g.FanControl != nil && !*g.FanControl {
+			state = "temperature only"
+		}
+		if g.Note != "" {
+			state += " (" + g.Note + ")"
+		}
+		out = append(out, g.ID+" "+g.Name+": "+state)
+	}
+	return out
 }
