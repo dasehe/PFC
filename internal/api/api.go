@@ -8,9 +8,11 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
 	"net/http"
 	"os"
 	"strings"
@@ -25,7 +27,19 @@ import (
 	"github.com/dasehe/pfc/internal/updater"
 )
 
+const (
+	maxBodyBytes     = 4 * 1024 * 1024
+	maxLoginFailures = 5
+	loginLockout     = time.Minute
+)
+
+type loginFailure struct {
+	count int
+	until time.Time
+}
+
 type sessionEntry struct {
+	Hash      string // password hash at login: a password change ends the session
 	User      string
 	Role      string
 	ExpiresAt time.Time
@@ -41,6 +55,7 @@ type Server struct {
 	agentTargets map[string]*updater.ReleaseInfo // "os/arch" -> target release
 	sessionMu    sync.RWMutex
 	sessions     map[string]sessionEntry
+	failures     map[string]loginFailure // by client IP, guarded by sessionMu
 }
 
 const (
@@ -58,6 +73,7 @@ func NewServer(eng *engine.Engine, hw *hwmon.Manager, webFS fs.FS, version strin
 		onExit:       onExit,
 		agentTargets: map[string]*updater.ReleaseInfo{},
 		sessions:     map[string]sessionEntry{},
+		failures:     map[string]loginFailure{},
 	}
 	if b, err := os.ReadFile(agentTargetsFile); err == nil {
 		_ = json.Unmarshal(b, &s.agentTargets)
@@ -67,7 +83,45 @@ func NewServer(eng *engine.Engine, hw *hwmon.Manager, webFS fs.FS, version strin
 }
 
 func (s *Server) Handler() http.Handler {
-	return s.mux
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "no-referrer")
+		r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+		s.mux.ServeHTTP(w, r)
+	})
+}
+
+func clientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
+
+func (s *Server) loginBlocked(ip string) bool {
+	s.sessionMu.RLock()
+	defer s.sessionMu.RUnlock()
+	f := s.failures[ip]
+	return f.count >= maxLoginFailures && time.Now().Before(f.until)
+}
+
+func (s *Server) loginResult(ip string, ok bool) {
+	s.sessionMu.Lock()
+	defer s.sessionMu.Unlock()
+	if ok {
+		delete(s.failures, ip)
+		return
+	}
+	f := s.failures[ip]
+	if !f.until.IsZero() && time.Now().After(f.until) {
+		f.count = 0
+	}
+	f.count++
+	f.until = time.Now().Add(loginLockout)
+	s.failures[ip] = f
 }
 
 func (s *Server) routes(webFS fs.FS) {
@@ -112,14 +166,20 @@ func (s *Server) routes(webFS fs.FS) {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
+		ip := clientIP(r)
+		if s.loginBlocked(ip) {
+			writeError(w, http.StatusTooManyRequests, "too many failed sign-ins, wait a minute")
+			return
+		}
 		srvCfg := s.eng.Config().Server
 		srvCfg.EnsureUsers()
 		acct, ok := srvCfg.AuthenticateUser(body.Username, body.Password)
+		s.loginResult(ip, ok)
 		if !ok {
 			writeError(w, http.StatusUnauthorized, "invalid username or password")
 			return
 		}
-		sid := s.createSession(acct.Username, acct.Role)
+		sid := s.createSession(acct)
 		http.SetCookie(w, &http.Cookie{
 			Name:     sessionCookie,
 			Value:    sid,
@@ -191,6 +251,7 @@ func (s *Server) routes(webFS fs.FS) {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+		s.refreshSession(r, user)
 		writeJSON(w, http.StatusOK, map[string]any{
 			"ok":               true,
 			"default_password": s.eng.Config().Server.IsDefaultCredentials(),
@@ -248,6 +309,9 @@ func (s *Server) routes(webFS fs.FS) {
 			writeError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+		if body.NewPassword != "" {
+			s.refreshSession(r, curUser)
+		}
 		srvCfg := s.eng.Config().Server
 		resp := map[string]any{
 			"ok":               true,
@@ -288,7 +352,7 @@ func (s *Server) routes(webFS fs.FS) {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		body.Username = strings.TrimSpace(body.Username)
+		body.Username = config.CleanName(strings.TrimSpace(body.Username))
 		if body.Username == "" || body.Password == "" {
 			writeError(w, http.StatusBadRequest, "username and password are required")
 			return
@@ -624,14 +688,15 @@ func (s *Server) routes(webFS fs.FS) {
 			next.Server.GuestEnabled = cur.Server.GuestEnabled
 		}
 		next.SchemaVersion = config.CurrentSchemaVersion
+		noAuth, guest := next.Server.NoAuth, next.Server.GuestEnabled // UpdateConfig keeps the current ones
 		if err := s.eng.UpdateConfig(&next); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
+			writeError(w, errStatus(err), err.Error())
 			return
 		}
 		if includesAuth {
 			_ = s.eng.UpdateAuthSettings(func(sc *config.ServerConfig) error {
-				sc.NoAuth = next.Server.NoAuth
-				sc.GuestEnabled = next.Server.GuestEnabled
+				sc.NoAuth = noAuth
+				sc.GuestEnabled = guest
 				if next.Server.AuthToken != "" {
 					sc.AuthToken = next.Server.AuthToken
 				}
@@ -733,6 +798,9 @@ func (s *Server) routes(webFS fs.FS) {
 			writeError(w, http.StatusBadRequest, "action_id is required")
 			return
 		}
+		if s.defaultPasswordBlocks(w) {
+			return
+		}
 		out, err := autosetup.RunAction(r.Context(), body.ActionID)
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]any{
@@ -755,6 +823,9 @@ func (s *Server) routes(webFS fs.FS) {
 			Calibrate      bool `json:"calibrate"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&body)
+		if body.InstallDrivers && s.defaultPasswordBlocks(w) {
+			return
+		}
 		if err := s.eng.StartAutoSetup(body.InstallDrivers, body.Calibrate); err != nil {
 			writeError(w, http.StatusConflict, err.Error())
 			return
@@ -799,7 +870,7 @@ func (s *Server) routes(webFS fs.FS) {
 			return
 		}
 		if err := s.eng.UpdateConfig(&next); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
+			writeError(w, errStatus(err), err.Error())
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]string{"status": "saved"})
@@ -867,8 +938,15 @@ func (s *Server) routes(webFS fs.FS) {
 	s.mux.Handle("POST /api/v1/fans/calibrate", s.requireAdmin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			FanID string `json:"fan_id"`
+			Stop  bool   `json:"stop"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.FanID == "" {
+		err := json.NewDecoder(r.Body).Decode(&body)
+		if err == nil && body.Stop {
+			s.eng.StopCalibrate()
+			writeJSON(w, http.StatusOK, map[string]string{"status": "stopped"})
+			return
+		}
+		if err != nil || body.FanID == "" {
 			writeError(w, http.StatusBadRequest, "fan_id is required")
 			return
 		}
@@ -969,6 +1047,7 @@ func (s *Server) routes(webFS fs.FS) {
 			writeError(w, http.StatusBadRequest, "vm_name is required")
 			return
 		}
+		body.VMName = config.CleanName(body.VMName)
 		ttl := time.Duration(body.TTLSeconds) * time.Second
 		s.eng.IngestTelemetry(body.VMName, body.OS, body.Arch, body.Version, body.DesiredProfile, ttl, body.Sensors, body.GPUs, time.Now())
 
@@ -999,14 +1078,30 @@ func (s *Server) routes(webFS fs.FS) {
 	}
 }
 
-func (s *Server) createSession(user, role string) string {
+func (s *Server) createSession(acct config.UserAccount) string {
 	b := make([]byte, 32)
 	_, _ = rand.Read(b)
 	sid := hex.EncodeToString(b)
 	s.sessionMu.Lock()
-	s.sessions[sid] = sessionEntry{User: user, Role: role, ExpiresAt: time.Now().Add(sessionTTL)}
+	s.sessions[sid] = sessionEntry{User: acct.Username, Role: acct.Role, Hash: acct.PasswordHash, ExpiresAt: time.Now().Add(sessionTTL)}
 	s.sessionMu.Unlock()
 	return sid
+}
+
+// refreshSession keeps the caller signed in after changing their own password.
+func (s *Server) refreshSession(r *http.Request, user string) {
+	c, err := r.Cookie(sessionCookie)
+	if err != nil {
+		return
+	}
+	sc := s.eng.Config().Server
+	idx := sc.FindUser(user)
+	s.sessionMu.Lock()
+	defer s.sessionMu.Unlock()
+	if ent, ok := s.sessions[c.Value]; ok && idx >= 0 && ent.User == user {
+		ent.Hash = sc.Users[idx].PasswordHash
+		s.sessions[c.Value] = ent
+	}
 }
 
 func (s *Server) authenticatedUser(r *http.Request) (string, string, bool) {
@@ -1016,7 +1111,11 @@ func (s *Server) authenticatedUser(r *http.Request) (string, string, bool) {
 		ent, ok := s.sessions[c.Value]
 		s.sessionMu.RUnlock()
 		if ok && time.Now().Before(ent.ExpiresAt) {
-			return ent.User, ent.Role, true
+			// Re-read the account: deleted, demoted or re-passworded users lose access.
+			sc := s.eng.Config().Server
+			if idx := sc.FindUser(ent.User); idx >= 0 && sc.Users[idx].PasswordHash == ent.Hash {
+				return ent.User, sc.Users[idx].Role, true
+			}
 		}
 		if ok {
 			s.sessionMu.Lock()
@@ -1088,6 +1187,23 @@ func (s *Server) telemetryAuth(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// defaultPasswordBlocks refuses to install packages as root while admin/admin works.
+func (s *Server) defaultPasswordBlocks(w http.ResponseWriter) bool {
+	sc := s.eng.Config().Server
+	if !sc.IsDefaultCredentials() {
+		return false
+	}
+	writeError(w, http.StatusForbidden, "change the default admin password before installing drivers")
+	return true
+}
+
+func errStatus(err error) int {
+	if errors.Is(err, config.ErrInvalid) {
+		return http.StatusBadRequest
+	}
+	return http.StatusInternalServerError
 }
 
 func unwrapBackup(raw []byte) (cfgBytes []byte, appVer string, schemaVer int, includesAuth bool, err error) {
