@@ -12,8 +12,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dasehe/pfc/internal/alerts"
 	"github.com/dasehe/pfc/internal/calib"
 	"github.com/dasehe/pfc/internal/config"
+	"github.com/dasehe/pfc/internal/history"
 	"github.com/dasehe/pfc/internal/hwmon"
 	"github.com/dasehe/pfc/internal/telemetry"
 )
@@ -48,6 +50,8 @@ type fanRuntimeState struct {
 	seenRPM        bool
 	stalls         int
 	hasState       bool
+	smoothC        float64
+	smoothed       bool
 }
 
 // CalibrateState tracks an active Start/Stop PWM calibration run.
@@ -150,6 +154,10 @@ type Engine struct {
 	calCancel  context.CancelCauseFunc
 	closed     bool
 	calSleep   func(context.Context, time.Duration) // tests only
+
+	alerts  *alerts.Manager
+	history *history.Store
+	seenVMs map[string]bool
 }
 
 func New(cfg *config.Config, cfgPath string, hw *hwmon.Manager) *Engine {
@@ -332,20 +340,16 @@ func (e *Engine) UpdateConfig(next *config.Config) error {
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if next.Server.AuthToken == "" {
-		next.Server.AuthToken = e.cfg.Server.AuthToken
+	// Server and alert settings only change through their own endpoints.
+	next.Server = e.cfg.Server
+	next.Alerts = e.cfg.Alerts
+	for i := range next.VMs {
+		for _, old := range e.cfg.VMs {
+			if old.Name == next.VMs[i].Name {
+				next.VMs[i].TokenHash = old.TokenHash
+			}
+		}
 	}
-	if next.Server.AuthUser == "" {
-		next.Server.AuthUser = e.cfg.Server.AuthUser
-	}
-	if next.Server.AuthPasswordHash == "" {
-		next.Server.AuthPasswordHash = e.cfg.Server.AuthPasswordHash
-	}
-	if len(next.Server.Users) == 0 {
-		next.Server.Users = e.cfg.Server.Users
-	}
-	next.Server.GuestEnabled = e.cfg.Server.GuestEnabled
-	next.Server.NoAuth = e.cfg.Server.NoAuth
 	// Give back every channel that the new config no longer drives.
 	for _, old := range e.cfg.Fans {
 		if old.Enabled && !drives(next.Fans, old) {
@@ -396,6 +400,7 @@ func (e *Engine) GPUTargetsForVM(vmName string) map[string]GPUFanDirective {
 // UpsertVM adds or updates a VM entry in config.
 func (e *Engine) UpsertVM(vm config.VMConfig) error {
 	vm.Name, vm.OS = config.CleanName(vm.Name), config.CleanName(vm.OS)
+	vm.TokenHash = ""
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if !vm.Enabled {
@@ -403,11 +408,29 @@ func (e *Engine) UpsertVM(vm config.VMConfig) error {
 	}
 	for i := range e.cfg.VMs {
 		if e.cfg.VMs[i].Name == vm.Name {
+			vm.TokenHash = e.cfg.VMs[i].TokenHash
 			e.cfg.VMs[i] = vm
 			return config.Save(e.cfgPath, e.cfg)
 		}
 	}
 	e.cfg.VMs = append(e.cfg.VMs, vm)
+	return config.Save(e.cfgPath, e.cfg)
+}
+
+// SetVMToken gives a VM its own telemetry token, creating the entry if needed.
+func (e *Engine) SetVMToken(name, hash string) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for i := range e.cfg.VMs {
+		if e.cfg.VMs[i].Name == name {
+			e.cfg.VMs[i].TokenHash = hash
+			return config.Save(e.cfgPath, e.cfg)
+		}
+	}
+	if len(e.cfg.VMs) >= maxVMs {
+		return fmt.Errorf("%w: too many VMs", config.ErrInvalid)
+	}
+	e.cfg.VMs = append(e.cfg.VMs, config.VMConfig{Name: name, Enabled: true, TokenHash: hash})
 	return config.Save(e.cfgPath, e.cfg)
 }
 
@@ -717,7 +740,8 @@ func (e *Engine) Step(now time.Time) {
 			fs.SourceLabel = "Manual"
 		case hasTemp:
 			fs.SourceLabel = curve.Name
-			targetPWM = clampPWM(evalCurveWithSmoothing(curve, tempC, e.stateFor(fan.ID), dt), fan.MinPWM, fan.MaxPWM)
+			st := e.stateFor(fan.ID)
+			targetPWM = clampPWM(evalCurveWithSmoothing(curve, st.smooth(tempC, curve.ResponseS, dt), st, dt), fan.MinPWM, fan.MaxPWM)
 		default:
 			// No curve or no live sensor: never guess a low speed.
 			delete(e.fanState, fan.ID)
@@ -770,7 +794,7 @@ func (e *Engine) Step(now time.Time) {
 						st = &fanRuntimeState{}
 						e.fanState["gpu:"+gc.ID] = st
 					}
-					pwm := evalCurveWithSmoothing(curve, tempC, st, dt)
+					pwm := evalCurveWithSmoothing(curve, st.smooth(tempC, curve.ResponseS, dt), st, dt)
 					newGPUTargets[gc.ID] = GPUFanDirective{Mode: "manual", PWM: clampPWM(pwm, gc.MinPWM, gc.MaxPWM)}
 				}
 			}
@@ -803,6 +827,7 @@ func (e *Engine) Step(now time.Time) {
 		VMs:           activeVMs,
 		UpdatedAt:     now,
 	}
+	e.observe(now, statuses, failSafe, maxTemp, activeVMs)
 }
 
 // SeedDefaultCurve points the factory curve at the CPU sensor while it has no
