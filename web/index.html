@@ -2,481 +2,259 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#0b0f14" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="color-scheme" content="dark light" />
   <title>PFC — Proxmox Fan Control</title>
   <link rel="icon" href="data:," />
   <link rel="stylesheet" href="app.css" />
 </head>
 <body>
-  <header>
-    <div class="brand">
-      <span>PFC</span>
-      <span id="verPill" class="pill">v0.0.0</span>
-      <span id="connPill" class="pill">Disconnected</span>
-      <select id="serverSwitch" onchange="switchSavedServer(this.value)" style="display:none;font-size:0.75rem;padding:3px 6px" title="Switch connected server"></select>
-      <button id="connectSrvBtn" onclick="openServersModal()" style="font-size:0.75rem;padding:4px 8px" title="Connect to another PFC server or manage saved servers">Connect to Server</button>
-      <span id="failSafePill" class="pill crit" style="display:none">FAIL-SAFE 100%</span>
-      <div class="tabs">
-        <button class="tab-btn active" data-tab="monitor" onclick="switchTab('monitor')">Monitor</button>
-        <button class="tab-btn" id="configTabBtn" data-tab="config" onclick="switchTab('config')">Config</button>
-        <button class="tab-btn" data-tab="history" onclick="switchTab('history')">History</button>
-        <button class="tab-btn" data-tab="about" onclick="switchTab('about')">About</button>
-      </div>
-    </div>
-    <div class="controls">
-      <label id="modeGroup" style="font-size:0.78rem;color:var(--muted);display:flex;align-items:center;gap:4px">
-        Mode
-        <select id="modeSelect" onchange="changeMode()">
-          <option value="bios">BIOS Mode</option>
-          <option value="host">Host Mode</option>
-          <option value="vm-assisted">VM+Host Mode</option>
-        </select>
-      </label>
-      <span id="profileGroup" style="display:flex;align-items:center;gap:4px">
-        <label style="font-size:0.78rem;color:var(--muted);display:flex;align-items:center;gap:4px">
-          Profile
-          <select id="profileSelect" onchange="activateProfile()"></select>
-        </label>
-        <button onclick="saveProfileAs()" title="Save current settings as a new Profile">+ Save As</button>
-        <button onclick="deleteProfile()" style="color:var(--red)" title="Delete selected Profile">×</button>
-      </span>
-      <span id="userGroup" style="display:none;align-items:center;gap:6px">
-        <button id="userBadgeBtn" onclick="openMyAccountModal()" class="pill" style="color:var(--text);cursor:pointer;background:#21262d" title="Account &amp; Change Password">admin</button>
-        <button id="guestSignInBtn" onclick="showLogin(true, authState?.default_password)" class="primary" style="display:none;font-size:0.75rem;padding:4px 8px">Sign In</button>
-        <button id="logoutBtn" onclick="logout()" style="font-size:0.75rem;padding:4px 8px">Logout</button>
-      </span>
+  <header id="top">
+    <div class="brand"><span class="logo">PFC</span><span id="hostName" class="muted"></span></div>
+    <nav id="nav">
+      <button data-tab="overview" class="active">Overview</button>
+      <button data-tab="history">History</button>
+      <button data-tab="settings" class="admin">Settings</button>
+      <button data-tab="about">About</button>
+    </nav>
+    <div id="userBox" class="row">
+      <button data-act="account" id="userName" class="ghost"></button>
+      <button data-act="logout" id="logoutBtn" class="ghost">Sign out</button>
+      <button data-act="signin" id="signinBtn" class="primary" hidden>Sign in</button>
     </div>
   </header>
 
-  <div id="myAccountModal" style="display:none;position:fixed;inset:0;background:rgba(13,17,23,0.9);z-index:1001;align-items:center;justify-content:center;padding:16px">
-    <form class="card" onsubmit="changeOwnPassword(event)" style="width:100%;max-width:340px;padding:18px;border-color:var(--accent)">
-      <h2 style="margin-bottom:10px;cursor:default">
-        <span>My Account</span>
-        <button type="button" onclick="closeMyAccountModal()" style="font-size:0.75rem;padding:3px 8px">Close</button>
-      </h2>
-      <div class="hint" style="margin-bottom:10px">Signed in as <b id="myAcctUser"></b> (<span id="myAcctRole"></span>)</div>
-      <div style="display:flex;flex-direction:column;gap:8px">
-        <input id="myCurPass" type="password" placeholder="Current password" autocomplete="current-password" required />
-        <input id="myNewPass" type="password" placeholder="New password" autocomplete="new-password" required />
-        <input id="myNewPass2" type="password" placeholder="Confirm new password" autocomplete="new-password" required />
-        <button type="submit" class="primary">Update My Password</button>
-        <div id="myAcctMsg" class="hint"></div>
+  <div id="controlBar">
+    <div class="group">
+      <span class="label">Mode</span>
+      <div class="segmented" id="modeSwitch">
+        <button data-mode="bios" title="The motherboard controls every fan">BIOS</button>
+        <button data-mode="auto" title="PFC controls the fans from host and VM sensors">Automatic</button>
       </div>
-    </form>
+    </div>
+    <div class="group" id="presetGroup">
+      <span class="label">Behaviour</span>
+      <div class="segmented" id="presetSwitch">
+        <button data-preset="quiet">Quiet</button>
+        <button data-preset="balanced">Balanced</button>
+        <button data-preset="performance">Performance</button>
+        <button data-preset="custom">Custom</button>
+      </div>
+    </div>
+    <span id="health" class="badge">Connecting…</span>
   </div>
 
-  <div id="serversModal" style="display:none;position:fixed;inset:0;background:rgba(13,17,23,0.9);z-index:1000;align-items:center;justify-content:center;padding:16px">
-    <div class="card" style="width:100%;max-width:480px;padding:18px;border-color:var(--accent)">
-      <h2 style="margin-bottom:10px;cursor:default">
-        <span>Connect to Server</span>
-        <button onclick="closeServersModal()" style="font-size:0.75rem;padding:3px 8px">Close</button>
-      </h2>
-      <div class="hint" style="margin-bottom:10px;line-height:1.4">
-        1. Install <b>pfc-server</b> on your Proxmox host.<br/>
-        2. Enter its friendly name and URL below (e.g. <code>http://192.168.1.251:9876</code>).<br/>
-        3. Mark one server as <b>Default</b> when you have more than one saved.
+  <main>
+    <section id="tab-overview" class="tab active">
+      <div id="alertBanner" class="card danger" hidden></div>
+      <div id="biosBanner" class="card warn" hidden><strong>BIOS mode.</strong> The motherboard controls every fan and PFC writes nothing. Switch to Automatic to take control.</div>
+      <div id="setupBanner" class="card accent" hidden>
+        <h2>Set up your fans</h2>
+        <p class="muted">PFC installs the drivers this machine needs, finds every fan and pump, measures them and creates quiet curves. It takes a few minutes per fan.</p>
+        <button class="primary" data-act="setup">Detect and calibrate</button>
       </div>
-      <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:14px">
-        <div style="display:flex;gap:6px">
-          <input id="srvName" type="text" placeholder="Name (e.g. vserver01)" style="flex:1" />
-          <input id="srvUrl" type="text" placeholder="http://192.168.1.251:9876" style="flex:1.6" />
-        </div>
-        <label style="display:flex;align-items:center;gap:6px;font-size:0.8rem;color:var(--muted);cursor:pointer">
-          <input id="srvDefault" type="checkbox" />
-          Set as default server
-        </label>
-        <div class="controls">
-          <button class="primary" onclick="addServer(true)">Save &amp; Connect</button>
-          <button onclick="addServer(false)">Save Only</button>
-        </div>
-        <div id="srvErr" class="hint" style="color:var(--red);display:none"></div>
+      <div id="progress" class="card accent" hidden></div>
+      <div id="temps" class="tiles"></div>
+      <h2 class="section">Fans</h2>
+      <div id="fans" class="grid"></div>
+      <div id="gpuSection" hidden>
+        <h2 class="section">Virtual machine GPUs</h2>
+        <div id="gpus" class="grid"></div>
       </div>
-      <div style="font-size:0.78rem;color:var(--muted);margin-bottom:6px"><b>Saved Servers</b></div>
-      <div id="savedServersList" style="display:flex;flex-direction:column;gap:6px"></div>
-    </div>
-  </div>
+      <details class="card" id="sensorBox">
+        <summary>All sensors</summary>
+        <label class="row muted"><input type="checkbox" id="showHidden" /> Show hidden sensors</label>
+        <div id="sensors" class="list"></div>
+      </details>
+    </section>
 
-  <div id="loginOverlay" style="display:none;position:fixed;inset:0;background:rgba(13,17,23,0.96);z-index:999;align-items:center;justify-content:center;padding:16px">
-    <form class="card" onsubmit="submitLogin(event)" style="width:100%;max-width:340px;padding:20px;border-color:var(--accent)">
-      <h2 style="margin-bottom:14px;cursor:default"><span>PFC Sign In</span></h2>
-      <div style="display:flex;flex-direction:column;gap:10px">
-        <label style="font-size:0.8rem;color:var(--muted)">Username
-          <input id="loginUser" type="text" autocomplete="username" style="width:100%;margin-top:4px" required />
-        </label>
-        <label style="font-size:0.8rem;color:var(--muted)">Password
-          <input id="loginPass" type="password" autocomplete="current-password" style="width:100%;margin-top:4px" required />
-        </label>
-        <div id="loginHint" class="hint" style="display:none;color:var(--amber)">Default login: <b>admin</b> / <b>admin</b></div>
-        <div id="loginErr" class="hint" style="display:none;color:var(--red)"></div>
-        <button type="submit" class="primary" style="width:100%;padding:8px">Sign In</button>
-      </div>
-    </form>
-  </div>
-
-  <div id="preservedBanner" style="display:none;max-width:1360px;margin:10px auto 0;padding:10px 14px;background:#1f2a1d;border:1px solid var(--amber);border-radius:8px;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
-    <span style="font-size:0.84rem">
-      <strong style="color:var(--amber)">Preserved settings detected:</strong>
-      <span id="preservedListText"></span>
-    </span>
-    <span class="controls">
-      <button id="preservedApplyBtn" class="primary" onclick="applyPreservedFields()" style="font-size:0.76rem;padding:4px 8px">Restore Preserved Settings</button>
-      <button onclick="discardPreservedFields()" style="font-size:0.76rem;padding:4px 8px;color:var(--red)">Discard &amp; Delete</button>
-    </span>
-  </div>
-
-  <div id="updateConfirmModal" style="display:none;position:fixed;inset:0;background:rgba(13,17,23,0.9);z-index:1002;align-items:center;justify-content:center;padding:16px">
-    <div class="card" style="width:100%;max-width:440px;padding:18px;border-color:var(--amber)">
-      <h2 style="margin-bottom:10px;cursor:default">
-        <span id="updModalTitle">Confirm Update</span>
-        <button onclick="closeUpdateModal()" style="font-size:0.75rem;padding:3px 8px">Cancel</button>
-      </h2>
-      <div id="updModalBody" class="hint" style="margin-bottom:12px;line-height:1.45"></div>
-      <div class="controls">
-        <button class="primary" onclick="confirmUpdate(true)">Download Backup &amp; Update</button>
-        <button onclick="confirmUpdate(false)">Update Only</button>
-        <button onclick="closeUpdateModal()">Cancel</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- TAB 1: MONITOR (Default view for watching & adjusting cooling) -->
-  <div id="tab-monitor" class="tab-view active">
-    <div id="alertBanner" class="card" style="display:none;border-color:var(--red);margin-bottom:12px"></div>
-    <div id="presetBar" class="card" style="display:none;margin-bottom:12px">
-      <div class="controls">
-        <strong style="margin-right:6px">Behaviour</strong>
-        <button class="preset-btn" data-preset="quiet" onclick="applyPreset('quiet')" title="Lowest noise, fans react slowly">Quiet</button>
-        <button class="preset-btn" data-preset="balanced" onclick="applyPreset('balanced')">Balanced</button>
-        <button class="preset-btn" data-preset="performance" onclick="applyPreset('performance')" title="Coolest, fans react fast">Performance</button>
-        <span class="hint">One click replaces the automatic curves. Hand made curves are kept.</span>
-      </div>
-    </div>
-    <div id="biosBanner" class="card" style="display:none;border-color:var(--amber);margin-bottom:12px">
-      <strong>BIOS mode:</strong> the motherboard controls every fan. PFC writes nothing and the settings below are locked. Choose Host or VM+Host to take control.
-    </div>
-    <div id="setupBanner" class="card" style="display:none;border-color:var(--accent);margin-bottom:12px">
-      <strong>No fans configured yet.</strong>
-      <p class="hint">PFC can install the drivers this machine needs, find every connected fan and pump, measure them and create quiet curves. It takes a few minutes per fan and fans will change speed while it works.</p>
-      <button class="primary" onclick="startSetup()">Detect &amp; calibrate my fans</button>
-    </div>
-    <div class="grid-monitor">
-      <section id="monLeft">
-        <div class="card" data-sec="hostSensorsCard">
-          <h2 onclick="toggleCollapse('hostSensorsCard', event)">
-            <span>▾ Host Sensors</span>
-            <button id="showHiddenBtn" onclick="event.stopPropagation();showHiddenSensors=!showHiddenSensors;renderLive()" style="font-size:0.72rem;padding:2px 6px">Show hidden</button>
-          </h2>
-          <div class="card-body">
-            <div id="hostSensors"><span class="hint">Connect to load sensors...</span></div>
-          </div>
-        </div>
-
-        <div class="card" data-sec="vmsCard">
-          <h2 onclick="toggleCollapse('vmsCard', event)">
-            <span>▾ VM Sensors</span>
-          </h2>
-          <div class="card-body">
-            <div id="vmSensors"><span class="hint">No active VM telemetry</span></div>
-          </div>
-        </div>
-      </section>
-
-      <section id="monRight">
-        <div class="card" data-sec="gpusCard">
-          <h2 onclick="toggleCollapse('gpusCard', event)"><span>▾ GPUs (Host &amp; Passthrough VMs)</span></h2>
-          <div class="card-body">
-            <div id="gpusGrid" class="fan-grid"><span class="hint">No GPUs detected yet</span></div>
-          </div>
-        </div>
-
-        <div class="card" data-sec="fansCard">
-          <h2 onclick="toggleCollapse('fansCard', event)"><span>▾ Configured Fans</span></h2>
-          <div class="card-body">
-            <div id="calibrateBox" class="card" style="display:none;background:#0d1117;border-color:var(--amber);margin-bottom:10px"></div>
-            <div id="fansGrid" class="fan-grid"></div>
-          </div>
-        </div>
-      </section>
-    </div>
-  </div>
-
-  <!-- TAB 2: CONFIG (Independent sub-pages: Cooling & Fans, Security, Users & Permissions) -->
-  <div id="tab-history" class="tab-view">
-    <div class="card">
-      <div class="controls" style="margin-bottom:8px">
-        <strong>History</strong>
-        <select id="histRange" onchange="loadHistory()">
-          <option value="1h">Last hour</option>
-          <option value="6h">Last 6 hours</option>
-          <option value="24h">Last 24 hours</option>
-          <option value="7d">Last 7 days</option>
-        </select>
-      </div>
-      <div class="hint">Temperatures (°C)</div>
-      <div id="histTemps"></div>
-      <div class="hint" style="margin-top:12px">Fan speed (RPM)</div>
-      <div id="histRPM"></div>
-    </div>
-  </div>
-
-  <div id="tab-config" class="tab-view">
-    <div class="tabs" style="margin-bottom:14px">
-      <button class="tab-btn cfg-sub-btn active" data-sub="cooling" onclick="switchCfgPage('cooling')">Cooling &amp; Fans</button>
-      <button class="tab-btn cfg-sub-btn" data-sub="notify" onclick="switchCfgPage('notify')">Notifications</button>
-      <button class="tab-btn cfg-sub-btn" data-sub="network" onclick="switchCfgPage('network')">HTTPS &amp; Integration</button>
-      <button class="tab-btn cfg-sub-btn" data-sub="security" onclick="switchCfgPage('security')">Security</button>
-      <button class="tab-btn cfg-sub-btn" data-sub="users" onclick="switchCfgPage('users')">Users &amp; Permissions</button>
-    </div>
-
-    <div id="cfg-page-cooling" class="cfg-subpage">
-    <div class="card" data-sec="autoSetupCard">
-      <h2 onclick="toggleCollapse('autoSetupCard', event)">
-        <span>▾ Auto-Setup &amp; Hardware Doctor</span>
-        <span class="controls" onclick="event.stopPropagation()">
-          <button onclick="checkHardwareDoctor()" style="font-size:0.75rem;padding:4px 8px">Check Hardware &amp; Drivers</button>
-          <button class="primary" onclick="runFullAutoSetup()" style="font-size:0.75rem;padding:4px 8px">Run Full Auto-Setup</button>
-        </span>
-      </h2>
-      <div class="card-body">
-        <div class="controls" style="margin-bottom:8px">
-          <label style="display:flex;align-items:center;gap:6px;font-size:0.8rem;color:var(--muted);cursor:pointer">
-            <input id="asInstallDrivers" type="checkbox" checked />
-            Auto-install missing drivers (e.g. it87-dkms)
-          </label>
-          <label style="display:flex;align-items:center;gap:6px;font-size:0.8rem;color:var(--muted);cursor:pointer">
-            <input id="asCalibrate" type="checkbox" checked />
-            Measure every fan (a few minutes each)
-          </label>
-        </div>
-        <div id="asDiagBox" class="hint">Click <b>Check Hardware &amp; Drivers</b> to inspect motherboard, kernel drivers, and PWM availability.</div>
-        <div id="asProgressBox" style="display:none;position:relative;margin-top:10px;padding:10px 30px 10px 10px;background:#0d1117;border:1px solid var(--accent);border-radius:6px">
-          <button onclick="document.getElementById('asProgressBox').style.display='none'" title="Close" style="position:absolute;top:6px;right:6px;padding:1px 6px;font-size:0.75rem;line-height:1.2">×</button>
-          <div style="display:flex;justify-content:space-between;font-size:0.8rem;margin-bottom:4px">
-            <strong id="asStepText">Starting...</strong>
-            <span id="asPctText">0%</span>
-          </div>
-          <div class="bar" style="margin-bottom:6px"><div id="asBar" style="width:0%"></div></div>
-          <pre id="asLog" style="margin:0;max-height:140px;overflow:auto;font-size:0.72rem;color:var(--muted);white-space:pre-wrap"></pre>
-        </div>
-      </div>
-    </div>
-
-    <div class="card" data-sec="curveCard">
-      <h2 onclick="toggleCollapse('curveCard', event)">
-        <span>▾ Curve Editor</span>
-        <span class="controls" onclick="event.stopPropagation()">
-          <select id="curveSelect" onchange="renderCurveEditor()"></select>
-          <button onclick="addCurve()">+ New Curve</button>
-        </span>
-      </h2>
-      <div class="card-body">
-        <div class="curve-layout">
-          <div>
-            <svg id="curveSvg" class="curve-svg" viewBox="0 0 500 300"></svg>
-            <div class="hint">Click empty area to add point · Drag point to move · Double-click or right-click point to remove</div>
-            <div id="curvePointsList" class="controls" style="margin-top:8px"></div>
-          </div>
-          <div id="curveProps"></div>
-        </div>
-      </div>
-    </div>
-
-    <div class="grid-two">
-      <div class="card" data-sec="pwmCard">
-        <h2 onclick="toggleCollapse('pwmCard', event)">
-          <span>▾ Discovered PWM Channels</span>
-          <button class="primary" onclick="event.stopPropagation();startWizard()" style="font-size:0.75rem;padding:4px 8px">Auto-Identify All</button>
-        </h2>
-        <div class="card-body">
-          <div id="identifyBox" class="card" style="display:none;background:#0d1117;border-color:var(--accent);margin-bottom:10px"></div>
-          <div id="discoveredFans"><span class="hint">Connect to discover hardware...</span></div>
-        </div>
-      </div>
-
-      <div class="card" data-sec="vmAdminCard">
-        <h2 onclick="toggleCollapse('vmAdminCard', event)">
-          <span>▾ VM Management</span>
-          <button onclick="event.stopPropagation();copyAgentCmd()" style="font-size:0.72rem;padding:2px 6px">Copy Installer</button>
-        </h2>
-        <div class="card-body">
-          <div class="controls" style="margin-bottom:8px">
-            <input id="newVmName" placeholder="VM name" style="width:130px" />
-            <select id="newVmOS"><option value="windows">Windows</option><option value="linux">Linux</option></select>
-            <button onclick="addVM()">+ Add VM</button>
-          </div>
-          <div id="vmAdminList"><span class="hint">No VMs configured</span></div>
-        </div>
-      </div>
-    </div>
-
-    <div class="card" data-sec="layoutCard">
-      <h2 onclick="toggleCollapse('layoutCard', event)"><span>▾ Layout, Visibility &amp; Backup (JSON)</span></h2>
-      <div class="card-body">
-        <div class="controls" style="margin-bottom:8px">
-          <button class="primary" onclick="downloadFullBackup()">Download Full Backup</button>
-          <button onclick="document.getElementById('restoreBackupFile').click()">Restore Full Backup</button>
-          <input id="restoreBackupFile" type="file" accept=".json,application/json" style="display:none" onchange="restoreFullBackup(this)" />
-          <button onclick="exportConfig()">Export Config Only</button>
-          <button onclick="document.getElementById('importFile').click()">Import Config</button>
-          <input id="importFile" type="file" accept=".json,application/json" style="display:none" onchange="importConfig(this)" />
-        </div>
-        <label style="display:flex;align-items:center;gap:6px;font-size:0.8rem;color:var(--muted);margin-bottom:10px;cursor:pointer">
-          <input id="backupIncludeAuth" type="checkbox" checked />
-          Include users, roles &amp; agent token in Full Backup (recommended before Dev ↔ Stable switches)
-        </label>
-        <div id="backupMsg" class="hint" style="margin-bottom:8px"></div>
-        <div id="customizeList" class="controls"></div>
-      </div>
-    </div>
-    </div>
-
-    <div id="cfg-page-notify" class="cfg-subpage" style="display:none">
+    <section id="tab-history" class="tab">
       <div class="card">
-        <h2 style="cursor:default"><span>Notifications</span></h2>
-        <p class="hint">PFC warns when a fan or pump stops, emergency cooling starts, a sensor disappears or a VM stops reporting, and again when it is solved.</p>
-        <div class="field"><span>ntfy topic URL</span><input id="ntfyURL" type="url" placeholder="https://ntfy.sh/my-topic" style="width:320px" /></div>
-        <div class="field"><span>Webhook URL (JSON)</span><input id="hookURL" type="url" placeholder="http://host/path" style="width:320px" /></div>
-        <div class="controls"><button class="primary" onclick="saveAlerts()">Save</button><button onclick="testAlerts()">Send test</button></div>
-        <div id="alertMsg" class="hint" style="margin-top:6px"></div>
-      </div>
-      <div class="card"><h2 style="cursor:default"><span>Recent events</span></h2><div id="alertList" class="hint">None.</div></div>
-    </div>
-
-    <div id="cfg-page-network" class="cfg-subpage" style="display:none">
-      <div class="card">
-        <h2 style="cursor:default"><span>HTTPS</span></h2>
-        <label class="field"><span>Serve HTTPS on port 9877</span><input id="tlsOn" type="checkbox" style="width:auto" /></label>
-        <label class="field"><span>HTTPS only (HTTP redirects)</span><input id="tlsOnly" type="checkbox" style="width:auto" /></label>
-        <label class="field"><span>Require a token per VM</span><input id="sharedOff" type="checkbox" style="width:auto" /></label>
-        <div id="tlsInfo" class="hint" style="word-break:break-all"></div>
-        <p class="hint">The certificate is self-signed: the browser warns once. Agents installed with "Copy Installer" pin it. After turning HTTPS only on, reinstall agents that still use http://.</p>
-      </div>
-      <div class="card">
-        <h2 style="cursor:default"><span>Integration with other panels</span></h2>
-        <p class="hint">One address per line, like <code>http://192.168.1.10:8080</code>.</p>
-        <div class="field"><span>May embed this interface</span><textarea id="frameList" rows="2" style="width:320px"></textarea></div>
-        <div class="field"><span>May call the API from a browser</span><textarea id="corsList" rows="2" style="width:320px"></textarea></div>
-        <div class="controls"><button class="primary" onclick="saveServerSettings()">Save</button></div>
-        <div id="netMsg" class="hint" style="margin-top:6px"></div>
-      </div>
-      <div class="card">
-        <h2 style="cursor:default"><span>API tokens</span></h2>
-        <p class="hint">For scripts and other programs. "Read only" can monitor but never change anything.</p>
-        <div id="tokenList"></div>
-        <div class="controls" style="margin-top:6px">
-          <input id="tokenName" placeholder="name, e.g. dllm" />
-          <select id="tokenRole"><option value="user">Read only</option><option value="admin">Administrator</option></select>
-          <button class="primary" onclick="createToken()">Create</button>
-        </div>
-        <div id="tokenShown" class="hint" style="margin-top:6px;word-break:break-all"></div>
-      </div>
-    </div>
-
-    <div id="cfg-page-security" class="cfg-subpage" style="display:none">
-    <div class="card" data-sec="securityCard">
-      <h2 onclick="toggleCollapse('securityCard', event)">
-        <span>▾ Security &amp; Agent Token</span>
-        <span id="secTokenBadge" class="pill" style="font-size:0.72rem">Token Required</span>
-      </h2>
-      <div class="card-body">
-        <div id="defaultPassWarn" class="hint" style="display:none;color:var(--amber);margin-bottom:10px">
-          Default UI password (<b>admin / admin</b>) is active. Change it from your user icon in the top bar or in Users &amp; Permissions below.
-        </div>
-        <label style="display:flex;align-items:center;gap:8px;font-size:0.84rem;margin-bottom:8px;cursor:pointer">
-          <input id="secNoAuth" type="checkbox" />
-          Disable Agent Token (allow VM agents without token)
-        </label>
-        <label style="display:flex;align-items:center;gap:8px;font-size:0.84rem;margin-bottom:10px;cursor:pointer">
-          <input id="secGuestEnabled" type="checkbox" />
-          Enable Guest Mode (Monitor view without login)
-        </label>
-        <div class="controls">
-          <button class="primary" onclick="saveSecuritySettings()">Save Security Settings</button>
-          <button onclick="regenerateAgentToken()" style="font-size:0.76rem">Regenerate Agent Token</button>
-        </div>
-        <div id="secMsg" class="hint" style="margin-top:6px"></div>
-        <div id="secNewTokenBox" class="hint" style="display:none;margin-top:6px;word-break:break-all;color:var(--green)"></div>
-      </div>
-    </div>
-    </div>
-
-    <div id="cfg-page-users" class="cfg-subpage" style="display:none">
-    <div class="card" data-sec="usersCard">
-      <h2 onclick="toggleCollapse('usersCard', event)">
-        <span>▾ Users &amp; Permissions</span>
-      </h2>
-      <div class="card-body">
-        <div id="usersList" style="display:flex;flex-direction:column;gap:6px;margin-bottom:10px"></div>
-        <div style="display:flex;gap:6px;flex-wrap:wrap">
-          <input id="newUserName" type="text" placeholder="Username" style="flex:1;min-width:120px" />
-          <input id="newUserPass" type="password" placeholder="Password" autocomplete="new-password" style="flex:1;min-width:120px" />
-          <select id="newUserRole">
-            <option value="user">user (monitor)</option>
-            <option value="admin">admin (full)</option>
+        <div class="row between">
+          <h2>History</h2>
+          <select id="histRange">
+            <option value="1h">Last hour</option>
+            <option value="6h">Last 6 hours</option>
+            <option value="24h">Last 24 hours</option>
+            <option value="7d">Last 7 days</option>
           </select>
-          <button class="primary" onclick="createUser()">+ Add User</button>
         </div>
-        <div id="usersMsg" class="hint" style="margin-top:6px"></div>
+        <h3>Temperature (°C)</h3><div id="histTemps"></div>
+        <h3>Fan speed (RPM)</h3><div id="histRPM"></div>
       </div>
-    </div>
-    </div>
+    </section>
+
+    <section id="tab-settings" class="tab">
+      <nav class="subnav" id="subnav">
+        <button data-sub="cooling" class="active">Fans and curves</button>
+        <button data-sub="vms">Virtual machines</button>
+        <button data-sub="notify">Notifications</button>
+        <button data-sub="access">Access</button>
+        <button data-sub="network">Network</button>
+        <button data-sub="backup">Backup</button>
+      </nav>
+
+      <div class="sub active" id="sub-cooling">
+        <div class="card">
+          <div class="row between">
+            <h2>Hardware</h2>
+            <div class="row"><button data-act="diagnose">Check drivers</button><button class="primary" data-act="setup">Detect and calibrate</button></div>
+          </div>
+          <div id="diagnosis" class="muted">Detects new fans and calibrates those not measured yet.</div>
+        </div>
+        <div class="card">
+          <div class="row between"><h2>Unassigned headers</h2><span class="muted">Test runs one header briefly so you can find it.</span></div>
+          <div id="headers" class="list"></div>
+        </div>
+        <div class="card">
+          <div class="row between">
+            <h2>Curves</h2>
+            <div class="row"><select id="curveSelect"></select><button data-act="newCurve">New</button><button data-act="deleteCurve" class="danger">Delete</button></div>
+          </div>
+          <div class="curve-layout">
+            <div>
+              <svg id="curveSvg" viewBox="0 0 500 300" role="img" aria-label="Fan curve"></svg>
+              <p class="muted">Drag points. Click the chart to add one, double click a point to remove it.</p>
+              <div id="curvePoints" class="row wrap"></div>
+            </div>
+            <div id="curveForm"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="sub" id="sub-vms">
+        <div class="card">
+          <h2>Add a virtual machine</h2>
+          <p class="muted">The agent reports the guest's temperatures and drives its GPU fan. The command carries a token that only works for that machine.</p>
+          <div class="row wrap">
+            <input id="vmName" placeholder="VM name, as in Proxmox" />
+            <select id="vmOS"><option value="windows">Windows</option><option value="linux">Linux</option></select>
+            <button class="primary" data-act="installer">Get install command</button>
+          </div>
+          <pre id="installer" hidden></pre>
+        </div>
+        <div class="card"><h2>Machines</h2><div id="vmList" class="list"></div></div>
+      </div>
+
+      <div class="sub" id="sub-notify">
+        <div class="card">
+          <h2>Notifications</h2>
+          <p class="muted">Sent when a fan or pump stops, emergency cooling starts, a sensor disappears or a running VM goes silent, and again when it is solved.</p>
+          <label class="field">ntfy topic<input id="ntfyURL" type="url" placeholder="https://ntfy.sh/my-topic" /></label>
+          <label class="field">Webhook (JSON)<input id="hookURL" type="url" placeholder="http://host/path" /></label>
+          <div class="row"><button class="primary" data-act="saveAlerts">Save</button><button data-act="testAlerts">Send test</button><span id="alertMsg" class="muted"></span></div>
+        </div>
+        <div class="card"><h2>Recent events</h2><div id="events" class="list"></div></div>
+      </div>
+
+      <div class="sub" id="sub-access">
+        <div class="card">
+          <h2>Users</h2>
+          <div id="users" class="list"></div>
+          <div class="row wrap">
+            <input id="newUser" placeholder="Username" autocomplete="off" />
+            <input id="newPass" type="password" placeholder="Password" autocomplete="new-password" />
+            <select id="newRole"><option value="user">Viewer</option><option value="admin">Administrator</option></select>
+            <button class="primary" data-act="addUser">Add user</button>
+          </div>
+          <label class="row"><input type="checkbox" id="guestOn" /> Anyone on the network may view without signing in</label>
+        </div>
+        <div class="card">
+          <h2>API tokens</h2>
+          <p class="muted">For scripts and other programs. Read only tokens can never change anything.</p>
+          <div id="tokens" class="list"></div>
+          <div class="row wrap">
+            <input id="tokenName" placeholder="Name" />
+            <select id="tokenRole"><option value="user">Read only</option><option value="admin">Administrator</option></select>
+            <button class="primary" data-act="addToken">Create</button>
+          </div>
+          <pre id="tokenShown" hidden></pre>
+        </div>
+        <div class="card">
+          <h2>Agents</h2>
+          <label class="row"><input type="checkbox" id="perVM" /> Require a separate token for every virtual machine</label>
+          <label class="row"><input type="checkbox" id="noAuth" /> Accept temperatures without any token (not recommended)</label>
+          <div class="row"><button data-act="newAgentToken">Replace the shared agent token</button></div>
+        </div>
+      </div>
+
+      <div class="sub" id="sub-network">
+        <div class="card">
+          <h2>HTTPS</h2>
+          <label class="row"><input type="checkbox" id="tlsOn" /> Serve HTTPS on port 9877 with a self-signed certificate</label>
+          <label class="row"><input type="checkbox" id="tlsOnly" /> HTTPS only (HTTP redirects)</label>
+          <p id="fingerprint" class="muted break"></p>
+        </div>
+        <div class="card">
+          <h2>Other panels</h2>
+          <p class="muted">One address per line, like <code>http://192.168.1.10:8080</code>.</p>
+          <label class="field">May embed this interface<textarea id="frames" rows="2"></textarea></label>
+          <label class="field">May call the API from a browser<textarea id="cors" rows="2"></textarea></label>
+        </div>
+        <div class="row"><button class="primary" data-act="saveNetwork">Save network settings</button><span id="netMsg" class="muted"></span></div>
+      </div>
+
+      <div class="sub" id="sub-backup">
+        <div class="card">
+          <h2>Backup and restore</h2>
+          <label class="row"><input type="checkbox" id="withAuth" /> Include users and tokens (keep that file private)</label>
+          <div class="row wrap"><button class="primary" data-act="backup">Download backup</button><button data-act="pickRestore">Restore from file…</button></div>
+          <input type="file" id="restoreFile" accept=".json,application/json" hidden />
+          <p id="backupMsg" class="muted"></p>
+        </div>
+        <div class="card">
+          <h2>Safety</h2>
+          <label class="field">Emergency temperature (°C): every fan goes to 100 %<input type="number" id="critical" min="40" max="110" /></label>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-about" class="tab">
+      <div class="card">
+        <h2>PFC — Proxmox Fan Control</h2>
+        <p class="muted">Version <span id="version"></span> · <a href="https://github.com/dasehe/PFC" target="_blank" rel="noopener">github.com/dasehe/PFC</a> · MIT licence</p>
+      </div>
+      <div class="card admin">
+        <h2>Updates</h2>
+        <div class="row wrap">
+          <select id="channel"><option value="stable">Stable releases</option><option value="dev">Including previews</option></select>
+          <button data-act="checkUpdate">Check</button>
+          <button class="primary" data-act="applyUpdate" id="updateBtn" hidden>Update</button>
+        </div>
+        <div id="updateInfo" class="muted"></div>
+      </div>
+    </section>
+  </main>
+
+  <div id="saveBar" hidden><span>Unsaved changes</span><button data-act="discard">Discard</button><button class="primary" data-act="save">Save</button></div>
+  <div id="toast" role="status" hidden></div>
+
+  <div id="login" class="overlay" hidden>
+    <form id="loginForm" class="card">
+      <h2>Sign in to PFC</h2>
+      <label class="field">Username<input id="loginUser" autocomplete="username" required /></label>
+      <label class="field">Password<input id="loginPass" type="password" autocomplete="current-password" required /></label>
+      <p id="loginHint" class="muted" hidden>First sign in: <b>admin</b> / <b>admin</b>. Change it right after.</p>
+      <p id="loginErr" class="error"></p>
+      <button class="primary">Sign in</button>
+    </form>
   </div>
 
-  <!-- TAB 3: ABOUT (Updates & Info) -->
-  <div id="tab-about" class="tab-view">
-    <div class="grid-two">
-      <div class="card" data-sec="updatesCard">
-        <h2 onclick="toggleCollapse('updatesCard', event)"><span>▾ Updates (Server &amp; Agents)</span></h2>
-        <div class="card-body">
-          <div class="field">
-            <span>Channel</span>
-            <select id="updateChannel" onchange="renderUpdateTable()">
-              <option value="dev">Dev (All Releases)</option>
-              <option value="stable">Stable (Releases)</option>
-            </select>
-          </div>
-          <div class="field">
-            <span>Target</span>
-            <select id="updateTarget">
-              <option value="all">Server + Agents</option>
-              <option value="server">Server Only</option>
-              <option value="agents">Agents Only</option>
-            </select>
-          </div>
-          <div class="controls" style="margin-top:8px">
-            <button onclick="checkUpdate()">Check All (Dev &amp; Stable)</button>
-            <button class="primary" onclick="applyUpdate()">Update</button>
-          </div>
-          <div id="updateStatus" class="hint" style="margin-top:8px"></div>
-          <div id="updateVariants" style="margin-top:10px"></div>
-        </div>
-      </div>
-
-      <div class="card" data-sec="aboutCard">
-        <h2 onclick="toggleCollapse('aboutCard', event)"><span>▾ About PFC</span></h2>
-        <div class="card-body">
-          <p class="hint" style="margin-top:0"><strong>PFC — Proxmox Fan Control</strong> (<span id="aboutVer">v0.0.0</span>)</p>
-          <p class="hint">Hardware-agnostic thermal manager for Proxmox VE / Linux hosts with optional multi-OS VM telemetry agents.</p>
-          <p class="hint">
-            <strong>BIOS Mode:</strong> Motherboard controls all fans (Profiles disabled).<br/>
-            <strong>Host Mode:</strong> Proxmox controls host fans using host sensors only.<br/>
-            <strong>VM+Host Mode:</strong> Proxmox + active VM sensors &amp; passthrough GPUs.
-          </p>
-        </div>
-      </div>
-    </div>
+  <div id="account" class="overlay" hidden>
+    <form id="accountForm" class="card">
+      <h2>Change password</h2>
+      <label class="field">Current<input id="curPass" type="password" autocomplete="current-password" required /></label>
+      <label class="field">New<input id="pass1" type="password" autocomplete="new-password" required /></label>
+      <label class="field">Repeat<input id="pass2" type="password" autocomplete="new-password" required /></label>
+      <p id="accountErr" class="error"></p>
+      <div class="row"><button class="primary">Change</button><button type="button" data-act="closeAccount">Cancel</button></div>
+    </form>
   </div>
-
-  <button class="save floating-save" onclick="saveConfig()" title="Save all settings to /etc/pfc/config.json">Save Config</button>
 
   <script src="js/core.js"></script>
-  <script src="js/session.js"></script>
-  <script src="js/prefs.js"></script>
-  <script src="js/monitor.js"></script>
-  <script src="js/fans.js"></script>
-  <script src="js/system.js"></script>
-  <script src="js/features.js"></script>
+  <script src="js/overview.js"></script>
+  <script src="js/settings.js"></script>
+  <script src="js/history.js"></script>
   <script src="js/main.js"></script>
 </body>
 </html>

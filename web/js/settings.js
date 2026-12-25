@@ -1,0 +1,332 @@
+// Settings: hardware setup, curves, machines, notifications, access, network, backup.
+let curveId = '', drag = -1, wizardTimer = null;
+
+const curve = () => cfg.curves.find(c => c.id === curveId);
+const lines = id => $(id).value.split('\n').map(s => s.trim().replace(/\/+$/, '')).filter(Boolean);
+
+// ---- setup wizard and drivers
+actions.setup = () => {
+  // Installing packages as root is refused while admin/admin works; the installer already did it.
+  const drivers = !auth.default_password;
+  if (!confirm(`Detect and calibrate now? Fans change speed for a few minutes each.${drivers ? ' Missing drivers are installed.' : ''}`)) return;
+  attempt(async () => {
+    await api('/api/v1/autosetup/start', { install_drivers: drivers, calibrate: true });
+    showTab('overview');
+    $('progress').dataset.wizard = '1';
+    wizardTimer = setInterval(pollWizard, 1500);
+  });
+};
+
+async function pollWizard() {
+  const st = await api('/api/v1/autosetup/status');
+  const box = $('progress');
+  box.hidden = false;
+  if (!status.calibrate?.active) {
+    box.innerHTML = `<strong>${st.message || 'Working…'}</strong><div class="bar"><i style="width:${st.progress_pct || 0}%"></i></div>`;
+  }
+  if (!st.active && st.done) {
+    clearInterval(wizardTimer);
+    delete box.dataset.wizard;
+    box.hidden = true;
+    await load();
+    toast(st.error || st.message, !!st.error);
+  }
+}
+
+actions.diagnose = () => attempt(async () => {
+  $('diagnosis').textContent = 'Checking…';
+  const d = await api('/api/v1/autosetup/diagnose');
+  $('diagnosis').innerHTML = `<p>${d.board_vendor || ''} ${d.board_name || ''} · kernel ${d.kernel || '?'} · ${d.temp_count} temperatures · ${d.pwm_count} fan headers</p><p>${d.summary}</p>` +
+    (d.actions || []).map(a => `<div class="row between"><span><b>${a.title}</b> ${a.description}</span><button data-act="driver" data-id="${a.id}">Install</button></div>`).join('');
+});
+actions.driver = b => {
+  if (!confirm('Install this on the server? It may add packages and load a kernel module.')) return;
+  b.disabled = true;
+  attempt(async () => {
+    await api('/api/v1/autosetup/install-driver', { action_id: b.dataset.id });
+    await load();
+    actions.diagnose();
+  }, 'Installed');
+};
+
+// ---- headers not yet in use
+function renderHeaders() {
+  if (!$('sub-cooling').classList.contains('active') || !hw) return;
+  const used = f => cfg.fans.some(c => c.driver === f.driver && c.device_path === f.device_path && c.pwm_channel === f.pwm_channel);
+  const free = hw.fans.filter(f => f.pwm_channel > 0 && !used(f));
+  const id = status.identify;
+  $('headers').innerHTML = free.map(f => {
+    const running = id && id.driver === f.driver && id.device_path === f.device_path && id.pwm_channel === f.pwm_channel;
+    const i = hw.fans.indexOf(f);
+    return `<div><span>${f.driver} · header ${f.pwm_channel} <span class="muted">${running ? id.current_rpm : f.rpm} RPM${running ? ' · testing' : ''}</span></span>
+      <span class="row"><button data-act="identify" data-i="${i}">Test</button><button data-act="addFan" data-i="${i}">Add</button></span></div>`;
+  }).join('') || '<div class="muted">Every header with a fan is in use.</div>';
+}
+
+actions.identify = b => {
+  const f = hw.fans[+b.dataset.i];
+  attempt(() => api('/api/v1/fans/identify', { driver: f.driver, device_path: f.device_path, pwm_channel: f.pwm_channel, test_pwm: 100, duration_s: 8 }));
+};
+actions.addFan = b => {
+  const f = hw.fans[+b.dataset.i];
+  cfg.fans.push({
+    id: `${f.driver}-pwm${f.pwm_channel}`, name: f.label || `Fan ${f.pwm_channel}`, driver: f.driver, device_path: f.device_path,
+    pwm_channel: f.pwm_channel, fan_channel: f.fan_channel, mode: 'curve', kind: 'fan', min_pwm: 20, max_pwm: 100,
+    manual_pwm: 50, curve_id: cfg.curves[0]?.id || '', enabled: true,
+  });
+  markDirty();
+  renderOverview();
+  updateLive();
+  renderHeaders();
+};
+
+// ---- curve editor
+const X = t => 34 + (t - 20) / 80 * 456, Y = p => 275 - p / 100 * 262;
+const T = x => Math.round(Math.min(100, Math.max(20, 20 + (x - 34) / 456 * 80)));
+const P = y => Math.round(Math.min(100, Math.max(0, (275 - y) / 262 * 100)));
+
+function renderCooling() {
+  if (!curve()) curveId = cfg.curves[0]?.id || '';
+  $('curveSelect').innerHTML = cfg.curves.map(c => option(c.id, c.name, curveId)).join('');
+  $('critical').value = cfg.critical_temp_c;
+  renderCurveChart();
+  renderCurveForm();
+  renderHeaders();
+}
+
+function renderCurveChart() {
+  const c = curve();
+  if (!c) return ($('curveSvg').innerHTML = '');
+  let grid = '';
+  for (let p = 0; p <= 100; p += 25) grid += `<line x1="34" x2="490" y1="${Y(p)}" y2="${Y(p)}" stroke="var(--line)"/><text x="4" y="${Y(p) + 4}" fill="var(--muted)" font-size="11">${p}%</text>`;
+  for (let t = 20; t <= 100; t += 20) grid += `<text x="${X(t)}" y="294" fill="var(--muted)" font-size="11" text-anchor="middle">${t}°</text>`;
+  const pts = [...c.points].sort((a, b) => a.temp_c - b.temp_c);
+  const line = [`34,${Y(pts[0]?.pwm || 0)}`, ...pts.map(p => `${X(p.temp_c)},${Y(p.pwm)}`), `490,${Y(pts.at(-1)?.pwm || 0)}`].join(' ');
+  $('curveSvg').innerHTML = grid + `<polyline fill="none" stroke="var(--accent)" stroke-width="2.5" points="${line}"/>` +
+    c.points.map((p, i) => `<circle cx="${X(p.temp_c)}" cy="${Y(p.pwm)}" r="7" data-i="${i}"><title>${p.temp_c} °C → ${p.pwm} %</title></circle>`).join('');
+  $('curvePoints').innerHTML = c.points.map((p, i) => `<span class="tag">${p.temp_c} °C → ${p.pwm} % <button class="ghost" data-act="removePoint" data-i="${i}">×</button></span>`).join('');
+}
+
+function renderCurveForm() {
+  const c = curve();
+  if (!c) return ($('curveForm').innerHTML = '');
+  const has = (source, sensor) => c.sources.some(s => s.source === source && (!sensor || s.sensor_id === sensor));
+  const box = (source, sensor, label) => `<label class="row"><input type="checkbox" data-source="${source}" data-sensor="${sensor}" ${has(source, sensor) ? 'checked' : ''}/> ${label}</label>`;
+  const hidden = new Set(cfg.ui_prefs.hidden_sensors);
+  const sources = status.temps.filter(t => !hidden.has(t.id) || has('host', t.id)).map(t => box('host', t.id, `${alias('host:' + t.id, t.label)} <span class="muted">${t.driver}</span>`)).join('') +
+    box('gpus', '', 'Every virtual machine GPU') +
+    Object.values(status.vms || {}).flatMap(vm => (vm.sensors || []).map(s => box('vm:' + vm.vm_name, s.id, `${s.label || s.id} <span class="muted">${vm.vm_name}</span>`))).join('');
+  const num = (label, key, help) => `<label title="${help}">${label}</label><input type="number" step="any" min="0" data-curve="${key}" value="${c[key] || 0}" />`;
+  $('curveForm').innerHTML = `<div class="pair">
+      <label>Name</label><input data-curve="name" value="${c.name}" />
+      <label>Several sensors</label><select data-curve="combine_mode">${option('max', 'Use the hottest', c.combine_mode)}${option('avg', 'Use the average', c.combine_mode)}</select>
+      ${num('Response time (s)', 'response_s', 'Short temperature spikes are averaged over this time')}
+      ${num('Hysteresis (°C)', 'hysteresis_c', 'The temperature must drop this much before the fan slows down')}
+      ${num('Speed up (% per s)', 'ramp_up_pct_per_s', '0 is immediate')}
+      ${num('Slow down (% per s)', 'ramp_down_pct_per_s', '0 is immediate')}
+    </div><h3>Temperature sources</h3><div style="max-height:220px;overflow:auto">${sources}</div>`;
+}
+
+function curveChanged(form) {
+  markDirty();
+  renderCurveChart();
+  if (form) renderCurveForm();
+}
+
+$('curveSelect').addEventListener('change', e => { curveId = e.target.value; renderCurveChart(); renderCurveForm(); });
+$('curveForm').addEventListener('change', e => {
+  const c = curve(), { curve: key, source, sensor } = e.target.dataset;
+  if (key) c[key] = e.target.type === 'number' ? +e.target.value : e.target.value;
+  if (source) {
+    c.sources = c.sources.filter(s => !(s.source === source && (source === 'gpus' || s.sensor_id === sensor)));
+    if (e.target.checked) c.sources.push({ source, sensor_id: sensor });
+  }
+  if (key === 'name') $('curveSelect').selectedOptions[0].textContent = c.name;
+  curveChanged(false);
+});
+
+const svgPoint = e => {
+  const r = $('curveSvg').getBoundingClientRect();
+  return { x: (e.clientX - r.left) * 500 / r.width, y: (e.clientY - r.top) * 300 / r.height };
+};
+$('curveSvg').addEventListener('pointerdown', e => {
+  if (!curve() || cfg.mode === undefined) return;
+  if (e.target.tagName === 'circle') {
+    drag = +e.target.dataset.i;
+    $('curveSvg').setPointerCapture(e.pointerId);
+  } else {
+    const { x, y } = svgPoint(e);
+    curve().points.push({ temp_c: T(x), pwm: P(y) });
+    curve().points.sort((a, b) => a.temp_c - b.temp_c);
+    curveChanged(false);
+  }
+});
+$('curveSvg').addEventListener('pointermove', e => {
+  if (drag < 0) return;
+  const { x, y } = svgPoint(e);
+  curve().points[drag] = { temp_c: T(x), pwm: P(y) };
+  curveChanged(false);
+});
+$('curveSvg').addEventListener('pointerup', () => {
+  if (drag >= 0) curve().points.sort((a, b) => a.temp_c - b.temp_c);
+  drag = -1;
+});
+$('curveSvg').addEventListener('dblclick', e => {
+  if (e.target.tagName === 'circle') actions.removePoint(e.target);
+});
+actions.removePoint = el => {
+  if (curve().points.length <= 1) return toast('A curve needs at least one point', true);
+  curve().points.splice(+el.dataset.i, 1);
+  curveChanged(false);
+};
+actions.newCurve = () => {
+  const name = prompt('Name of the new curve:');
+  if (!name?.trim()) return;
+  curveId = 'curve-' + Date.now().toString(36);
+  cfg.curves.push({ id: curveId, name: name.trim(), combine_mode: 'max', sources: [{ source: 'gpus', sensor_id: '' }], points: [{ temp_c: 40, pwm: 25 }, { temp_c: 80, pwm: 100 }], hysteresis_c: 3, ramp_up_pct_per_s: 10, ramp_down_pct_per_s: 3, response_s: 8 });
+  renderCooling();
+  markDirty();
+};
+actions.deleteCurve = () => {
+  if (cfg.fans.some(f => f.curve_id === curveId)) return toast('A fan uses this curve', true);
+  if (!confirm(`Delete the curve ${curve()?.name}?`)) return;
+  cfg.curves = cfg.curves.filter(c => c.id !== curveId);
+  renderCooling();
+  markDirty();
+};
+$('critical').addEventListener('change', e => { cfg.critical_temp_c = +e.target.value; markDirty(); });
+
+// ---- virtual machines
+function renderVMs() {
+  const live = status.vms || {};
+  const names = [...new Set([...(cfg.vms || []).map(v => v.name), ...Object.keys(live)])];
+  $('vmList').innerHTML = names.map(name => {
+    const v = (cfg.vms || []).find(x => x.name === name) || { name, enabled: true, os: live[name]?.os };
+    return `<div><span><b>${name}</b> <span class="muted">${v.os || ''} ${live[name] ? '· agent ' + (live[name].version || '') : '· not reporting'}</span></span>
+      <span class="row"><label class="row"><input type="checkbox" data-vm="${name}" data-os="${v.os || ''}" ${v.enabled ? 'checked' : ''}/> Use its sensors</label>
+      <button class="danger" data-act="removeVM" data-name="${name}">Remove</button></span></div>`;
+  }).join('') || '<div class="muted">No machines yet.</div>';
+}
+$('vmList').addEventListener('change', e => {
+  const { vm, os } = e.target.dataset;
+  attempt(async () => { await api('/api/v1/vms', { name: vm, os, enabled: e.target.checked }); await load(); });
+});
+actions.removeVM = b => {
+  if (confirm(`Remove ${b.dataset.name}? Its token stops working.`)) {
+    attempt(async () => { await api('/api/v1/vms/' + encodeURIComponent(b.dataset.name), undefined, 'DELETE'); await load(); });
+  }
+};
+actions.installer = () => attempt(async () => {
+  const name = $('vmName').value.trim(), windows = $('vmOS').value === 'windows';
+  if (!/^[A-Za-z0-9._-]+$/.test(name)) throw new Error('Use the VM name: letters, numbers, dots, dashes');
+  const net = await api('/api/v1/server');
+  let url = location.origin, token = '';
+  if (net.tls_enabled) url = `https://${location.hostname}:${net.tls_addr.split(':').pop()}`;
+  if (!auth.no_auth) token = (await api(`/api/v1/vms/${encodeURIComponent(name)}/token`, {})).token;
+  // The installer that matches this server's version.
+  const release = /^v(?!0\.0\.0)\d+\.\d+\.\d+(-[\w.]+)?$/.test(version) ? 'download/' + version : 'latest/download';
+  const base = 'https://github.com/dasehe/PFC/releases/' + release;
+  const fp = net.tls_enabled ? net.fingerprint : '';
+  $('installer').textContent = windows
+    ? `irm ${base}/install-agent.ps1 -OutFile $env:TEMP\\pfc-install.ps1; & $env:TEMP\\pfc-install.ps1 -ServerUrl "${url}" -VmName "${name}" ${token ? `-Token "${token}"` : '-NoAuth'}${fp ? ` -Fingerprint "${fp}"` : ''}`
+    : `curl -fsSL ${base}/install-agent.sh | sudo bash -s -- --server ${url} --vm ${name}${token ? ` --token ${token}` : ''}${fp ? ` --fingerprint ${fp}` : ''}`;
+  $('installer').hidden = false;
+  toast(windows ? 'Run it in an administrator PowerShell on the guest' : 'Run it on the guest');
+});
+
+// ---- notifications
+async function loadAlerts() {
+  const a = await api('/api/v1/alerts');
+  $('ntfyURL').value = a.settings?.ntfy_url || '';
+  $('hookURL').value = a.settings?.webhook_url || '';
+  $('alertMsg').textContent = a.last_error ? 'Last delivery failed: ' + a.last_error : '';
+  $('events').innerHTML = a.events.map(e => `<div><span>${e.message}</span><span class="muted">${new Date(e.time).toLocaleString()}</span></div>`).join('') || '<div class="muted">Nothing has happened.</div>';
+}
+actions.saveAlerts = () => attempt(() => api('/api/v1/alerts/settings', { ntfy_url: $('ntfyURL').value.trim(), webhook_url: $('hookURL').value.trim() }, 'PUT'), 'Saved');
+actions.testAlerts = () => attempt(() => api('/api/v1/alerts/test', {}), 'Test sent');
+
+// ---- access
+async function loadAccess() {
+  const [users, tokens, net, st] = await Promise.all([api('/api/v1/auth/users'), api('/api/v1/auth/tokens'), api('/api/v1/server'), api('/api/v1/auth/status')]);
+  auth = { ...auth, ...st };
+  $('users').innerHTML = users.map(u => `<div><b>${u.username}</b><span class="row">
+    <select data-user="${u.username}">${option('user', 'Viewer', u.role)}${option('admin', 'Administrator', u.role)}</select>
+    <button data-act="resetPassword" data-name="${u.username}">Set password</button><button class="danger" data-act="removeUser" data-name="${u.username}">Remove</button></span></div>`).join('');
+  $('tokens').innerHTML = tokens.map(t => `<div><span>${t.name} <span class="muted">${t.role === 'admin' ? 'administrator' : 'read only'}</span></span><button class="danger" data-act="removeToken" data-name="${t.name}">Revoke</button></div>`).join('') || '<div class="muted">No tokens.</div>';
+  $('guestOn').checked = st.guest_enabled;
+  $('noAuth').checked = st.no_auth;
+  $('perVM').checked = net.shared_agent_token_disabled;
+}
+const userPath = name => '/api/v1/auth/users/' + encodeURIComponent(name);
+actions.addUser = () => attempt(async () => {
+  await api('/api/v1/auth/users', { username: $('newUser').value, password: $('newPass').value, role: $('newRole').value });
+  $('newUser').value = $('newPass').value = '';
+  await loadAccess();
+}, 'User added');
+$('users').addEventListener('change', e => attempt(async () => {
+  try { await api(userPath(e.target.dataset.user), { role: e.target.value }, 'PUT'); } finally { await loadAccess(); }
+}, 'Role changed'));
+actions.resetPassword = b => {
+  const password = prompt(`New password for ${b.dataset.name}:`);
+  if (password) attempt(() => api(userPath(b.dataset.name), { password }, 'PUT'), 'Password set');
+};
+actions.removeUser = b => {
+  if (confirm(`Remove ${b.dataset.name}?`)) attempt(async () => { await api(userPath(b.dataset.name), undefined, 'DELETE'); await loadAccess(); });
+};
+actions.addToken = () => attempt(async () => {
+  const t = await api('/api/v1/auth/tokens', { name: $('tokenName').value, role: $('tokenRole').value });
+  $('tokenShown').textContent = 'Copy it now, it is not shown again:\n' + t.token;
+  $('tokenShown').hidden = false;
+  $('tokenName').value = '';
+  await loadAccess();
+});
+actions.removeToken = b => {
+  if (confirm(`Revoke ${b.dataset.name}?`)) attempt(async () => { await api('/api/v1/auth/tokens/' + encodeURIComponent(b.dataset.name), undefined, 'DELETE'); await loadAccess(); });
+};
+$('guestOn').addEventListener('change', e => attempt(() => api('/api/v1/auth/settings', { guest_enabled: e.target.checked }, 'PUT'), 'Saved'));
+$('noAuth').addEventListener('change', e => attempt(() => api('/api/v1/auth/settings', { no_auth: e.target.checked }, 'PUT'), 'Saved'));
+$('perVM').addEventListener('change', e => attempt(() => api('/api/v1/server', { shared_agent_token_disabled: e.target.checked }, 'PUT'), 'Saved'));
+actions.newAgentToken = () => {
+  if (confirm('Replace the shared agent token? Agents using it must be installed again.')) {
+    attempt(() => api('/api/v1/auth/settings', { regenerate_token: true }, 'PUT'), 'Replaced');
+  }
+};
+
+// ---- network
+async function loadNetwork() {
+  const s = await api('/api/v1/server');
+  $('tlsOn').checked = s.tls_enabled;
+  $('tlsOnly').checked = s.https_only;
+  $('frames').value = s.frame_ancestors.join('\n');
+  $('cors').value = s.cors_origins.join('\n');
+  $('fingerprint').textContent = s.tls_enabled ? 'Certificate SHA-256: ' + s.fingerprint : '';
+}
+actions.saveNetwork = () => attempt(async () => {
+  const res = await api('/api/v1/server', { tls_enabled: $('tlsOn').checked, https_only: $('tlsOnly').checked, frame_ancestors: lines('frames'), cors_origins: lines('cors') }, 'PUT');
+  $('netMsg').textContent = res.restarting ? 'Restarting the server…' : 'Saved.';
+  setTimeout(() => attempt(loadNetwork), res.restarting ? 5000 : 100);
+});
+
+// ---- backup
+actions.backup = () => attempt(async () => {
+  const res = await request('/api/v1/backup/export?include_auth=' + $('withAuth').checked);
+  if (!res.ok) throw new Error('Backup failed');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(await res.blob());
+  a.download = `pfc-backup-${new Date().toISOString().slice(0, 10)}.json`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+});
+actions.pickRestore = () => $('restoreFile').click();
+$('restoreFile').addEventListener('change', e => attempt(async () => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  const text = await file.text();
+  const info = await api('/api/v1/backup/inspect', text);
+  const warning = info.is_newer_schema || info.is_downgrade ? '\nIt comes from a newer version: some settings will be ignored.' : '';
+  if (!confirm(`Restore ${file.name}? The current configuration is saved first.${warning}`)) return;
+  await api('/api/v1/backup/restore', text);
+  await load();
+  $('backupMsg').textContent = 'Restored.';
+}));
