@@ -1,0 +1,78 @@
+package telemetry
+
+import (
+	"errors"
+	"time"
+)
+
+// GPUDirective is the fan setting the server asks the guest to apply to a GPU.
+type GPUDirective struct {
+	Mode string `json:"mode"` // "auto" or "manual"
+	PWM  int    `json:"pwm"`
+}
+
+// GPUFans applies server directives and hands GPU fans back to the driver when
+// the server stops answering, stops asking, or the agent exits. A GPU must
+// never stay at an old manual speed with nobody watching its temperature.
+type GPUFans struct {
+	Apply  func(gpuID, mode string, pwm int) error
+	Expiry time.Duration
+
+	applied  map[string]GPUDirective
+	lastSeen time.Time
+}
+
+// Sync applies the directives from a successful heartbeat.
+func (g *GPUFans) Sync(want map[string]GPUDirective, now time.Time) error {
+	g.lastSeen = now
+	if g.applied == nil {
+		g.applied = map[string]GPUDirective{}
+	}
+	var errs []error
+	for id, d := range want {
+		if prev, ok := g.applied[id]; ok && prev == d {
+			continue
+		}
+		if err := g.Apply(id, d.Mode, d.PWM); err != nil {
+			errs = append(errs, err)
+			if d.Mode != "auto" { // may be half applied: keep it releasable
+				g.applied[id] = GPUDirective{Mode: "failed"}
+			}
+			continue
+		}
+		g.applied[id] = d
+	}
+	for id := range g.applied {
+		if _, ok := want[id]; !ok {
+			errs = append(errs, g.release(id))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// Lost is called after a failed heartbeat.
+func (g *GPUFans) Lost(now time.Time) error {
+	if now.Sub(g.lastSeen) < g.Expiry {
+		return nil
+	}
+	return g.ReleaseAll()
+}
+
+// ReleaseAll returns every GPU fan PFC touched to automatic control.
+func (g *GPUFans) ReleaseAll() error {
+	var errs []error
+	for id := range g.applied {
+		errs = append(errs, g.release(id))
+	}
+	return errors.Join(errs...)
+}
+
+func (g *GPUFans) release(id string) error {
+	if g.applied[id].Mode != "auto" {
+		if err := g.Apply(id, "auto", 0); err != nil {
+			return err // stays listed, retried later
+		}
+	}
+	delete(g.applied, id)
+	return nil
+}

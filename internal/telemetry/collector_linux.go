@@ -3,9 +3,11 @@
 package telemetry
 
 import (
+	"errors"
 	"os/exec"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/dasehe/pfc/internal/hwmon"
 )
@@ -82,19 +84,30 @@ func CollectSensors() []SensorReading {
 	return s
 }
 
-// ApplyGPUFan applies an onboard GPU fan directive on Linux via hwmon or nvidia-settings.
+// gpuFans lives as long as the agent so it remembers the mode to restore.
+var gpuFans = sync.OnceValue(func() *hwmon.Manager {
+	m := hwmon.NewManager(hwmon.DefaultBaseDir)
+	_ = m.SetStatePath("/run/pfc/agent_pwm.json")
+	return m
+})
+
+// ApplyGPUFan applies an onboard GPU fan directive on Linux via hwmon.
 func ApplyGPUFan(gpuID, mode string, pwmPct int) error {
-	mgr := hwmon.NewManager(hwmon.DefaultBaseDir)
-	if snap, err := mgr.Discover(); err == nil {
-		for _, f := range snap.Fans {
-			if f.Driver == "amdgpu" || f.Driver == "nouveau" {
-				if mode == "auto" {
-					_ = mgr.RestoreBIOS(f.Driver, f.DevicePath, f.PWMChannel)
-				} else {
-					_ = mgr.SetPWMPercent(f.Driver, f.DevicePath, f.PWMChannel, pwmPct)
-				}
-			}
+	mgr := gpuFans()
+	snap, err := mgr.Discover()
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, f := range snap.Fans {
+		if (f.Driver != "amdgpu" && f.Driver != "nouveau") || f.PWMChannel <= 0 {
+			continue
+		}
+		if mode == "auto" {
+			errs = append(errs, mgr.RestoreBIOS(f.Driver, f.DevicePath, f.PWMChannel))
+		} else {
+			errs = append(errs, mgr.SetPWMPercent(f.Driver, f.DevicePath, f.PWMChannel, pwmPct))
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }

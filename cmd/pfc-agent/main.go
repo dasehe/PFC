@@ -64,14 +64,13 @@ func main() {
 		cfg.VMName = *vmName
 	}
 
-	type gpuDirective struct {
-		Mode string `json:"mode"`
-		PWM  int    `json:"pwm"`
+	gpuFans := &telemetry.GPUFans{
+		Apply:  telemetry.ApplyGPUFan,
+		Expiry: time.Duration(max(cfg.TTLSeconds, 3*cfg.IntervalS)) * time.Second,
 	}
-	lastGPU := map[string]gpuDirective{}
 
 	client := &http.Client{Timeout: 4 * time.Second}
-	send := func() (*updater.ReleaseInfo, map[string]gpuDirective, error) {
+	send := func() (*updater.ReleaseInfo, map[string]telemetry.GPUDirective, error) {
 		if !cfg.Enabled {
 			return nil, nil, nil
 		}
@@ -105,10 +104,12 @@ func main() {
 			return nil, nil, fmt.Errorf("server returned %s", resp.Status)
 		}
 		var ack struct {
-			Update     *updater.ReleaseInfo    `json:"update"`
-			GPUTargets map[string]gpuDirective `json:"gpu_targets"`
+			Update     *updater.ReleaseInfo              `json:"update"`
+			GPUTargets map[string]telemetry.GPUDirective `json:"gpu_targets"`
 		}
-		_ = json.NewDecoder(resp.Body).Decode(&ack)
+		if err := json.NewDecoder(resp.Body).Decode(&ack); err != nil {
+			return nil, nil, fmt.Errorf("bad reply: %w", err)
+		}
 		return ack.Update, ack.GPUTargets, nil
 	}
 
@@ -129,16 +130,13 @@ func main() {
 		upd, gpuTargets, err := send()
 		if err != nil {
 			log.Printf("telemetry error: %v", err)
+			if err := gpuFans.Lost(time.Now()); err != nil {
+				log.Printf("gpu fan release error: %v", err)
+			}
 			return
 		}
-		for gpuID, dir := range gpuTargets {
-			if prev, ok := lastGPU[gpuID]; !ok || prev.Mode != dir.Mode || prev.PWM != dir.PWM {
-				if err := telemetry.ApplyGPUFan(gpuID, dir.Mode, dir.PWM); err != nil {
-					log.Printf("gpu fan (%s) error: %v", gpuID, err)
-				} else {
-					lastGPU[gpuID] = dir
-				}
-			}
+		if err := gpuFans.Sync(gpuTargets, time.Now()); err != nil {
+			log.Printf("gpu fan error: %v", err)
 		}
 		if upd != nil && upd.TagName != "" && upd.TagName != Version {
 			log.Printf("applying agent update %s -> %s...", Version, upd.TagName)
@@ -147,6 +145,7 @@ func main() {
 				return
 			}
 			log.Printf("agent updated to %s, restarting...", upd.TagName)
+			_ = gpuFans.ReleaseAll()
 			updater.RestartSelf()
 			os.Exit(0)
 		}
@@ -160,6 +159,9 @@ func main() {
 		select {
 		case <-ctx.Done():
 			log.Println("pfc-agent stopping")
+			if err := gpuFans.ReleaseAll(); err != nil {
+				log.Printf("gpu fan release error: %v", err)
+			}
 			return
 		case <-ticker.C:
 			handleTick()
