@@ -150,6 +150,7 @@ func (e *Engine) StartAutoSetup(installDrivers, calibrate bool) error {
 				e.mu.Lock()
 			}
 			if rpm <= 0 {
+				_ = e.hw.RestoreBIOS(hf.Driver, hf.DevicePath, hf.PWMChannel)
 				continue // skip unconnected header
 			}
 			id := fmt.Sprintf("%s-pwm%d", hf.Driver, hf.PWMChannel)
@@ -229,6 +230,14 @@ func (e *Engine) StartAutoSetup(installDrivers, calibrate bool) error {
 				break
 			}
 		}
+		if cpuRef == nil {
+			for _, t := range snap.Temps {
+				if t.Driver == "k10temp" || t.Driver == "coretemp" || t.Driver == "zenpower" {
+					cpuRef = &config.SensorRef{Source: "host", SensorID: t.ID}
+					break
+				}
+			}
+		}
 		if cpuRef == nil && len(snap.Temps) > 0 {
 			r := config.SensorRef{Source: "host", SensorID: snap.Temps[0].ID}
 			cpuRef = &r
@@ -294,7 +303,7 @@ func (e *Engine) StartAutoSetup(installDrivers, calibrate bool) error {
 		// Assign auto-host-cpu to newly added fans
 		for i := range e.cfg.Fans {
 			for _, id := range addedIDs {
-				if e.cfg.Fans[i].ID == id && e.cfg.Fans[i].CurveID == "" || e.cfg.Fans[i].CurveID == "default-quiet" {
+				if e.cfg.Fans[i].ID == id && (e.cfg.Fans[i].CurveID == "" || e.cfg.Fans[i].CurveID == "default-quiet") {
 					if hasCurveID(e.cfg.Curves, "auto-host-cpu") {
 						e.cfg.Fans[i].CurveID = "auto-host-cpu"
 					}
