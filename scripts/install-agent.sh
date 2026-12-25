@@ -58,6 +58,12 @@ fi
 TMP="$(mktemp)"
 
 curl -fsSL "$URL" -o "$TMP"
+SUM="$(curl -fsSL "${URL%/*}/checksums.txt" | awk -v a="$ASSET" '$2 == a {print $1}')"
+if [[ -z "$SUM" ]] || ! echo "${SUM}  ${TMP}" | sha256sum -c --status; then
+  echo "Checksum verification failed for ${ASSET}"
+  rm -f "$TMP"
+  exit 1
+fi
 install -m 0755 "$TMP" "$BIN_PATH"
 rm -f "$TMP"
 

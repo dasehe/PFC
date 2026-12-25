@@ -49,7 +49,14 @@ fi
 TMP="$(mktemp)"
 
 echo "Downloading ${ASSET}..."
-if ! curl -fsSL "$URL" -o "$TMP"; then
+if curl -fsSL "$URL" -o "$TMP"; then
+  SUM="$(curl -fsSL "${URL%/*}/checksums.txt" | awk -v a="$ASSET" '$2 == a {print $1}')"
+  if [[ -z "$SUM" ]] || ! echo "${SUM}  ${TMP}" | sha256sum -c --status; then
+    echo "Checksum verification failed for ${ASSET}"
+    rm -f "$TMP"
+    exit 1
+  fi
+else
   echo "Release download failed; checking if Go is available to build from source..."
   if command -v go >/dev/null 2>&1 && command -v git >/dev/null 2>&1; then
     SRC_DIR="$(mktemp -d)"
@@ -105,6 +112,13 @@ EOF
   chmod 0600 "$CFG_PATH"
 fi
 
+# Older binaries have no -restore flag and never ping the watchdog.
+SAFETY=""
+if "$BIN_PATH" -h 2>&1 | grep -q -- '-restore'; then
+  SAFETY="ExecStopPost=-${BIN_PATH} -restore
+WatchdogSec=30"
+fi
+
 cat > "$SVC_PATH" <<EOF
 [Unit]
 Description=PFC - Proxmox Fan Control Server
@@ -115,6 +129,7 @@ Type=simple
 ExecStart=${BIN_PATH} -config ${CFG_PATH}
 Restart=always
 RestartSec=2
+${SAFETY}
 
 [Install]
 WantedBy=multi-user.target

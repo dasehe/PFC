@@ -1,6 +1,8 @@
 package updater
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/xml"
 	"fmt"
@@ -16,6 +18,9 @@ import (
 )
 
 const DefaultRepo = "dasehe/PFC"
+
+// downloadPrefix is the only place binaries may be installed from.
+var downloadPrefix = "https://github.com/" + DefaultRepo + "/releases/download/"
 
 type ReleaseInfo struct {
 	TagName    string `json:"tag_name"`
@@ -282,6 +287,11 @@ func Apply(rel *ReleaseInfo) error {
 	if rel == nil || rel.AssetURL == "" {
 		return fmt.Errorf("missing release asset URL")
 	}
+	// The URL may come from a server over plain HTTP: trust only our releases.
+	sumsURL, asset, err := checksumsURL(rel.AssetURL)
+	if err != nil {
+		return err
+	}
 	exePath, err := os.Executable()
 	if err != nil {
 		return err
@@ -292,6 +302,10 @@ func Apply(rel *ReleaseInfo) error {
 	}
 
 	client := &http.Client{Timeout: 60 * time.Second}
+	want, err := fetchChecksum(client, sumsURL, asset)
+	if err != nil {
+		return fmt.Errorf("checksum: %w", err)
+	}
 	resp, err := client.Get(rel.AssetURL)
 	if err != nil {
 		return err
@@ -306,7 +320,8 @@ func Apply(rel *ReleaseInfo) error {
 	if err != nil {
 		return err
 	}
-	n, err := io.Copy(f, resp.Body)
+	sum := sha256.New()
+	n, err := io.Copy(f, io.TeeReader(resp.Body, sum))
 	closeErr := f.Close()
 	if err != nil {
 		_ = os.Remove(tmpPath)
@@ -319,6 +334,11 @@ func Apply(rel *ReleaseInfo) error {
 	if n < 1024*100 {
 		_ = os.Remove(tmpPath)
 		return fmt.Errorf("downloaded binary unexpectedly small (%d bytes)", n)
+	}
+
+	if got := hex.EncodeToString(sum.Sum(nil)); got != want {
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("checksum mismatch for %s", asset)
 	}
 
 	hdr := make([]byte, 4)
@@ -358,4 +378,42 @@ func Apply(rel *ReleaseInfo) error {
 	}
 
 	return os.Rename(tmpPath, exePath)
+}
+
+// checksumsURL validates an asset URL and returns its release's checksum file.
+func checksumsURL(assetURL string) (sums, asset string, err error) {
+	bad := fmt.Errorf("refusing to download from %q: not a %s release", assetURL, DefaultRepo)
+	if len(assetURL) <= len(downloadPrefix) || !strings.EqualFold(assetURL[:len(downloadPrefix)], downloadPrefix) {
+		return "", "", bad
+	}
+	tag, name, ok := strings.Cut(assetURL[len(downloadPrefix):], "/")
+	if !ok || !safeSegment(tag) || !safeSegment(name) {
+		return "", "", bad
+	}
+	return assetURL[:len(assetURL)-len(name)] + "checksums.txt", name, nil
+}
+
+func safeSegment(s string) bool {
+	return s != "" && s != "." && s != ".." && !strings.ContainsAny(s, `/\?#%`)
+}
+
+func fetchChecksum(client *http.Client, url, asset string) (string, error) {
+	resp, err := client.Get(url)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("checksums.txt returned %s", resp.Status)
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
+	if err != nil {
+		return "", err
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		if f := strings.Fields(line); len(f) == 2 && strings.TrimPrefix(f[1], "*") == asset && len(f[0]) == 64 {
+			return strings.ToLower(f[0]), nil
+		}
+	}
+	return "", fmt.Errorf("%s not listed in checksums.txt", asset)
 }

@@ -28,9 +28,22 @@ if (-not $NoAuth -and -not $Token) { $Token = Read-Host "Enter PFC Agent Token (
 
 New-Item -ItemType Directory -Force -Path $InstallDir, $CfgDir | Out-Null
 
-$Url = "https://github.com/$Repo/releases/latest/download/pfc-agent-windows-amd64.exe"
+$Asset = "pfc-agent-windows-amd64.exe"
+$Base = "https://github.com/$Repo/releases/latest/download"
 Write-Host "Downloading pfc-agent.exe..."
-Invoke-WebRequest -Uri $Url -OutFile $BinPath
+$Tmp = "$BinPath.download"
+Invoke-WebRequest -Uri "$Base/$Asset" -OutFile $Tmp -UseBasicParsing
+$SumsFile = "$BinPath.checksums"
+Invoke-WebRequest -Uri "$Base/checksums.txt" -OutFile $SumsFile -UseBasicParsing
+$Line = Get-Content $SumsFile | Where-Object { ($_ -split '\s+')[1] -eq $Asset }
+Remove-Item $SumsFile -Force
+if (-not $Line -or (Get-FileHash $Tmp -Algorithm SHA256).Hash -ne ($Line -split '\s+')[0]) {
+    Remove-Item $Tmp -Force
+    throw "Checksum verification failed for $Asset"
+}
+Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
+Stop-Process -Name "pfc-agent" -Force -ErrorAction SilentlyContinue
+Move-Item -Path $Tmp -Destination $BinPath -Force
 
 $Cfg = @{
     server_url = $ServerUrl
@@ -42,6 +55,8 @@ $Cfg = @{
 } | ConvertTo-Json
 
 [System.IO.File]::WriteAllText($CfgPath, $Cfg, (New-Object System.Text.UTF8Encoding($false)))
+# The file holds the token: SYSTEM and Administrators only.
+icacls $CfgPath /inheritance:r /grant:r "*S-1-5-18:F" "*S-1-5-32-544:F" | Out-Null
 
 $Action = New-ScheduledTaskAction -Execute $BinPath -Argument "-config `"$CfgPath`""
 $Trigger = New-ScheduledTaskTrigger -AtStartup

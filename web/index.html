@@ -539,6 +539,15 @@
     let cfg = null, hw = null, statusData = null, pollTimer = null, wizard = null, authState = null, serverHost = '';
     let showHiddenSensors = false, lastGPUKeys = '', lastCalDone = false, dismissedCalKey = '', dismissedIdentKey = '';
 
+    // Names come from guests and other users: swap markup characters for look-alikes
+    // before any of them reaches innerHTML or an inline handler.
+    const UNSAFE_CHARS = { '<': '\u2039', '>': '\u203a', '"': '\u201d', "'": '\u2019', '`': '\u2019', '&': '\uff06', '\\': '\uff3c' };
+    function scrub(v) {
+      if (typeof v === 'string') return v.replace(/[<>"'`&\\]/g, c => UNSAFE_CHARS[c]);
+      if (Array.isArray(v)) return v.map(scrub);
+      if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [scrub(k), scrub(x)]));
+      return v;
+    }
     function normUrl(u) { return (u || '').trim().replace(/\/+$/, ''); }
     function getSavedServers() {
       try { return JSON.parse(localStorage.getItem('pfc_servers') || '[]'); } catch { return []; }
@@ -1047,7 +1056,7 @@
         throw new Error('Authentication required');
       }
       if (!res.ok) throw new Error(await res.text());
-      return res.json();
+      return scrub(await res.json());
     }
 
     async function submitLogin(e) {
@@ -1478,6 +1487,8 @@
           }
         }
         if (barEl) barEl.style.width = f.target_pwm + '%';
+        const errEl = document.getElementById('ferr-' + f.id);
+        if (errEl) errEl.textContent = f.last_error || '';
       });
       renderGPUs();
       renderIdentifyBox();
@@ -1705,6 +1716,7 @@
             <span id="rpm-${f.id}" class="fan-rpm">-- RPM</span>
           </div>
           <div class="bar"><div id="bar-${f.id}" style="width:0%"></div></div>
+          <div id="ferr-${f.id}" class="hint" style="color:var(--red)"></div>
           <div class="field"><span>Target PWM</span><strong id="pwm-${f.id}">--%</strong></div>
           <div class="field"><span>Source Temp</span><strong id="srct-${f.id}" style="color:var(--text)">--</strong></div>
           <div class="field"><span>Enabled</span><input type="checkbox" ${f.enabled ? 'checked' : ''} onchange="cfg.fans[${idx}].enabled=this.checked" style="width:auto" /></div>
@@ -1757,13 +1769,18 @@
       await pollStatus();
     }
 
+    async function stopCalibrate() {
+      await api('/api/v1/fans/calibrate', { method: 'POST', body: JSON.stringify({ stop: true }) });
+      await pollStatus();
+    }
+
     function renderCalibrateBox() {
       const box = document.getElementById('calibrateBox');
       const cal = statusData?.calibrate;
       if (!cal || (!cal.active && !cal.done)) { box.style.display = 'none'; return; }
       const calKey = `${cal.fan_id}:${cal.phase}:${cal.start_pwm}:${cal.stop_pwm}:${cal.done}`;
       if (cal.done && dismissedCalKey === calKey) { box.style.display = 'none'; return; }
-      if (cal.done && !lastCalDone) {
+      if (cal.done && !cal.error && !lastCalDone) {
         lastCalDone = true;
         // Merge only the newly calibrated fan's measured values so unsaved edits (e.g. Min/Max %, curves, other fans) are never wiped.
         const target = cfg?.fans?.find(x => x.id === cal.fan_id);
@@ -1779,8 +1796,10 @@
       }
       if (cal.active) { lastCalDone = false; dismissedCalKey = ''; }
       box.style.display = 'block';
-      const body = cal.active
-        ? `<strong>Calibrating ${cal.fan_id}</strong> (${cal.phase}): ${cal.current_pwm}% → ${cal.current_rpm} RPM`
+      const body = cal.error
+        ? `<strong style="color:var(--red)">Calibration aborted (${cal.fan_id})</strong>: ${cal.error}. Previous values kept.`
+        : cal.active
+        ? `<strong>Calibrating ${cal.fan_id}</strong> (${cal.phase}): ${cal.current_pwm}% → ${cal.current_rpm} RPM <button onclick="stopCalibrate()" style="padding:1px 8px;font-size:0.75rem;color:var(--red)">Stop</button>`
         : `<strong>Calibration complete (${cal.fan_id})</strong>: Start = <strong>${cal.start_pwm}%</strong>${cal.start_rpm ? ` (${cal.start_rpm} RPM)` : ''} · Stop = <strong>${cal.stop_pwm}%</strong>${cal.min_rpm ? ` (${cal.min_rpm} RPM)` : ''}${cal.max_rpm ? ` · Max = <strong>${cal.max_rpm} RPM</strong>` : ''}${(cal.eff_min_pwm || (cal.eff_max_pwm && cal.eff_max_pwm < 100)) ? ` · Eff Range = <strong>${cal.eff_min_pwm||0}%–${cal.eff_max_pwm||100}%</strong>` : ''}`;
       box.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><span>${body}</span><button onclick="dismissedCalKey='${calKey}';document.getElementById('calibrateBox').style.display='none'" title="Close" style="padding:1px 7px;font-size:0.78rem;flex-shrink:0">×</button></div>`;
     }
