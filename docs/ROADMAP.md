@@ -35,7 +35,8 @@
 - [ ] Optional lightweight tray icon for Windows/Linux to toggle VM-assisted mode or switch profiles in one click.
 
 ## Pending
-- [ ] Validate the safety paths on real hardware (Nuvoton, ITE, Dell SMM, AMD and NVIDIA GPUs).
+- [x] Safety paths validated on real hardware (Nuvoton NCT6798, ITE IT8689, Dell SMM, nouveau; AMD and NVIDIA guests).
+- [ ] AMD GPU fan control from a Windows service (ADLX needs a desktop session).
 - [ ] HTTPS in the server.
 - [ ] Apply a guest `desired_profile` (opt-in per VM).
 - [ ] Split `web/index.html` and `internal/api/api.go`.
