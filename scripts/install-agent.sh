@@ -8,6 +8,7 @@ CFG_PATH="${CFG_DIR}/agent.json"
 SVC_PATH="/etc/systemd/system/pfc-agent.service"
 SERVER_URL=""
 TOKEN=""
+FINGERPRINT=""
 CHANNEL="stable"
 VM_NAME="$(hostname 2>/dev/null || cat /etc/hostname 2>/dev/null || uname -n)"
 UNINSTALL="false"
@@ -17,6 +18,7 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --server) SERVER_URL="$2"; shift 2 ;;
     --token) TOKEN="$2"; shift 2 ;;
+    --fingerprint) FINGERPRINT="$2"; shift 2 ;;
     --vm) VM_NAME="$2"; shift 2 ;;
     --channel) CHANNEL="$2"; shift 2 ;;
     --uninstall|--purge) UNINSTALL="true"; shift ;;
@@ -116,6 +118,7 @@ cat > "$CFG_PATH" <<EOF
   "server_url": "${SERVER_URL}",
   "auth_token": "${TOKEN}",
   "vm_name": "${VM_NAME}",
+  "server_fingerprint": "${FINGERPRINT}",
   "interval_s": 3,
   "ttl_seconds": 10,
   "enabled": true

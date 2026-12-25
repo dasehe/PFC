@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "feature/**", "fix/**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+      - run: test -z "$(gofmt -l .)"
+      - run: go vet ./...
+      - run: go test -race ./...
+      - run: GOOS=windows go build ./... && GOARCH=arm64 go build ./...
+      - run: bash -n scripts/install-server.sh scripts/install-agent.sh
+      - run: for f in web/js/*.js; do node --check "$f"; done
+
+  # The installer's own script, on every distribution family it supports.
+  driver:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["debian:12", "debian:13", "ubuntu:22.04", "ubuntu:24.04", "fedora:latest", "rockylinux:9", "opensuse/tumbleweed", "archlinux:latest", "alpine:3"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+      - name: Extract the script the installer runs
+        run: go run ./scripts/ci/buildscript > it87-ci.sh
+      - name: Build it87 in ${{ matrix.image }}
+        run: docker run --rm -v "$PWD/it87-ci.sh:/it87-ci.sh:ro" ${{ matrix.image }} sh -c 'command -v bash >/dev/null || apk add -q bash; bash /it87-ci.sh'

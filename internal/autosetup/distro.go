@@ -86,9 +86,10 @@ install_build_tools() {
 // update on systems without DKMS.
 const it87Source = "/var/lib/pfc/it87"
 
-// it87Revisions are tried in order: upstream's newest first, then revisions
-// known to compile on older kernels (tested from 5.14 to 7.3).
-const it87Revisions = "origin/HEAD 92bd278 0325dc1"
+// it87Revisions are the only commits of the third party driver ever built (it
+// runs as root): the newest reviewed one first, then two that compile on older
+// kernels. Tested from 5.14 to 7.3. Update them deliberately.
+const it87Revisions = "7acfdb0d52c99bb619fbf81def54d3efd5269eba 92bd27843ec7c27701cc97f9df0ea36094b42930 0325dc186f8774abd6e869996b71ad02eda1a96a"
 
 const it87BuildScript = `set -e
 install_build_tools
@@ -121,7 +122,7 @@ build_it87() {
 }
 built=""
 for rev in ` + it87Revisions + `; do
-  git checkout -q "$rev" 2>/dev/null || continue
+  git checkout -q "$rev" 2>/dev/null || { git fetch -q origin && git checkout -q "$rev"; } || continue
   if build_it87; then built="$rev"; break; fi
   echo "it87 $rev does not build on $K, trying an earlier one"
 done
