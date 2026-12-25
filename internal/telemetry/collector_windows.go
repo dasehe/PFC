@@ -141,11 +141,7 @@ func describeFanControl(g *GPUInfo) {
 			g.setControl(true, fmt.Sprintf("%d fan(s), NVML", fans))
 		}
 	case g.Vendor == "AMD":
-		if _, err := getADLXSystem(); err != nil {
-			g.setControl(false, "the AMD driver only allows fan control from a signed-in desktop session")
-		} else {
-			g.setControl(true, "AMD ADLX")
-		}
+		g.setControl(amdFanControl())
 	default:
 		g.setControl(false, "no supported fan control interface")
 	}
@@ -165,13 +161,7 @@ func ApplyGPUFan(gpuID, mode string, pwmPct int) error {
 		}
 		return setNVIDIAFan(i, mode, pwmPct)
 	}
-	if err := setADLXGPUFan(mode, pwmPct); err != nil {
-		if err2 := setAMDGPUFan(mode, pwmPct); err2 != nil {
-			return fmt.Errorf("adlx: %v; adl2: %w", err, err2)
-		}
-		return nil
-	}
-	return nil
+	return setAMDGPUFan(mode, pwmPct)
 }
 
 func findNvidiaSMI() string {

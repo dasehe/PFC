@@ -110,11 +110,13 @@ func main() {
 	}
 
 	client := &http.Client{Timeout: 4 * time.Second}
+	var lastGPUs []telemetry.GPUInfo
 	send := func() (*updater.ReleaseInfo, map[string]telemetry.GPUDirective, error) {
 		if !cfg.Enabled {
 			return nil, nil, nil
 		}
 		sensors, gpus := telemetry.CollectAll()
+		lastGPUs = gpus
 		payload := map[string]any{
 			"vm_name":         cfg.VMName,
 			"os":              runtime.GOOS,
@@ -187,7 +189,7 @@ func main() {
 			}
 			return
 		}
-		if err := gpuFans.Sync(gpuTargets, time.Now()); err != nil {
+		if err := gpuFans.Sync(telemetry.Guard(gpuTargets, lastGPUs), time.Now()); err != nil {
 			log.Printf("gpu fan error: %v", err)
 		}
 		if upd != nil && upd.TagName != "" && upd.TagName != Version {

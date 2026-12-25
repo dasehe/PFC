@@ -27,3 +27,11 @@ func TestGPUFansReleasedWhenServerIsLost(t *testing.T) {
 		t.Fatal("GPU left in manual after its control was removed")
 	}
 }
+
+func TestHotGPUGoesBackToItsDriver(t *testing.T) {
+	want := map[string]GPUDirective{"a": {Mode: "manual", PWM: 30}, "b": {Mode: "manual", PWM: 30}}
+	got := Guard(want, []GPUInfo{{ID: "a", TempEdgeC: 90}, {ID: "b", TempEdgeC: 60}})
+	if got["a"].Mode != "auto" || got["b"].Mode != "manual" {
+		t.Fatalf("%+v", got)
+	}
+}

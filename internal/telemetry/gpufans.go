@@ -64,6 +64,20 @@ func (g *GPUFans) Recover() error {
 	return err
 }
 
+// HotGPUTempC is where the guest stops honouring a fixed duty on its own.
+const HotGPUTempC = 88
+
+// Guard hands a GPU back to its driver while it is too hot for a fixed speed.
+func Guard(want map[string]GPUDirective, gpus []GPUInfo) map[string]GPUDirective {
+	for _, g := range gpus {
+		d, ok := want[g.ID]
+		if ok && d.PWM < 100 && max(g.TempEdgeC, g.TempHotspotC-15) >= HotGPUTempC {
+			want[g.ID] = GPUDirective{Mode: "auto"}
+		}
+	}
+	return want
+}
+
 // Sync applies the directives from a successful heartbeat.
 func (g *GPUFans) Sync(want map[string]GPUDirective, now time.Time) error {
 	g.lastSeen = now

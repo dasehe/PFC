@@ -3,8 +3,10 @@
 package telemetry
 
 import (
-	"errors"
+	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -76,18 +78,11 @@ func CollectAll() ([]SensorReading, []GPUInfo) {
 			})
 		}
 	}
-	controllable := false
-	if snap, err := gpuFans().Discover(); err == nil {
-		for _, f := range snap.Fans {
-			controllable = controllable || ((f.Driver == "amdgpu" || f.Driver == "nouveau") && f.PWMChannel > 0)
-		}
-	}
 	for i := range gpus {
-		if controllable && gpus[i].Vendor != "NVIDIA" {
-			gpus[i].setControl(true, "hwmon")
-		} else {
-			gpus[i].setControl(false, "no writable fan interface in this guest")
+		if f, ok := hwmonFan(strings.TrimRight(gpus[i].ID, "0123456789")); ok {
+			gpus[i].FanRPM, gpus[i].FanPct = f.RPM, f.PWM*100/255
 		}
+		gpus[i].setControl(describeFanControl(gpus[i].ID))
 	}
 	return out, gpus
 }
@@ -104,23 +99,102 @@ var gpuFans = sync.OnceValue(func() *hwmon.Manager {
 	return m
 })
 
-// ApplyGPUFan applies an onboard GPU fan directive on Linux via hwmon.
+func amdCurvePath() string {
+	m, _ := filepath.Glob("/sys/class/drm/card*/device/gpu_od/fan_ctrl/fan_curve")
+	if len(m) == 0 {
+		return ""
+	}
+	return m[0]
+}
+
+// hwmonFan returns the writable fan channel of a GPU driver.
+func hwmonFan(driver string) (hwmon.FanChannel, bool) {
+	if snap, err := gpuFans().Discover(); err == nil {
+		for _, f := range snap.Fans {
+			if f.Driver == driver && f.PWMChannel > 0 {
+				return f, true
+			}
+		}
+	}
+	return hwmon.FanChannel{}, false
+}
+
+// pwmWritable probes once: RDNA3 exposes pwm1 but rejects every write.
+var pwmWritable = sync.OnceValue(func() bool {
+	f, ok := hwmonFan("amdgpu")
+	if !ok {
+		return false
+	}
+	m := gpuFans()
+	err := m.SetPWMPercent(f.Driver, f.DevicePath, f.PWMChannel, max(f.PWM*100/255, 30))
+	_ = m.RestoreBIOS(f.Driver, f.DevicePath, f.PWMChannel)
+	return err == nil
+})
+
+var nvmlFans sync.Map // GPU index -> fan count or error
+
+func describeFanControl(id string) (bool, string) {
+	switch {
+	case strings.HasPrefix(id, "nv"):
+		i, _ := strconv.Atoi(strings.TrimPrefix(id, "nv"))
+		v, ok := nvmlFans.Load(i)
+		if !ok {
+			out, err := nvml(i, "probe")
+			if err != nil {
+				return false, "NVML not usable: " + err.Error()
+			}
+			v = out
+			nvmlFans.Store(i, v)
+		}
+		if v.(string) == "0" {
+			return false, "the card reports no controllable fan"
+		}
+		return true, v.(string) + " fan(s), NVML"
+	case strings.HasPrefix(id, "amdgpu"):
+		if amdCurvePath() != "" {
+			return true, "amdgpu fan curve"
+		}
+		if pwmWritable() {
+			return true, "hwmon"
+		}
+		return false, "this card needs the amdgpu overdrive feature: run the installer again and reboot the guest"
+	default:
+		if _, ok := hwmonFan(strings.TrimRight(id, "0123456789")); ok {
+			return true, "hwmon"
+		}
+		return false, "no writable fan interface in this guest"
+	}
+}
+
+// ApplyGPUFan applies a GPU fan directive on Linux.
 func ApplyGPUFan(gpuID, mode string, pwmPct int) error {
-	mgr := gpuFans()
-	snap, err := mgr.Discover()
-	if err != nil {
+	if index, ok := strings.CutPrefix(gpuID, "nv"); ok {
+		i, err := strconv.Atoi(index)
+		if err != nil {
+			return fmt.Errorf("unknown GPU %q", gpuID)
+		}
+		action := "auto"
+		if mode != "auto" {
+			action = strconv.Itoa(pwmPct)
+		}
+		_, err = nvml(i, action)
 		return err
 	}
-	var errs []error
-	for _, f := range snap.Fans {
-		if (f.Driver != "amdgpu" && f.Driver != "nouveau") || f.PWMChannel <= 0 {
-			continue
+	driver := strings.TrimRight(gpuID, "0123456789")
+	if path := amdCurvePath(); driver == "amdgpu" && path != "" {
+		err := applyAMDCurve(path, mode, pwmPct)
+		if f, ok := hwmonFan(driver); ok && mode == "auto" && err == nil {
+			// Without this the fan stays at its last speed after the curve reset.
+			err = os.WriteFile(filepath.Join(f.HwmonDir, fmt.Sprintf("pwm%d_enable", f.PWMChannel)), []byte("2"), 0o644)
 		}
-		if mode == "auto" {
-			errs = append(errs, mgr.RestoreBIOS(f.Driver, f.DevicePath, f.PWMChannel))
-		} else {
-			errs = append(errs, mgr.SetPWMPercent(f.Driver, f.DevicePath, f.PWMChannel, pwmPct))
-		}
+		return err
 	}
-	return errors.Join(errs...)
+	f, ok := hwmonFan(driver)
+	if !ok {
+		return fmt.Errorf("%s: no writable fan interface", gpuID)
+	}
+	if mode == "auto" {
+		return gpuFans().RestoreBIOS(f.Driver, f.DevicePath, f.PWMChannel)
+	}
+	return gpuFans().SetPWMPercent(f.Driver, f.DevicePath, f.PWMChannel, pwmPct)
 }

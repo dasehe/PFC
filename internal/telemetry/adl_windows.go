@@ -179,22 +179,6 @@ type adlFanSpeedValue struct {
 	Flags     int32
 }
 
-type adlOD8SingleSet struct {
-	Value     int32
-	Requested int32
-	Reset     int32
-}
-
-type adlOD8SetSetting struct {
-	Count int32
-	Table [64]adlOD8SingleSet
-}
-
-type adlOD8CurrentSetting struct {
-	Count int32
-	Vals  [64]int32
-}
-
 // setAMDGPUFan sets AMD GPU fan to "auto" (Zero-RPM/driver default) or "manual" (pwmPct).
 func setAMDGPUFan(mode string, pwmPct int) error {
 	if err := adlDLL.Load(); err != nil {
@@ -220,37 +204,13 @@ func setAMDGPUFan(mode string, pwmPct int) error {
 		pwmPct = 100
 	}
 
-	for i := int32(0); i < numAdapters; i++ {
-		// 1. Try Overdrive 8 (RDNA1/2/3 e.g. RX 7600 XT)
-		if adl2OD8CurGet.Find() == nil && adl2OD8Set.Find() == nil {
-			cur := adlOD8CurrentSetting{Count: 64}
-			if r, _, _ := adl2OD8CurGet.Call(ctx, uintptr(i), uintptr(unsafe.Pointer(&cur))); r == 0 {
-				set := adlOD8SetSetting{Count: cur.Count}
-				if set.Count <= 0 || set.Count > 64 {
-					set.Count = 64
-				}
-				speedIndices := []int{20, 22, 24, 26, 28}
-				if mode == "auto" {
-					set.Table[15] = adlOD8SingleSet{Reset: 1}
-					set.Table[19] = adlOD8SingleSet{Reset: 1}
-					for _, idx := range speedIndices {
-						set.Table[idx] = adlOD8SingleSet{Reset: 1}
-					}
-				} else {
-					set.Table[15] = adlOD8SingleSet{Value: 0, Requested: 1}  // disable Zero-RPM
-					set.Table[19] = adlOD8SingleSet{Value: 25, Requested: 1} // ensure Temp1 <= idle temp
-					for _, idx := range speedIndices {
-						set.Table[idx] = adlOD8SingleSet{Value: int32(pwmPct), Requested: 1}
-					}
-				}
-				outCur := adlOD8CurrentSetting{Count: set.Count}
-				if r2, _, _ := adl2OD8Set.Call(ctx, uintptr(i), uintptr(unsafe.Pointer(&set)), uintptr(unsafe.Pointer(&outCur))); r2 == 0 {
-					return nil
-				}
-			}
-		}
+	if adapter, info, ok := od8Adapter(ctx, numAdapters); ok {
+		return od8Apply(ctx, adapter, info, mode, pwmPct)
+	}
 
-		// 2. Fallback: Overdrive N (Polaris/Vega)
+	// Cards older than RDNA.
+	for i := int32(0); i < numAdapters; i++ {
+		// Overdrive N (Polaris/Vega)
 		if adl2ODNFanGet.Find() == nil && adl2ODNFanSet.Find() == nil {
 			var fc adlODNFanControl
 			if r, _, _ := adl2ODNFanGet.Call(ctx, uintptr(i), uintptr(unsafe.Pointer(&fc))); r == 0 {
@@ -296,4 +256,22 @@ func setAMDGPUFan(mode string, pwmPct int) error {
 		}
 	}
 	return fmt.Errorf("gpu fan control not supported by active ADL Overdrive interface")
+}
+
+// amdFanControl reports how this AMD card's fan can be driven.
+func amdFanControl() (bool, string) {
+	if err := adlDLL.Load(); err != nil {
+		return false, "AMD driver library not found"
+	}
+	var ctx uintptr
+	if r, _, _ := adl2MainCreate.Call(adlMallocCB, 0, uintptr(unsafe.Pointer(&ctx))); r != 0 || ctx == 0 {
+		return false, "AMD driver interface unavailable"
+	}
+	defer adl2MainDestroy.Call(ctx)
+	var n int32
+	adl2NumAdapters.Call(ctx, uintptr(unsafe.Pointer(&n)))
+	if _, info, ok := od8Adapter(ctx, n); ok {
+		return true, fmt.Sprintf("AMD Overdrive8, %d-100 %%", info.Table[od8CurveTemp1+1].Min)
+	}
+	return true, "older AMD driver interface, not tested"
 }
