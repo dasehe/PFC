@@ -36,7 +36,7 @@
 
 ## Pending
 - [x] Safety paths validated on real hardware (Nuvoton NCT6798, ITE IT8689, Dell SMM, nouveau; AMD and NVIDIA guests).
-- [ ] AMD GPU fan control from a Windows service (ADLX needs a desktop session).
+- [x] AMD GPU fan control from a Windows service with nobody signed in (ADL Overdrive8).
 - [ ] HTTPS in the server.
 - [ ] Apply a guest `desired_profile` (opt-in per VM).
 - [ ] Split `web/index.html` and `internal/api/api.go`.

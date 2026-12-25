@@ -35,6 +35,10 @@ if [[ "$UNINSTALL" == "true" ]]; then
   [[ -x "$BIN_PATH" ]] && "$BIN_PATH" -release 2>/dev/null || true
   rm -f "$SVC_PATH" "$BIN_PATH" "${BIN_PATH}.bak" "$CFG_PATH" "${CFG_DIR}/gpufans.manual"
   rmdir "$CFG_DIR" 2>/dev/null || true
+  if [[ -f /etc/default/grub.d/99-pfc-amdgpu.cfg ]]; then
+    rm -f /etc/default/grub.d/99-pfc-amdgpu.cfg
+    update-grub >/dev/null 2>&1 || true
+  fi
   systemctl daemon-reload
   echo "pfc-agent uninstalled."
   exit 0
@@ -103,6 +107,21 @@ WantedBy=multi-user.target
 EOF
 
 systemctl daemon-reload
-systemctl enable --now pfc-agent.service
+systemctl enable pfc-agent.service
+systemctl restart pfc-agent.service
 echo "pfc-agent installed and reporting to ${SERVER_URL} as ${VM_NAME}."
 "$BIN_PATH" -config "$CFG_PATH" -detect 2>/dev/null || true
+
+# Recent AMD cards only allow fan control with the amdgpu overdrive feature.
+MASK_FILE=/sys/module/amdgpu/parameters/ppfeaturemask
+if [[ -r $MASK_FILE ]] && command -v update-grub >/dev/null 2>&1 \
+   && ! compgen -G '/sys/class/drm/card*/device/gpu_od/fan_ctrl' >/dev/null; then
+  MASK=$(( $(cat $MASK_FILE) ))
+  if (( (MASK & 0x4000) == 0 )); then
+    mkdir -p /etc/default/grub.d
+    printf 'GRUB_CMDLINE_LINUX_DEFAULT="$GRUB_CMDLINE_LINUX_DEFAULT amdgpu.ppfeaturemask=0x%x"\n' $(( (MASK | 0x4000) & 0xffffffff )) \
+      > /etc/default/grub.d/99-pfc-amdgpu.cfg
+    update-grub >/dev/null 2>&1
+    echo "AMD GPU fan control enabled for the next boot: reboot this guest."
+  fi
+fi

@@ -147,7 +147,8 @@ WantedBy=multi-user.target
 EOF
 
 systemctl daemon-reload
-systemctl enable --now pfc-server.service
+systemctl enable pfc-server.service
+systemctl restart pfc-server.service
 
 echo ""
 echo "pfc-server installed and running!"
