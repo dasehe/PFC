@@ -13,7 +13,10 @@ import (
 )
 
 const (
-	// Step is the fine sampling interval; Coarse the long term one.
+	// Step is the fine sampling interval; Coarse the long term one. Recent
+	// samples every second serve the short charts and stay in memory only.
+	recentStep  = time.Second
+	recentKeep  = 30 * time.Minute
 	Step        = 10 * time.Second
 	Coarse      = 5 * time.Minute
 	fineKeep    = 24 * time.Hour
@@ -35,6 +38,8 @@ type Store struct {
 	Fine   []Sample `json:"fine"`
 	Long   []Sample `json:"long"`
 	lastIn time.Time
+	recent []Sample
+	lastAt time.Time // of the last recent sample
 }
 
 // Open loads a previous history; a missing or damaged file starts empty.
@@ -57,15 +62,19 @@ func trim(list []Sample, now time.Time, keep time.Duration) []Sample {
 	return list[i:]
 }
 
-// Add records a sample if the fine interval has passed.
+// Add records a sample in each series whose interval has passed.
 func (s *Store) Add(now time.Time, temps, rpm map[string]float64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	sample := Sample{T: now.Unix(), Temps: temps, RPM: rpm}
+	if now.Sub(s.lastAt) >= recentStep/2 {
+		s.lastAt = now
+		s.recent = trim(append(s.recent, sample), now, recentKeep)
+	}
 	if now.Sub(s.lastIn) < Step-time.Second {
 		return
 	}
 	s.lastIn = now
-	sample := Sample{T: now.Unix(), Temps: temps, RPM: rpm}
 	s.Fine = trim(append(s.Fine, sample), now, fineKeep)
 	if len(s.Long) == 0 || now.Unix()-s.Long[len(s.Long)-1].T >= int64(Coarse/time.Second) {
 		s.Long = trim(append(s.Long, sample), now, coarseKeep)
@@ -77,13 +86,21 @@ func (s *Store) Range(now time.Time, span time.Duration) []Sample {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	src := s.Fine
-	if span > fineKeep {
+	switch {
+	case span > fineKeep:
 		src = s.Long
+	case span <= recentKeep && len(s.recent) > 0:
+		// Right after a restart the saved samples cover what is missing.
+		i := 0
+		for i < len(s.Fine) && s.Fine[i].T < s.recent[0].T {
+			i++
+		}
+		src = append(s.Fine[:i:i], s.recent...)
 	}
 	src = trim(src, now, span)
 	every := max(1, (len(src)+maxReturned-1)/maxReturned)
 	out := []Sample{}
-	for i := 0; i < len(src); i += every {
+	for i := max(0, len(src)-1) % every; i < len(src); i += every { // keeps the newest
 		out = append(out, src[i])
 	}
 	return out

@@ -16,7 +16,7 @@ function lineChart(samples, field) {
     const pts = samples.filter(s => s[field]?.[n] !== undefined).map(s => `${x(s.t).toFixed(1)},${y(s[field][n]).toFixed(1)}`).join(' ');
     svg += html`<polyline fill="none" stroke="${COLORS[i % COLORS.length]}" stroke-width="1.5" points="${pts}"><title>${n}</title></polyline>`;
   });
-  const when = t => new Date(t * 1000).toLocaleString([], span > 90000 ? { month: 'short', day: 'numeric' } : { hour: '2-digit', minute: '2-digit' });
+  const when = t => new Date(t * 1000).toLocaleString([], span > 90000 ? { month: 'short', day: 'numeric' } : { hour: '2-digit', minute: '2-digit', second: span <= 600 ? '2-digit' : undefined });
   svg += html`<text x="40" y="186" fill="var(--muted)" font-size="11">${when(t0)}</text><text x="795" y="186" fill="var(--muted)" font-size="11" text-anchor="end">${when(t0 + span)}</text>`;
   const last = n => [...samples].reverse().find(s => s[field]?.[n] !== undefined)[field][n];
   const legend = names.map((n, i) => html`<span style="white-space:nowrap"><span style="color:${COLORS[i % COLORS.length]}">●</span> ${n}: ${Math.round(last(n))}</span>`).join('');

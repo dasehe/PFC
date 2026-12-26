@@ -35,3 +35,40 @@ func TestSamplingRetentionThinningAndPersistence(t *testing.T) {
 		t.Fatal("not persisted")
 	}
 }
+
+func TestShortRangesAreSampledEverySecond(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "h.json")
+	s := Open(path)
+	t0 := time.Unix(1_700_000_000, 0)
+	for i := range 3600 {
+		s.Add(t0.Add(time.Duration(i)*time.Second), map[string]float64{"CPU": float64(i)}, nil)
+	}
+	now := t0.Add(3599 * time.Second)
+	for span, least := range map[time.Duration]int{time.Minute: 60, 5 * time.Minute: 300, 10 * time.Minute: 300, 30 * time.Minute: 300} {
+		got := s.Range(now, span)
+		if len(got) < least || len(got) > maxReturned+1 {
+			t.Fatalf("%v: %d samples", span, len(got))
+		}
+		if got[len(got)-1].T != now.Unix() {
+			t.Fatalf("%v: newest sample dropped", span)
+		}
+	}
+	// After a restart only the saved samples exist, then both are joined.
+	if err := s.Save(); err != nil {
+		t.Fatal(err)
+	}
+	r := Open(path)
+	if n := len(r.Range(now, 5*time.Minute)); n < 30 {
+		t.Fatalf("after restart: %d", n)
+	}
+	r.Add(now.Add(20*time.Second), nil, nil)
+	got := r.Range(now.Add(20*time.Second), 5*time.Minute)
+	for i := 1; i < len(got); i++ {
+		if got[i].T <= got[i-1].T {
+			t.Fatal("samples out of order after joining")
+		}
+	}
+	if len(got) < 29 {
+		t.Fatalf("joined: %d", len(got))
+	}
+}

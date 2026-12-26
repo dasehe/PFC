@@ -305,7 +305,7 @@ func (s *Server) extraRoutes() {
 		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 	})
 	read("GET /api/v1/history", func(w http.ResponseWriter, r *http.Request) {
-		spans := map[string]time.Duration{"1h": time.Hour, "6h": 6 * time.Hour, "24h": 24 * time.Hour, "7d": 7 * 24 * time.Hour}
+		spans := map[string]time.Duration{"1m": time.Minute, "5m": 5 * time.Minute, "10m": 10 * time.Minute, "30m": 30 * time.Minute, "1h": time.Hour, "6h": 6 * time.Hour, "24h": 24 * time.Hour, "7d": 7 * 24 * time.Hour}
 		span, ok := spans[r.URL.Query().Get("range")]
 		if !ok {
 			span = time.Hour

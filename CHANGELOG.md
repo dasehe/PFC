@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.15.5-dev
+
+- History also shows the last 1, 5, 10 and 30 minutes, sampled every second and refreshed every few seconds.
+
 ## 0.15.4-dev
 
 - Mode and Behaviour are shown only in Overview; History, Settings and About keep just the health badge.
