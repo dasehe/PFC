@@ -1,22 +1,19 @@
 # Changelog
 
-## 0.15.1-dev
-
-Preview release.
-
-- Curve editor: points are numbered on the chart and each number has its own temperature and power fields below.
-
-## 0.15.0-dev
-
-Preview release.
+## 0.15.2
 
 - **Two modes, BIOS and Automatic.** Automatic uses every sensor: host and virtual machines. Older configurations are converted.
 - One **System** curve follows the CPU and the GPU of every virtual machine, including machines added later.
 - **Behaviour**: Quiet, Balanced, Performance or Custom. Custom brings back your own setup. This replaces profiles.
-- New, smaller interface: overview, history, settings; light and dark; phone layout; explicit Save.
+- New, smaller interface: overview, history, settings; light and dark; phone layout; explicit Save; numbered curve points with editable temperature and power.
 - No alert when a virtual machine was shut down on purpose (Proxmox is asked).
 - Removed: multi-server switcher, panel reordering, duplicated config export/import, preserved unknown fields.
 - **API 2**: `mode` is `bios` or `auto` (old names are accepted), `active_profile` became `preset`, profile and preserved-field endpoints are gone.
+
+Fixed since the previews:
+- A GPU's normal hotspot or memory temperature no longer starts emergency cooling.
+- Restoring a backup that includes users now restores them, with their tokens and network settings.
+- Webhook and ntfy addresses with `&` or `\` are no longer altered by the web interface.
 
 ## 0.14.0
 
