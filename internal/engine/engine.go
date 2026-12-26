@@ -125,6 +125,7 @@ const (
 	maxVMSensors        = 64
 	maxVMGPUs           = 16
 	failSafeHysteresisC = 3.0
+	hotSensorMarginC    = 15.0
 	calibrateMarginC    = 5.0
 	kickDuration        = 3 * time.Second
 	maxKickAttempts     = 3
@@ -540,16 +541,14 @@ func (e *Engine) Step(now time.Time) {
 	for _, t := range e.lastSnap.Temps {
 		hostTemps[t.ID] = t.TempC
 		isReliable := t.Driver == "k10temp" || t.Driver == "coretemp" || t.Driver == "zenpower" || t.Driver == "nvme"
-		if (referencedHostSensors[t.ID] || isReliable) && t.TempC > maxTemp {
-			maxTemp = t.TempC
+		if referencedHostSensors[t.ID] || isReliable {
+			maxTemp = max(maxTemp, emergencyTemp(t.ID, t.Label, t.TempC))
 		}
 	}
 	if e.cfg.Mode != config.ModeBIOS {
 		for _, vm := range activeVMs {
 			for _, s := range vm.Sensors {
-				if s.TempC > maxTemp {
-					maxTemp = s.TempC
-				}
+				maxTemp = max(maxTemp, emergencyTemp(s.ID, s.Label, s.TempC))
 			}
 		}
 	}
@@ -981,6 +980,19 @@ func clampPWM(v, minV, maxV int) int {
 		return maxV
 	}
 	return v
+}
+
+// emergencyTemp is what a reading counts for against the critical temperature.
+// GPU hotspot, junction and memory sensors run far hotter than the card's edge
+// by design (the same margin the guest agent applies).
+func emergencyTemp(id, label string, tempC float64) float64 {
+	name := strings.ToLower(id + " " + label)
+	for _, hot := range []string{"hotspot", "hot spot", "junction", "gpu memory", " mem"} {
+		if strings.Contains(name, hot) {
+			return tempC - hotSensorMarginC
+		}
+	}
+	return tempC
 }
 
 // cleanTelemetry bounds and sanitizes what a guest sent: it is untrusted input

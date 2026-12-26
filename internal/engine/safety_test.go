@@ -359,3 +359,25 @@ func TestPresetsRewriteAutomaticCurves(t *testing.T) {
 		t.Fatal("unknown preset accepted")
 	}
 }
+
+func TestGPUHotspotDoesNotTripTheFailSafeAtNormalTemperatures(t *testing.T) {
+	r := newRig(t)
+	e := r.engine(config.FanConfig{MaxPWM: 100}, 30, "host")
+	now := time.Now()
+	for _, c := range []struct {
+		edge, hotspot float64
+		want          bool
+	}{{68, 88, false}, {70, 99, false}, {70, 101, true}, {86, 90, true}} {
+		e.failSafe = false
+		e.IngestTelemetry("x", "windows", "", "", time.Minute, []VMSensor{{ID: "gpu_edge", TempC: c.edge}, {ID: "gpu_hotspot", TempC: c.hotspot}}, nil, now)
+		e.Step(now)
+		if got := e.Status().FailSafe; got != c.want {
+			t.Fatalf("edge %v hotspot %v: fail-safe %v", c.edge, c.hotspot, got)
+		}
+	}
+	for label, id := range map[string]string{"junction": "amdgpu_temp2", "mem": "amdgpu_temp3"} {
+		if got := emergencyTemp(id, label, 95); got != 80 {
+			t.Fatalf("%s counts as %v", label, got)
+		}
+	}
+}
