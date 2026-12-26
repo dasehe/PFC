@@ -142,3 +142,54 @@ func TestSteppedFanIsNotRescaled(t *testing.T) {
 		t.Fatalf("%v %+v", err, r)
 	}
 }
+
+// A Dell-like fan: three speeds, about 11 s before it reacts to a new duty and
+// then 90 RPM per second, as measured on an OptiPlex 7060.
+func TestSlowControllerIsGivenTimeToReact(t *testing.T) {
+	level := func(duty int) int {
+		switch {
+		case duty <= 25:
+			return 775
+		case duty <= 75:
+			return 1600
+		}
+		return 3290
+	}
+	duty, want, rpm := 20, 775, 775
+	var waited, changedAt time.Duration
+	r, err := Run(context.Background(), Fan{
+		Set: func(d int) error {
+			if level(d) != level(duty) {
+				changedAt = waited
+			}
+			duty = d
+			return nil
+		},
+		Read: func() int { return rpm },
+		Sleep: func(_ context.Context, d time.Duration) {
+			for ; d > 0; d -= 500 * time.Millisecond {
+				waited += 500 * time.Millisecond
+				if waited-changedAt >= 11*time.Second {
+					want = level(duty)
+				}
+				if rpm < want {
+					rpm = min(want, rpm+45)
+				} else {
+					rpm = max(want, rpm-45)
+				}
+			}
+		},
+	}, KindFan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range r.Table {
+		if !near(p.RPM, level(p.PWM), 60) {
+			t.Fatalf("at %d%%: %d, want %d (%+v)", p.PWM, p.RPM, level(p.PWM), r.Table)
+		}
+	}
+	if r.MaxRPM != 3290 || r.Levels != 3 || r.NoisyTach || r.ErrorPct > 5 {
+		t.Fatalf("%+v", r)
+	}
+	t.Logf("simulated calibration: %v", waited)
+}

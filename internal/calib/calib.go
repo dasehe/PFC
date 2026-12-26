@@ -26,6 +26,13 @@ const (
 	PumpDefaultMin = 35
 
 	maxPlausibleRPM = 25000
+
+	// Fans behind a slow controller (e.g. Dell's) ignore a new duty for many
+	// seconds and then ramp; reading early would record the previous speed.
+	settleDefault = 2500 * time.Millisecond
+	settleFirst   = 15 * time.Second
+	latencyProbe  = 30 // seconds watched for the first reaction
+	measureReads  = 60
 )
 
 // ErrNoTachometer means the header never reported a rotation.
@@ -72,6 +79,7 @@ type run struct {
 	fan    Fan
 	result *Result
 	pct    int
+	settle time.Duration // wait before a new duty is measured
 }
 
 func (r *run) set(duty int) error {
@@ -129,12 +137,12 @@ func (r *run) measure(phase string, duty int) (int, error) {
 	if err := r.set(duty); err != nil {
 		return 0, err
 	}
-	if err := r.wait(2500 * time.Millisecond); err != nil {
+	if err := r.wait(r.settle); err != nil {
 		return 0, err
 	}
 	var window []int
 	rpm := 0
-	for i := 0; i < 24; i++ {
+	for i := 0; i < measureReads; i++ {
 		s := r.fan.Read()
 		if s > maxPlausibleRPM {
 			r.result.NoisyTach = true
@@ -160,13 +168,74 @@ func (r *run) measure(phase string, duty int) (int, error) {
 	return rpm, nil
 }
 
+// learnLatency lowers the duty from full speed and times the first reaction.
+func (r *run) learnLatency(top int) error {
+	duty := 25
+	if r.result.Kind == KindPump {
+		duty = PumpFloor
+	}
+	if err := r.set(duty); err != nil {
+		return err
+	}
+	for i := 1; i <= latencyProbe; i++ {
+		if err := r.wait(time.Second); err != nil {
+			return err
+		}
+		s := r.fan.Read()
+		r.report("latency", duty, s)
+		if s <= maxPlausibleRPM && top-s > max(60, top/12) {
+			if i > 3 {
+				r.settle = time.Duration(i+3) * time.Second
+			}
+			return nil
+		}
+	}
+	return nil
+}
+
+// recheck measures again every point that is slower than one with less power:
+// a fan does not do that, so it was read before it had settled.
+func (r *run) recheck(table map[int]int) error {
+	for pass := 0; pass < 2; pass++ {
+		var odd []int
+		points := make([]int, 0, len(table))
+		for d := range table {
+			points = append(points, d)
+		}
+		sort.Ints(points)
+		fastest := 0
+		for _, d := range points {
+			rpm := table[d]
+			if rpm < fastest-max(60, fastest*3/20) {
+				odd = append(odd, d)
+			}
+			fastest = max(fastest, rpm)
+		}
+		if len(odd) == 0 {
+			return nil
+		}
+		for _, d := range odd {
+			// Come from full speed, so a slow reaction shows as a change.
+			if _, err := r.measure("recheck", 100); err != nil {
+				return err
+			}
+			rpm, err := r.measure("recheck", d)
+			if err != nil {
+				return err
+			}
+			table[d] = rpm
+		}
+	}
+	return nil
+}
+
 // stopFan waits for the rotor to be at rest.
 func (r *run) stopFan() (bool, error) {
 	if err := r.set(0); err != nil {
 		return false, err
 	}
 	zeros := 0
-	for i := 0; i < 30; i++ {
+	for i := 0; i < 30+int(r.settle/time.Second); i++ {
 		if err := r.wait(time.Second); err != nil {
 			return false, err
 		}
@@ -191,7 +260,7 @@ func (r *run) startsAt(duty int) (bool, int, error) {
 		return false, 0, err
 	}
 	spinning := 0
-	for i := 0; i < 10; i++ {
+	for i := 0; i < 10+int(r.settle/time.Second); i++ {
 		if err := r.wait(time.Second); err != nil {
 			return false, 0, err
 		}
@@ -216,7 +285,7 @@ func Run(ctx context.Context, fan Fan, kind string) (Result, error) {
 		kind = KindFan
 	}
 	res := Result{Kind: kind, EffMax: 100}
-	r := &run{ctx: ctx, fan: fan, result: &res}
+	r := &run{ctx: ctx, fan: fan, result: &res, settle: settleFirst}
 	table := map[int]int{}
 
 	// 1. Full speed: is there a tachometer at all?
@@ -229,6 +298,15 @@ func Run(ctx context.Context, fan Fan, kind string) (Result, error) {
 		return res, ErrNoTachometer
 	}
 	table[100] = top
+	r.settle = settleDefault
+	if err := r.learnLatency(top); err != nil {
+		return res, err
+	}
+	// The first reading may have been taken while still speeding up.
+	if top, err = r.measure("max", 100); err != nil {
+		return res, err
+	}
+	table[100] = max(top, table[100])
 
 	// 2. Coarse sweep down.
 	duties := []int{90, 80, 70, 60, 50, 40, 35, 30, 25, 20, 15, 10, 5, 0}
@@ -316,6 +394,11 @@ func Run(ctx context.Context, fan Fan, kind string) (Result, error) {
 		res.StartPWM, res.StartRPM = start, startRPM
 	}
 
+	r.pct = 76
+	if err := r.recheck(table); err != nil {
+		return res, err
+	}
+
 	// 5. Where the speed saturates, 1 % at a time.
 	r.pct = 80
 	res.MaxRPM = 0
@@ -344,6 +427,9 @@ func Run(ctx context.Context, fan Fan, kind string) (Result, error) {
 		}
 		res.EffMax = d
 	}
+	if err := r.recheck(table); err != nil {
+		return res, err
+	}
 	res.Table = clean(table, &res.NoisyTach)
 
 	// 6. Floor of a fan that never stops.
@@ -370,7 +456,8 @@ func Run(ctx context.Context, fan Fan, kind string) (Result, error) {
 
 	// 7. Self-test on duties that were not used to build the table.
 	for i, d := range []int{75, 45} {
-		if _, measured := table[d]; measured || (res.CanStop && d <= res.StopPWM) {
+		// Between two steps of a stepped fan there is nothing to predict.
+		if _, measured := table[d]; measured || res.Levels > 0 || (res.CanStop && d <= res.StopPWM) {
 			continue
 		}
 		r.pct = 90 + i*4
