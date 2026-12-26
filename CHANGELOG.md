@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.17.2-dev
+
+- The installer no longer says the fans stay under BIOS control while it is measuring them.
+
 ## 0.17.1-dev
 
 - The it87 driver download is retried after a network error.

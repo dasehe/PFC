@@ -201,5 +201,4 @@ echo "UI Login: admin / admin - change it on first sign-in."
 if grep -q '"first_setup": true' "$CFG_PATH"; then
   echo "PFC is now detecting and measuring every fan (a few minutes each). Follow it in the web UI."
 fi
-echo "Fans stay under BIOS control until you do."
 echo "Agent Token: $(grep -o '"auth_token": *"[^"]*"' "$CFG_PATH" | cut -d'"' -f4)"
