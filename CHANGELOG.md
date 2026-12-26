@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.16.1-dev
+
+- A short line says what the chosen behaviour does, also in the All-in-one dialog.
+- Charts show their values: numbered axes that stay readable on a phone, and pointing at or touching a chart tells the value and time there.
+
 ## 0.16.0-dev
 
 - **All-in-one setup** (Overview): detects every fan and sensor, measures all of them again, creates the curves and applies the chosen behaviour, with a Stop button and a report per fan. `POST /api/v1/autosetup/start` accepts `recalibrate` and `preset`; `POST /api/v1/autosetup/stop` is new.

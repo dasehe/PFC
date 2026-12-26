@@ -8,11 +8,11 @@ const option = (value, label, current) => html`<option value="${value}" ${value 
 const alias = (key, fallback) => cfg.ui_prefs.sensor_aliases[key] || fallback;
 
 // Measured speed for each duty, as recorded by the calibration.
-function rpmChart(table) {
-  if (!table || table.length < 2) return '';
-  const top = Math.max(1, ...table.map(p => p.rpm));
-  const pts = table.map(p => `${(p.pwm * 2.6 + 3).toFixed(1)},${(54 - p.rpm / top * 48).toFixed(1)}`).join(' ');
-  return html`<svg class="chart" viewBox="0 0 266 58"><polyline fill="none" stroke="var(--accent)" stroke-width="1.5" points="${pts}"/></svg>`;
+function drawCalibration(box) {
+  const table = cfg.fans[+box.dataset.cal]?.rpm_table;
+  if (!table || table.length < 2) return;
+  drawChart(box, [{ name: 'Speed', color: 'var(--accent)', points: table.map(p => [p.pwm, p.rpm]) }],
+    { x0: 0, x1: 100, height: 110, unit: ' RPM', label: x => `At ${Math.round(x)} % power`, when: x => `${Math.round(x)} %` });
 }
 
 function fanCard(f, i) {
@@ -28,7 +28,7 @@ function fanCard(f, i) {
     <div class="muted">${f.calibration || 'Not calibrated yet'}</div>
     <details class="admin" data-fan-details="${f.id}" ${openFans.has(f.id) ? 'open' : ''}>
       <summary>Settings</summary>
-      ${f.rpm_table?.length > 1 ? html`<div class="muted">Measured speed at each power</div>${rpmChart(f.rpm_table)}` : ''}
+      ${f.rpm_table?.length > 1 ? html`<div class="muted">Measured speed (RPM) at each power</div><div data-cal="${i}"></div>` : ''}
       <div class="pair">
         <label>Name</label><input data-fan="${i}" data-key="name" value="${f.name}" />
         <label>Type</label><select data-fan="${i}" data-key="kind">${option('fan', 'Fan', f.kind || 'fan')}${option('pump', 'AIO pump, never stops', f.kind)}</select>
@@ -46,6 +46,14 @@ function fanCard(f, i) {
     </details>
   </div>`;
 }
+
+// What each behaviour is for; the figures are those of the presets (presets.go).
+const behaviours = {
+  quiet: 'Silence first, for everyday use. Fans stay at 20 % up to 50 °C, react calmly (15 s) and reach 100 % at 83 °C.',
+  balanced: 'Noise and temperature in balance, recommended. 25 % up to 45 °C, reacts in 8 s, 100 % at 82 °C.',
+  performance: 'Cooling first, for long heavy loads; louder. At least 40 %, reacts in 3 s, 100 % already at 75 °C.',
+  custom: 'Your own curves: each fan follows the one you choose. Use Edit curves to change them.',
+};
 
 // ---- live speed of every fan
 let liveRange = localStorage.getItem('pfc.liveRange') || '1m', liveSamples = [];
@@ -65,10 +73,9 @@ function drawFanCharts() {
     const span = liveSeconds[liveRange], end = liveSamples.at(-1)?.t || 0;
     const points = liveSamples.filter(s => s.rpm?.[key] !== undefined && s.t >= end - span).map(s => [s.t, s.rpm[key]]);
     if (points.length < 2) return (box.innerHTML = '<div class="muted">Collecting data…</div>');
-    const speeds = points.map(p => p[1]), low = Math.min(...speeds), high = Math.max(...speeds), top = Math.max(1, high) * 1.15;
-    const line = points.map(([t, v]) => `${(3 + (t - end + span) / span * 260).toFixed(1)},${(55 - v / top * 52).toFixed(1)}`).join(' ');
-    box.innerHTML = html`<svg class="chart" viewBox="0 0 266 58"><polyline fill="none" stroke="var(--accent)" stroke-width="1.5" points="${line}"/></svg>
-      <div class="row between muted small"><span>${low === high ? `${high} RPM` : `${low}–${high} RPM`}</span><span>${$('liveRanges').querySelector('.active').textContent}</span></div>`;
+    const range = $('liveRanges').querySelector('.active').textContent;
+    drawChart(box, [{ name: fan.name, color: 'var(--accent)', points }], { x0: end - span, x1: end, height: 96, unit: ' RPM',
+      label: t => new Date(t * 1000).toLocaleTimeString(), when: t => t === end ? 'now' : t === end - span ? `−${range}` : '' });
   });
 }
 
@@ -87,10 +94,14 @@ $('liveRanges').addEventListener('click', e => {
   attempt(loadFanCharts);
 });
 
+// Charts inside a closed section are drawn when it opens and has a width.
+$('fans').addEventListener('toggle', e => e.target.querySelectorAll?.('[data-cal]').forEach(drawCalibration), true);
+
 function renderOverview() {
   $('fans').innerHTML = cfg.fans.length ? html`${cfg.fans.map(fanCard)}` : '<p class="muted">No fans configured.</p>';
   $('liveRanges').hidden = !cfg.fans.length;
   drawFanCharts();
+  $('fans').querySelectorAll('details[open] [data-cal]').forEach(drawCalibration);
   $('setupBanner').hidden = cfg.fans.length > 0 || !isAdmin();
   $('biosBanner').hidden = cfg.mode !== 'bios';
   // In BIOS mode the motherboard decides: nothing here applies.
@@ -135,6 +146,9 @@ function updateLive() {
     b.disabled = !isAdmin() || status.mode === 'bios' || !cfg.fans.length;
   });
 
+  const chosen = pendingPreset || status.preset;
+  $('presetHelp').textContent = status.mode === 'bios' ? '' : behaviours[chosen] || '';
+  if (pendingPreset) $('presetHelp').textContent += ' Press Save to apply.';
   $('editCurves').hidden = (pendingPreset || status.preset) !== 'custom' || status.mode === 'bios' || !cfg.fans.length;
 
   const gpus = gpuList();

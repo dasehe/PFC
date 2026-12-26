@@ -47,6 +47,7 @@
       <button data-act="openAIO" id="aioBtn" class="primary" title="Detect every fan and sensor, measure them again and create the curves">All-in-one setup</button>
     </div>
     <span id="health" class="badge">Connecting…</span>
+    <p id="presetHelp" class="muted group"></p>
   </div>
 
   <main>
@@ -244,6 +245,7 @@
 
   <div id="saveBar" hidden><span>Unsaved changes</span><button data-act="discard">Discard</button><button class="primary" data-act="save">Save</button></div>
   <div id="toast" role="status" hidden></div>
+  <div id="chartTip" role="tooltip" hidden></div>
 
   <div id="login" class="overlay" hidden>
     <form id="loginForm" class="card">
@@ -261,6 +263,7 @@
       <h2>All-in-one setup</h2>
       <p class="muted">Detects every fan and sensor, measures all of them again and creates the curves. Fans change speed for a few minutes each.</p>
       <label class="field">Behaviour when it finishes<select id="aioPreset"><option value="quiet">Quiet</option><option value="balanced" selected>Balanced</option><option value="performance">Performance</option></select></label>
+      <p class="muted" id="aioHelp"></p>
       <p class="muted">Your Custom setup is kept.</p>
       <div class="row"><button class="primary">Start</button><button type="button" data-act="closeAIO">Cancel</button></div>
     </form>

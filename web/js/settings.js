@@ -32,8 +32,10 @@ actions.setup = () => {
 // ---- all-in-one: everything from scratch in one go
 actions.openAIO = () => {
   if (dirty || pendingPreset) return toast('Save or discard your changes first', true);
+  $('aioHelp').textContent = behaviours[$('aioPreset').value];
   $('aio').hidden = false;
 };
+$('aioPreset').addEventListener('change', e => { $('aioHelp').textContent = behaviours[e.target.value]; });
 actions.closeAIO = () => { $('aio').hidden = true; };
 actions.closeReport = () => { $('aioReport').hidden = true; };
 actions.stopWizard = () => attempt(() => api('/api/v1/autosetup/stop', {}));
