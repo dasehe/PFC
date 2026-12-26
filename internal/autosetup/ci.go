@@ -6,6 +6,9 @@ package autosetup
 func CIBuildScript() string {
 	return distroScript + `
 set -e
+set -E
+# Workflow annotations can be read without signing in; the full log cannot.
+trap 'echo "::error::line $LINENO: $BASH_COMMAND (exit $?)"' ERR
 # Rolling mirrors fail now and then while they are being published.
 eval "$(declare -f pkg_install | sed '1s/pkg_install/pkg_install_once/')"
 pkg_install() { pkg_install_once "$@" || { sleep 60; pkg_refresh; pkg_install_once "$@"; }; }
@@ -36,7 +39,9 @@ for rev in ` + it87Revisions + `; do
   make clean >/dev/null 2>&1 || true
   if make -j"$(nproc)" TARGET="$K" KERNEL_BUILD="$KDIR" >/tmp/build.log 2>&1; then echo "it87 $rev builds"; exit 0; fi
   echo "it87 $rev does not build: $(grep -m2 -iE 'error' /tmp/build.log)"
+  echo "::warning::it87 $rev on $K: $(grep -m1 -iE 'error' /tmp/build.log)"
 done
+echo "::error::no it87 revision builds on kernel $K"
 exit 1
 `
 }
