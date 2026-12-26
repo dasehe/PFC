@@ -95,39 +95,65 @@ func (s *Server) backupRoutes() {
 		}
 		preBackup, _ := config.WritePreUpdateBackup(s.eng.ConfigPath(), s.version)
 
-		// Preserve existing auth settings unless backup explicitly includes auth.
-		cur := s.eng.Config()
-		if !includesAuth {
-			next.Server.AuthToken = cur.Server.AuthToken
-			next.Server.AuthUser = cur.Server.AuthUser
-			next.Server.AuthPasswordHash = cur.Server.AuthPasswordHash
-			next.Server.Users = cur.Server.Users
-			next.Server.NoAuth = cur.Server.NoAuth
-			next.Server.GuestEnabled = cur.Server.GuestEnabled
-		}
 		next.SchemaVersion = config.CurrentSchemaVersion
-		noAuth, guest := next.Server.NoAuth, next.Server.GuestEnabled // UpdateConfig keeps the current ones
+		// UpdateConfig keeps the running server, alert and token settings, and
+		// writes them into next: take the backup's own values first.
+		server, notify := next.Server, next.Alerts
+		tokens := map[string]string{}
+		for _, vm := range next.VMs {
+			if vm.TokenHash != "" {
+				tokens[config.CleanName(vm.Name)] = vm.TokenHash
+			}
+		}
+		before := s.eng.Config().Server.TLS
 		if err := s.eng.UpdateConfig(&next); err != nil {
 			writeError(w, errStatus(err), err.Error())
 			return
 		}
 		if includesAuth {
-			_ = s.eng.UpdateAuthSettings(func(sc *config.ServerConfig) error {
-				sc.NoAuth = noAuth
-				sc.GuestEnabled = guest
-				if next.Server.AuthToken != "" {
-					sc.AuthToken = next.Server.AuthToken
-				}
-				if len(next.Server.Users) > 0 {
-					sc.Users = next.Server.Users
-				}
-				sc.EnsureUsers()
-				return nil
-			})
+			if err := s.restoreAccess(server, notify, tokens); err != nil {
+				writeError(w, errStatus(err), err.Error())
+				return
+			}
+		}
+		if s.onExit != nil && s.eng.Config().Server.TLS != before {
+			defer func() {
+				go func() {
+					time.Sleep(500 * time.Millisecond)
+					s.onExit() // the listeners only change on start
+				}()
+			}()
 		}
 		writeJSON(w, http.StatusOK, map[string]any{
 			"ok":         true,
 			"pre_backup": preBackup,
 		})
 	})))
+}
+
+// restoreAccess brings back users, tokens and network settings from a backup
+// that includes them. The listen address stays: it belongs to this host.
+func (s *Server) restoreAccess(from config.ServerConfig, notify alerts.Settings, vmTokens map[string]string) error {
+	err := s.eng.UpdateAuthSettings(func(sc *config.ServerConfig) error {
+		listen := sc.ListenAddr
+		if len(from.Users) == 0 { // never leave the server without accounts
+			from.Users, from.AuthUser, from.AuthPasswordHash = sc.Users, sc.AuthUser, sc.AuthPasswordHash
+		}
+		if from.AuthToken == "" {
+			from.AuthToken = sc.AuthToken
+		}
+		*sc = from
+		sc.ListenAddr = listen
+		sc.EnsureUsers()
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	for name, hash := range vmTokens {
+		if err := s.eng.SetVMToken(name, hash); err != nil {
+			return err
+		}
+	}
+	return s.eng.SetAlertSettings(notify)
 }
