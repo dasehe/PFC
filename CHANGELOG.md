@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.17.6-dev
+
+- PFC now stands for **Precision Fan Control**: precision cooling for any platform. Binaries, services and paths keep their names.
+
 ## 0.17.5-dev
 
 - Calibration learns how long a fan takes to react and waits for it (Dell controllers need about 11 s and then ramp slowly). Before, speeds could be recorded too early, showing false dips and a wrong maximum. Points slower than one with less power are measured again. Calibrate affected machines again.

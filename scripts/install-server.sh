@@ -138,7 +138,7 @@ case $INIT in
 systemd)
 cat > "$SVC_PATH" <<EOF
 [Unit]
-Description=PFC - Proxmox Fan Control Server
+Description=PFC - Precision Fan Control Server
 After=network-online.target
 Wants=network-online.target
 

@@ -1,6 +1,8 @@
-# PFC — Proxmox Fan Control
+# PFC — Precision Fan Control
 
-**PFC** is a lightweight, hardware-agnostic fan and thermal management system for **Proxmox VE** (and Linux hosts) with optional multi-OS VM telemetry agents (**Windows** and **Linux**) and an embedded **FanControl-style Web UI**.
+*Precision cooling for any platform.*
+
+**PFC** is a lightweight, hardware-agnostic fan and thermal management system for **Linux servers**, at home on **Proxmox VE**, with optional multi-OS VM telemetry agents (**Windows** and **Linux**) and an embedded **FanControl-style Web UI**.
 
 The host runs autonomously at all times. When a VM is active and configured to report telemetry (such as passthrough GPU temperatures), Proxmox ingests those metrics over the internal bridge network with an automatic TTL watchdog. If the VM is powered off or disconnects, Proxmox seamlessly falls back to host-only sensors.
 
