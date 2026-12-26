@@ -39,7 +39,7 @@ actions.openAIO = () => {
   $('aioHelp').textContent = behaviours[$('aioPreset').value];
   $('aioWarn').hidden = !cfg.fans.length;
   $('aioStart').textContent = cfg.fans.length ? 'Overwrite and start' : 'Start';
-  $('aioDrivers').hidden = !auth.default_password;
+  showDriverWarning();
   $('aio').hidden = false;
 };
 $('aioPreset').addEventListener('change', e => { $('aioHelp').textContent = behaviours[e.target.value]; });
@@ -63,6 +63,12 @@ actions.useProfile = b => attempt(async () => {
   await api('/api/v1/preset', { name: b.dataset.name });
   await load();
 }, 'Applied');
+// Said wherever drivers could be installed, while the default password blocks it.
+function showDriverWarning() {
+  document.querySelectorAll('.driverWarn').forEach(p => { p.hidden = !auth?.default_password; });
+}
+actions.changePassword = () => { $('aio').hidden = true; actions.account(); };
+
 actions.closeAIO = () => { $('aio').hidden = true; };
 actions.closeReport = () => { $('aioReport').hidden = true; };
 actions.stopWizard = () => attempt(() => api('/api/v1/autosetup/stop', {}));
@@ -160,6 +166,7 @@ function renderCooling() {
   if (!curve()) curveId = cfg.curves[0]?.id || '';
   $('curveSelect').innerHTML = cfg.curves.map(c => option(c.id, c.name, curveId)).join('');
   $('critical').value = cfg.critical_temp_c;
+  showDriverWarning();
   renderCurveChart();
   renderCurveForm();
   renderHeaders();

@@ -116,6 +116,7 @@
             <h2 data-help="All-in-one setup finds drivers, sensors and fans, measures everything and creates the Automatic mode. Check drivers only reports what is missing.">Hardware</h2>
             <div class="row"><button data-act="diagnose">Check drivers</button><button class="primary" data-act="openAIO">All-in-one setup</button></div>
           </div>
+          <p class="warnText driverWarn" hidden>Missing drivers will not be installed from here: you still use the default password <b>admin</b> / <b>admin</b>, and installing runs as root on this server, so anyone on the network could trigger it. <button type="button" class="link" data-act="changePassword">Change the password</button></p>
           <div id="diagnosis" class="muted"></div>
         </div>
         <div class="card">
@@ -273,7 +274,7 @@
       <h2>All-in-one setup</h2>
       <p class="muted">Installs what is missing, detects every sensor and fan, measures them all and creates the Automatic mode. Fans change speed for a few minutes each.</p>
       <p class="warnText" id="aioWarn">This overwrites the measured values, limits and curve assignment of your current fans.</p>
-      <p class="muted" id="aioDrivers" hidden>Change the admin password first if drivers are missing: with the default one they cannot be installed from here.</p>
+      <p class="warnText driverWarn" hidden>Missing drivers will not be installed from here: you still use the default password <b>admin</b> / <b>admin</b>, and installing runs as root on this server, so anyone on the network could trigger it. <button type="button" class="link" data-act="changePassword">Change the password</button></p>
       <label class="field">Behaviour when it finishes<select id="aioPreset"><option value="quiet">Quiet</option><option value="balanced" selected>Balanced</option><option value="performance">Performance</option></select></label>
       <p class="muted" id="aioHelp"></p>
       <p class="muted">Your own curves are kept under Custom.</p>

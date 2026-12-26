@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.17.3-dev
+
+- While the password is still `admin` / `admin`, All-in-one and Settings say that missing drivers will not be installed and why, with a link to change it.
+
 ## 0.17.2-dev
 
 - The installer no longer says the fans stay under BIOS control while it is measuring them.

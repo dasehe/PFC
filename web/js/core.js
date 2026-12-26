@@ -230,6 +230,7 @@ $('accountForm').addEventListener('submit', async e => {
   try {
     const res = await api('/api/v1/auth/password', { current_password: $('curPass').value, new_password: $('pass1').value }, 'PUT');
     auth.default_password = res.default_password;
+    showDriverWarning();
     $('account').hidden = true;
     $('accountForm').reset();
     toast('Password changed');
