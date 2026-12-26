@@ -1,7 +1,7 @@
 // Overview: temperatures, fans, guest GPUs, sensors and calibration progress.
 let openFans = new Set(), gpuKeys = '';
 
-const option = (value, label, current) => `<option value="${value}" ${value === current ? 'selected' : ''}>${label}</option>`;
+const option = (value, label, current) => html`<option value="${value}" ${value === current ? 'selected' : ''}>${label}</option>`;
 const alias = (key, fallback) => cfg.ui_prefs.sensor_aliases[key] || fallback;
 
 // Measured speed for each duty, as recorded by the calibration.
@@ -9,13 +9,13 @@ function rpmChart(table) {
   if (!table || table.length < 2) return '';
   const top = Math.max(1, ...table.map(p => p.rpm));
   const pts = table.map(p => `${(p.pwm * 2.6 + 3).toFixed(1)},${(54 - p.rpm / top * 48).toFixed(1)}`).join(' ');
-  return `<svg class="chart" viewBox="0 0 266 58"><polyline fill="none" stroke="var(--accent)" stroke-width="1.5" points="${pts}"/></svg>`;
+  return html`<svg class="chart" viewBox="0 0 266 58"><polyline fill="none" stroke="var(--accent)" stroke-width="1.5" points="${pts}"/></svg>`;
 }
 
 function fanCard(f, i) {
-  const field = (label, key, attrs = 'type="number" min="0" max="100"') =>
-    `<label>${label}</label><input data-fan="${i}" data-key="${key}" ${attrs} value="${f[key] ?? 0}" />`;
-  return `<div class="card">
+  const field = (label, key, attrs = html`type="number" min="0" max="100"`) =>
+    html`<label>${label}</label><input data-fan="${i}" data-key="${key}" ${attrs} value="${f[key] ?? 0}" />`;
+  return html`<div class="card">
     <div class="row between"><h2>${f.name}</h2><span class="tag">${f.kind === 'pump' ? 'AIO pump' : 'Fan'}${f.enabled ? '' : ' · off'}</span></div>
     <div class="row between"><span class="big" id="rpm-${i}">–</span><span id="pwm-${i}" class="muted"></span></div>
     <div class="bar"><i id="bar-${i}"></i></div>
@@ -30,7 +30,7 @@ function fanCard(f, i) {
         <label>Type</label><select data-fan="${i}" data-key="kind">${option('fan', 'Fan', f.kind || 'fan')}${option('pump', 'AIO pump, never stops', f.kind)}</select>
         <label>Control</label><select data-fan="${i}" data-key="mode">${option('curve', 'Follow a curve', f.mode || 'curve')}${option('manual', 'Fixed speed', f.mode)}</select>
         ${f.mode === 'manual' ? field('Speed %', 'manual_pwm')
-          : `<label>Curve</label><select data-fan="${i}" data-key="curve_id">${cfg.curves.map(c => option(c.id, c.name, f.curve_id)).join('')}</select>`}
+          : html`<label>Curve</label><select data-fan="${i}" data-key="curve_id">${cfg.curves.map(c => option(c.id, c.name, f.curve_id))}</select>`}
         ${field('Minimum %', 'min_pwm')}${field('Maximum %', 'max_pwm')}
         ${field('Starts at %', 'start_pwm')}${field('Stops below %', 'stop_pwm')}
         <label>Enabled</label><input type="checkbox" data-fan="${i}" data-key="enabled" ${f.enabled ? 'checked' : ''} />
@@ -44,7 +44,7 @@ function fanCard(f, i) {
 }
 
 function renderOverview() {
-  $('fans').innerHTML = cfg.fans.map(fanCard).join('') || '<p class="muted">No fans configured.</p>';
+  $('fans').innerHTML = cfg.fans.length ? html`${cfg.fans.map(fanCard)}` : '<p class="muted">No fans configured.</p>';
   $('setupBanner').hidden = cfg.fans.length > 0 || !isAdmin();
   $('biosBanner').hidden = cfg.mode !== 'bios';
   // In BIOS mode the motherboard decides: nothing here applies.
@@ -60,13 +60,13 @@ function renderGPUs(gpus) {
   $('gpus').innerHTML = gpus.map((g, i) => {
     const c = (cfg.gpu_controls || []).find(x => x.id === g.key) || { mode: 'auto', fixed_pwm: 50 };
     const control = g.fan_control === false
-      ? `<p class="muted">Fan control not available: ${g.note || 'not supported'}. The driver manages it.</p>`
-      : `<div class="pair admin">
+      ? html`<p class="muted">Fan control not available: ${g.note || 'not supported'}. The driver manages it.</p>`
+      : html`<div class="pair admin">
           <label>Fan control</label><select data-gpu="${i}" data-key="mode">${option('auto', 'Driver (automatic)', c.mode)}${option('fixed', 'Fixed speed', c.mode)}${option('curve', 'Follow a curve', c.mode)}</select>
-          ${c.mode === 'fixed' ? `<label>Speed %</label><input type="number" min="0" max="100" data-gpu="${i}" data-key="fixed_pwm" value="${c.fixed_pwm}" />` : ''}
-          ${c.mode === 'curve' ? `<label>Curve</label><select data-gpu="${i}" data-key="curve_id">${cfg.curves.map(x => option(x.id, x.name, c.curve_id)).join('')}</select>` : ''}
+          ${c.mode === 'fixed' ? html`<label>Speed %</label><input type="number" min="0" max="100" data-gpu="${i}" data-key="fixed_pwm" value="${c.fixed_pwm}" />` : ''}
+          ${c.mode === 'curve' ? html`<label>Curve</label><select data-gpu="${i}" data-key="curve_id">${cfg.curves.map(x => option(x.id, x.name, c.curve_id))}</select>` : ''}
         </div>`;
-    return `<div class="card"><div class="row between"><h2>${g.name}</h2><span class="tag">${g.vm}</span></div>
+    return html`<div class="card"><div class="row between"><h2>${g.name}</h2><span class="tag">${g.vm}</span></div>
       <div class="row between"><span class="big" id="gtemp-${i}"></span><span class="muted" id="gfan-${i}"></span></div>${control}</div>`;
   }).join('');
   $('gpus').querySelectorAll('input, select').forEach(el => { el.disabled = cfg.mode === 'bios'; });
@@ -92,7 +92,7 @@ function updateLive() {
   const gpus = gpuList();
   const cpu = Math.max(0, ...status.temps.filter(t => ['k10temp', 'coretemp', 'zenpower'].includes(t.driver)).map(t => t.temp_c));
   const tiles = (cpu ? [['CPU', cpu]] : []).concat(gpus.map(g => [`GPU · ${g.vm}`, g.temp_edge_c]));
-  $('temps').innerHTML = tiles.map(([n, t]) => `<div class="tile"><span class="muted">${n}</span><b>${t.toFixed(0)} °C</b></div>`).join('');
+  $('temps').innerHTML = tiles.map(([n, t]) => html`<div class="tile"><span class="muted">${n}</span><b>${t.toFixed(0)} °C</b></div>`).join('');
 
   cfg.fans.forEach((fan, i) => {
     const f = status.fans.find(x => x.id === fan.id);
@@ -126,11 +126,11 @@ function renderSensors() {
     .map(t => ({ key: 'host:' + t.id, id: t.id, name: alias('host:' + t.id, t.label), from: t.driver, temp: t.temp_c, hidden: hidden.has(t.id) }));
   const guests = Object.values(status.vms || {}).flatMap(vm => (vm.sensors || []).map(s => ({
     key: `vm:${vm.vm_name}:${s.id}`, name: alias(`vm:${vm.vm_name}:${s.id}`, s.label || s.id), from: vm.vm_name, temp: s.temp_c })));
-  $('sensors').innerHTML = host.concat(guests).map(s => `<div style="opacity:${s.hidden ? .5 : 1}">
+  $('sensors').innerHTML = host.concat(guests).map(s => html`<div style="opacity:${s.hidden ? .5 : 1}">
     <span>${s.name} <span class="muted">${s.from}</span></span>
     <span class="row"><b>${s.temp.toFixed(1)} °C</b>
       <button class="ghost admin" data-act="rename" data-key="${s.key}" data-name="${s.name}">Rename</button>
-      ${s.id ? `<button class="ghost admin" data-act="hide" data-id="${s.id}">${s.hidden ? 'Show' : 'Hide'}</button>` : ''}</span></div>`).join('');
+      ${s.id ? html`<button class="ghost admin" data-act="hide" data-id="${s.id}">${s.hidden ? 'Show' : 'Hide'}</button>` : ''}</span></div>`).join('');
 }
 
 function renderProgress() {
@@ -141,7 +141,7 @@ function renderProgress() {
   }
   box.hidden = false;
   const fan = cfg.fans.find(f => f.id === c.fan_id);
-  box.innerHTML = `<div class="row between"><strong>Calibrating ${fan?.name || c.fan_id}</strong><button data-act="stopCalibrate" class="admin danger">Stop</button></div>
+  box.innerHTML = html`<div class="row between"><strong>Calibrating ${fan?.name || c.fan_id}</strong><button data-act="stopCalibrate" class="admin danger">Stop</button></div>
     <div class="bar"><i style="width:${c.progress_pct || 0}%"></i></div>
     <div class="muted">${c.current_pwm} % → ${c.current_rpm} RPM</div>`;
 }

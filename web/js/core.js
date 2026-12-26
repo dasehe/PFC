@@ -4,14 +4,20 @@ let cfg = null, hw = null, status = null, auth = null, version = '', dirty = fal
 const $ = id => document.getElementById(id);
 const actions = {};
 
-// Names come from guests and other users: swap markup characters for look-alikes
-// before any of them reaches innerHTML.
-const UNSAFE = { '<': '‹', '>': '›', '"': '”', "'": '’', '`': '’', '&': '＆', '\\': '＼' };
-function scrub(v) {
-  if (typeof v === 'string') return v.replace(/[<>"'`&\\]/g, c => UNSAFE[c]);
-  if (Array.isArray(v)) return v.map(scrub);
-  if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [scrub(k), scrub(x)]));
-  return v;
+// Names come from guests and other users. The data is kept exactly as it is;
+// it is escaped where it becomes HTML: every markup string is built with html``.
+class Markup {
+  constructor(text) { this.text = text; }
+  toString() { return this.text; }
+}
+const ENTITIES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;', '`': '&#96;' };
+function escape(value) {
+  if (value instanceof Markup) return value.text;
+  if (Array.isArray(value)) return value.map(escape).join('');
+  return String(value ?? '').replace(/[&<>"'`]/g, c => ENTITIES[c]);
+}
+function html(strings, ...values) {
+  return new Markup(strings.reduce((out, part, i) => out + part + (i < values.length ? escape(values[i]) : ''), ''));
 }
 
 // A panel that embeds PFC passes a token in the fragment: #token=...&embed=1.
@@ -37,7 +43,7 @@ async function api(path, body, method) {
   }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || res.statusText);
-  return scrub(data);
+  return data;
 }
 
 const isAdmin = () => auth?.role === 'admin';
@@ -89,7 +95,7 @@ async function connect() {
   try {
     const health = await (await request('/api/v1/health')).json();
     version = health.version || '';
-    $('hostName').textContent = scrub(health.host || location.hostname);
+    $('hostName').textContent = health.host || location.hostname;
     $('version').textContent = version;
     if (version.includes('-')) $('channel').value = 'dev'; // a preview looks at previews
     auth = await (await request('/api/v1/auth/status')).json();
@@ -106,7 +112,7 @@ async function connect() {
 function applyRole() {
   document.body.classList.toggle('viewer', !isAdmin());
   const guest = auth.role === 'guest';
-  $('userName').textContent = scrub(auth.user || '');
+  $('userName').textContent = auth.user || '';
   $('userName').hidden = $('logoutBtn').hidden = guest;
   $('signinBtn').hidden = !guest;
 }

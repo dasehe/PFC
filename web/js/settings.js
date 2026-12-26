@@ -22,7 +22,7 @@ async function pollWizard() {
   const box = $('progress');
   box.hidden = false;
   if (!status.calibrate?.active) {
-    box.innerHTML = `<strong>${st.message || 'Working…'}</strong><div class="bar"><i style="width:${st.progress_pct || 0}%"></i></div>`;
+    box.innerHTML = html`<strong>${st.message || 'Working…'}</strong><div class="bar"><i style="width:${st.progress_pct || 0}%"></i></div>`;
   }
   if (!st.active && st.done) {
     clearInterval(wizardTimer);
@@ -36,8 +36,8 @@ async function pollWizard() {
 actions.diagnose = () => attempt(async () => {
   $('diagnosis').textContent = 'Checking…';
   const d = await api('/api/v1/autosetup/diagnose');
-  $('diagnosis').innerHTML = `<p>${d.board_vendor || ''} ${d.board_name || ''} · kernel ${d.kernel || '?'} · ${d.temp_count} temperatures · ${d.pwm_count} fan headers</p><p>${d.summary}</p>` +
-    (d.actions || []).map(a => `<div class="row between"><span><b>${a.title}</b> ${a.description}</span><button data-act="driver" data-id="${a.id}">Install</button></div>`).join('');
+  $('diagnosis').innerHTML = html`<p>${d.board_vendor || ''} ${d.board_name || ''} · kernel ${d.kernel || '?'} · ${d.temp_count} temperatures · ${d.pwm_count} fan headers</p><p>${d.summary}</p>${
+    (d.actions || []).map(a => html`<div class="row between"><span><b>${a.title}</b> ${a.description}</span><button data-act="driver" data-id="${a.id}">Install</button></div>`)}`;
 });
 actions.driver = b => {
   if (!confirm('Install this on the server? It may add packages and load a kernel module.')) return;
@@ -58,7 +58,7 @@ function renderHeaders() {
   $('headers').innerHTML = free.map(f => {
     const running = id && id.driver === f.driver && id.device_path === f.device_path && id.pwm_channel === f.pwm_channel;
     const i = hw.fans.indexOf(f);
-    return `<div><span>${f.driver} · header ${f.pwm_channel} <span class="muted">${running ? id.current_rpm : f.rpm} RPM${running ? ' · testing' : ''}</span></span>
+    return html`<div><span>${f.driver} · header ${f.pwm_channel} <span class="muted">${running ? id.current_rpm : f.rpm} RPM${running ? ' · testing' : ''}</span></span>
       <span class="row"><button data-act="identify" data-i="${i}">Test</button><button data-act="addFan" data-i="${i}">Add</button></span></div>`;
   }).join('') || '<div class="muted">Every header with a fan is in use.</div>';
 }
@@ -97,19 +97,18 @@ function renderCooling() {
 function renderCurveChart() {
   const c = curve();
   if (!c) return ($('curveSvg').innerHTML = '');
-  let grid = '';
-  for (let p = 0; p <= 100; p += 25) grid += `<line x1="34" x2="490" y1="${Y(p)}" y2="${Y(p)}" stroke="var(--line)"/><text x="4" y="${Y(p) + 4}" fill="var(--muted)" font-size="11">${p}%</text>`;
-  for (let t = 20; t <= 100; t += 20) grid += `<text x="${X(t)}" y="294" fill="var(--muted)" font-size="11" text-anchor="${t === 100 ? 'end' : 'middle'}">${t}°</text>`;
+  const grid = [];
+  for (let p = 0; p <= 100; p += 25) grid.push(html`<line x1="34" x2="490" y1="${Y(p)}" y2="${Y(p)}" stroke="var(--line)"/><text x="4" y="${Y(p) + 4}" fill="var(--muted)" font-size="11">${p}%</text>`);
+  for (let t = 20; t <= 100; t += 20) grid.push(html`<text x="${X(t)}" y="294" fill="var(--muted)" font-size="11" text-anchor="${t === 100 ? 'end' : 'middle'}">${t}°</text>`);
   const pts = [...c.points].sort((a, b) => a.temp_c - b.temp_c);
   const line = [`34,${Y(pts[0]?.pwm || 0)}`, ...pts.map(p => `${X(p.temp_c)},${Y(p.pwm)}`), `490,${Y(pts.at(-1)?.pwm || 0)}`].join(' ');
   // Points are numbered from the coldest up; the rows below use the same numbers.
   const order = c.points.map((_, i) => i).sort((a, b) => c.points[a].temp_c - c.points[b].temp_c);
   const number = i => order.indexOf(i) + 1;
-  $('curveSvg').innerHTML = grid + `<polyline fill="none" stroke="var(--accent)" stroke-width="2.5" points="${line}"/>` +
-    c.points.map((p, i) => `<circle cx="${X(p.temp_c)}" cy="${Y(p.pwm)}" r="10" data-i="${i}"><title>Point ${number(i)}: ${p.temp_c} °C → ${p.pwm} %</title></circle>` +
-      `<text class="point-no" x="${X(p.temp_c)}" y="${Y(p.pwm) + 4}">${number(i)}</text>`).join('');
-  const input = (i, key, value, min, max, name) => `<input type="number" min="${min}" max="${max}" value="${value}" data-point="${i}" data-key="${key}" aria-label="${name} of point ${number(i)}" />`;
-  $('curvePoints').innerHTML = order.map(i => `<div class="point"><span class="point-badge">${number(i)}</span>
+  const circles = c.points.map((p, i) => html`<circle cx="${X(p.temp_c)}" cy="${Y(p.pwm)}" r="10" data-i="${i}"><title>Point ${number(i)}: ${p.temp_c} °C → ${p.pwm} %</title></circle><text class="point-no" x="${X(p.temp_c)}" y="${Y(p.pwm) + 4}">${number(i)}</text>`);
+  $('curveSvg').innerHTML = html`${grid}<polyline fill="none" stroke="var(--accent)" stroke-width="2.5" points="${line}"/>${circles}`;
+  const input = (i, key, value, min, max, name) => html`<input type="number" min="${min}" max="${max}" value="${value}" data-point="${i}" data-key="${key}" aria-label="${name} of point ${number(i)}" />`;
+  $('curvePoints').innerHTML = order.map(i => html`<div class="point"><span class="point-badge">${number(i)}</span>
     ${input(i, 'temp_c', c.points[i].temp_c, 20, 100, 'Temperature')}<span>°C →</span>
     ${input(i, 'pwm', c.points[i].pwm, 0, 100, 'Power')}<span>%</span>
     <button class="ghost danger" data-act="removePoint" data-i="${i}" title="Remove point ${number(i)}">×</button></div>`).join('');
@@ -119,13 +118,15 @@ function renderCurveForm() {
   const c = curve();
   if (!c) return ($('curveForm').innerHTML = '');
   const has = (source, sensor) => c.sources.some(s => s.source === source && (!sensor || s.sensor_id === sensor));
-  const box = (source, sensor, label) => `<label class="row"><input type="checkbox" data-source="${source}" data-sensor="${sensor}" ${has(source, sensor) ? 'checked' : ''}/> ${label}</label>`;
+  const box = (source, sensor, label) => html`<label class="row"><input type="checkbox" data-source="${source}" data-sensor="${sensor}" ${has(source, sensor) ? 'checked' : ''}/> ${label}</label>`;
   const hidden = new Set(cfg.ui_prefs.hidden_sensors);
-  const sources = status.temps.filter(t => !hidden.has(t.id) || has('host', t.id)).map(t => box('host', t.id, `${alias('host:' + t.id, t.label)} <span class="muted">${t.driver}</span>`)).join('') +
-    box('gpus', '', 'Every virtual machine GPU') +
-    Object.values(status.vms || {}).flatMap(vm => (vm.sensors || []).map(s => box('vm:' + vm.vm_name, s.id, `${s.label || s.id} <span class="muted">${vm.vm_name}</span>`))).join('');
-  const num = (label, key, help) => `<label title="${help}">${label}</label><input type="number" step="any" min="0" data-curve="${key}" value="${c[key] || 0}" />`;
-  $('curveForm').innerHTML = `<div class="pair">
+  const sources = [
+    ...status.temps.filter(t => !hidden.has(t.id) || has('host', t.id)).map(t => box('host', t.id, html`${alias('host:' + t.id, t.label)} <span class="muted">${t.driver}</span>`)),
+    box('gpus', '', 'Every virtual machine GPU'),
+    ...Object.values(status.vms || {}).flatMap(vm => (vm.sensors || []).map(s => box('vm:' + vm.vm_name, s.id, html`${s.label || s.id} <span class="muted">${vm.vm_name}</span>`))),
+  ];
+  const num = (label, key, help) => html`<label title="${help}">${label}</label><input type="number" step="any" min="0" data-curve="${key}" value="${c[key] || 0}" />`;
+  $('curveForm').innerHTML = html`<div class="pair">
       <label>Name</label><input data-curve="name" value="${c.name}" />
       <label>Several sensors</label><select data-curve="combine_mode">${option('max', 'Use the hottest', c.combine_mode)}${option('avg', 'Use the average', c.combine_mode)}</select>
       ${num('Response time (s)', 'response_s', 'Short temperature spikes are averaged over this time')}
@@ -218,7 +219,7 @@ function renderVMs() {
   const names = [...new Set([...(cfg.vms || []).map(v => v.name), ...Object.keys(live)])];
   $('vmList').innerHTML = names.map(name => {
     const v = (cfg.vms || []).find(x => x.name === name) || { name, enabled: true, os: live[name]?.os };
-    return `<div><span><b>${name}</b> <span class="muted">${v.os || ''} ${live[name] ? '· agent ' + (live[name].version || '') : '· not reporting'}</span></span>
+    return html`<div><span><b>${name}</b> <span class="muted">${v.os || ''} ${live[name] ? '· agent ' + (live[name].version || '') : '· not reporting'}</span></span>
       <span class="row"><label class="row"><input type="checkbox" data-vm="${name}" data-os="${v.os || ''}" ${v.enabled ? 'checked' : ''}/> Use its sensors</label>
       <button class="danger" data-act="removeVM" data-name="${name}">Remove</button></span></div>`;
   }).join('') || '<div class="muted">No machines yet.</div>';
@@ -256,7 +257,7 @@ async function loadAlerts() {
   $('ntfyURL').value = a.settings?.ntfy_url || '';
   $('hookURL').value = a.settings?.webhook_url || '';
   $('alertMsg').textContent = a.last_error ? 'Last delivery failed: ' + a.last_error : '';
-  $('events').innerHTML = a.events.map(e => `<div><span>${e.message}</span><span class="muted">${new Date(e.time).toLocaleString()}</span></div>`).join('') || '<div class="muted">Nothing has happened.</div>';
+  $('events').innerHTML = a.events.map(e => html`<div><span>${e.message}</span><span class="muted">${new Date(e.time).toLocaleString()}</span></div>`).join('') || '<div class="muted">Nothing has happened.</div>';
 }
 actions.saveAlerts = () => attempt(() => api('/api/v1/alerts/settings', { ntfy_url: $('ntfyURL').value.trim(), webhook_url: $('hookURL').value.trim() }, 'PUT'), 'Saved');
 actions.testAlerts = () => attempt(() => api('/api/v1/alerts/test', {}), 'Test sent');
@@ -265,10 +266,10 @@ actions.testAlerts = () => attempt(() => api('/api/v1/alerts/test', {}), 'Test s
 async function loadAccess() {
   const [users, tokens, net, st] = await Promise.all([api('/api/v1/auth/users'), api('/api/v1/auth/tokens'), api('/api/v1/server'), api('/api/v1/auth/status')]);
   auth = { ...auth, ...st };
-  $('users').innerHTML = users.map(u => `<div><b>${u.username}</b><span class="row">
+  $('users').innerHTML = users.map(u => html`<div><b>${u.username}</b><span class="row">
     <select data-user="${u.username}">${option('user', 'Viewer', u.role)}${option('admin', 'Administrator', u.role)}</select>
     <button data-act="resetPassword" data-name="${u.username}">Set password</button><button class="danger" data-act="removeUser" data-name="${u.username}">Remove</button></span></div>`).join('');
-  $('tokens').innerHTML = tokens.map(t => `<div><span>${t.name} <span class="muted">${t.role === 'admin' ? 'administrator' : 'read only'}</span></span><button class="danger" data-act="removeToken" data-name="${t.name}">Revoke</button></div>`).join('') || '<div class="muted">No tokens.</div>';
+  $('tokens').innerHTML = tokens.map(t => html`<div><span>${t.name} <span class="muted">${t.role === 'admin' ? 'administrator' : 'read only'}</span></span><button class="danger" data-act="removeToken" data-name="${t.name}">Revoke</button></div>`).join('') || '<div class="muted">No tokens.</div>';
   $('guestOn').checked = st.guest_enabled;
   $('noAuth').checked = st.no_auth;
   $('perVM').checked = net.shared_agent_token_disabled;

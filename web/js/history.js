@@ -8,15 +8,15 @@ function lineChart(samples, field) {
   const top = Math.max(1, ...samples.flatMap(s => Object.values(s[field] || {}))) * 1.1;
   const x = t => 40 + (t - t0) / span * 755, y = v => 170 - v / top * 160;
   let svg = '';
-  for (const f of [0, .5, 1]) svg += `<line x1="40" x2="795" y1="${y(top * f)}" y2="${y(top * f)}" stroke="var(--line)"/><text x="2" y="${y(top * f) + 4}" fill="var(--muted)" font-size="11">${Math.round(top * f)}</text>`;
+  for (const f of [0, .5, 1]) svg += html`<line x1="40" x2="795" y1="${y(top * f)}" y2="${y(top * f)}" stroke="var(--line)"/><text x="2" y="${y(top * f) + 4}" fill="var(--muted)" font-size="11">${Math.round(top * f)}</text>`;
   names.forEach((n, i) => {
     const pts = samples.filter(s => s[field]?.[n] !== undefined).map(s => `${x(s.t).toFixed(1)},${y(s[field][n]).toFixed(1)}`).join(' ');
-    svg += `<polyline fill="none" stroke="${COLORS[i % COLORS.length]}" stroke-width="1.5" points="${pts}"><title>${n}</title></polyline>`;
+    svg += html`<polyline fill="none" stroke="${COLORS[i % COLORS.length]}" stroke-width="1.5" points="${pts}"><title>${n}</title></polyline>`;
   });
   const when = t => new Date(t * 1000).toLocaleString([], span > 90000 ? { month: 'short', day: 'numeric' } : { hour: '2-digit', minute: '2-digit' });
-  svg += `<text x="40" y="186" fill="var(--muted)" font-size="11">${when(t0)}</text><text x="795" y="186" fill="var(--muted)" font-size="11" text-anchor="end">${when(t0 + span)}</text>`;
+  svg += html`<text x="40" y="186" fill="var(--muted)" font-size="11">${when(t0)}</text><text x="795" y="186" fill="var(--muted)" font-size="11" text-anchor="end">${when(t0 + span)}</text>`;
   const last = n => [...samples].reverse().find(s => s[field]?.[n] !== undefined)[field][n];
-  const legend = names.map((n, i) => `<span style="white-space:nowrap"><span style="color:${COLORS[i % COLORS.length]}">●</span> ${n}: ${Math.round(last(n))}</span>`).join('');
+  const legend = names.map((n, i) => html`<span style="white-space:nowrap"><span style="color:${COLORS[i % COLORS.length]}">●</span> ${n}: ${Math.round(last(n))}</span>`).join('');
   return `<svg class="chart" viewBox="0 0 800 190">${svg}</svg><div class="row wrap muted">${legend}</div>`;
 }
 
@@ -35,7 +35,7 @@ async function pollAlerts() {
     const seen = new Set();
     const open = a.events.filter(e => !e.resolved && a.active.includes(e.key) && !seen.has(e.key) && seen.add(e.key));
     $('alertBanner').hidden = !open.length;
-    $('alertBanner').innerHTML = open.map(e => `<div>${e.message}</div>`).join('');
+    $('alertBanner').innerHTML = open.map(e => html`<div>${e.message}</div>`).join('');
   } catch {}
 }
 
