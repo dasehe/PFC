@@ -23,26 +23,53 @@ async function startWizard(options) {
   watchWizard();
 }
 
-actions.setup = () => {
-  const drivers = !auth.default_password;
-  if (!confirm(`Detect and calibrate now? Fans change speed for a few minutes each.${drivers ? ' Missing drivers are installed.' : ''}`)) return;
-  attempt(() => startWizard());
+actions.factoryReset = () => {
+  const word = prompt('This deletes users, fans, curves, profiles, virtual machines, tokens and history. The login returns to admin / admin and virtual machines must be installed again.\n\nType RESET to confirm:');
+  if (word === null) return;
+  attempt(async () => {
+    await api('/api/v1/factory-reset', { confirm: word.trim() });
+    localStorage.clear();
+    location.reload();
+  });
 };
 
 // ---- all-in-one: everything from scratch in one go
 actions.openAIO = () => {
   if (dirty || pendingPreset) return toast('Save or discard your changes first', true);
   $('aioHelp').textContent = behaviours[$('aioPreset').value];
+  $('aioWarn').hidden = !cfg.fans.length;
+  $('aioStart').textContent = cfg.fans.length ? 'Overwrite and start' : 'Start';
+  $('aioDrivers').hidden = !auth.default_password;
   $('aio').hidden = false;
 };
 $('aioPreset').addEventListener('change', e => { $('aioHelp').textContent = behaviours[e.target.value]; });
+
+// Calibrating a behaviour measures the fans again and adapts it to this
+// machine; for Custom it only measures, your curves and limits stay.
+actions.calibrateProfile = b => {
+  if (dirty) return toast('Save or discard your changes first', true);
+  const name = b.dataset.name || pendingPreset || status.preset;
+  const custom = name === 'custom';
+  const what = custom ? 'measured values of every fan (your curves and limits stay)' : `measured values of every fan and adjusts ${title(name)} to this machine`;
+  if (!confirm(`This takes a few minutes per fan and overwrites the ${what}. Continue?`)) return;
+  attempt(async () => {
+    if (custom && status.preset !== 'custom') await api('/api/v1/preset', { name });
+    await startWizard({ recalibrate: true, preset: custom ? '' : name });
+    await load();
+  });
+};
+actions.useProfile = b => attempt(async () => {
+  if (dirty) return toast('Save or discard your changes first', true);
+  await api('/api/v1/preset', { name: b.dataset.name });
+  await load();
+}, 'Applied');
 actions.closeAIO = () => { $('aio').hidden = true; };
 actions.closeReport = () => { $('aioReport').hidden = true; };
 actions.stopWizard = () => attempt(() => api('/api/v1/autosetup/stop', {}));
 $('aioForm').addEventListener('submit', e => {
   e.preventDefault();
   $('aio').hidden = true;
-  attempt(() => startWizard({ recalibrate: true, preset: $('aioPreset').value }));
+  attempt(() => startWizard({ recalibrate: true, reset_limits: true, preset: $('aioPreset').value }));
 });
 
 async function pollWizard() {
@@ -169,20 +196,20 @@ function renderCurveForm() {
     box('gpus', '', 'Every virtual machine GPU'),
     ...Object.values(status.vms || {}).flatMap(vm => (vm.sensors || []).map(s => box('vm:' + vm.vm_name, s.id, html`${s.label || s.id} <span class="muted">${vm.vm_name}</span>`))),
   ];
-  const num = (label, key, help) => html`<label title="${help}">${label}</label><input type="number" step="any" min="0" data-curve="${key}" value="${c[key] || 0}" />`;
+  const num = (label, key, help) => html`<label data-help="${help}">${label}</label><input type="number" step="any" min="0" data-curve="${key}" value="${c[key] || 0}" />`;
   // A fan follows exactly one curve: ticking it here moves it to this one.
   const followers = cfg.fans.map((fan, i) => {
     const on = fan.curve_id === c.id && fan.mode !== 'manual';
     return html`<label class="row"><input type="checkbox" data-follow="${i}" ${on ? 'checked disabled' : ''}/> ${fan.name} <span class="muted">${on ? '' : fan.mode === 'manual' ? 'fixed speed' : cfg.curves.find(x => x.id === fan.curve_id)?.name || ''}</span></label>`;
   });
-  $('curveForm').innerHTML = html`<h3>Fans that follow this curve</h3><div>${followers.length ? followers : html`<span class="muted">No fans yet.</span>`}</div><div class="pair">
-      <label>Name</label><input data-curve="name" value="${c.name}" />
-      <label>Several sensors</label><select data-curve="combine_mode">${option('max', 'Use the hottest', c.combine_mode)}${option('avg', 'Use the average', c.combine_mode)}</select>
-      ${num('Response time (s)', 'response_s', 'Short temperature spikes are averaged over this time')}
-      ${num('Hysteresis (°C)', 'hysteresis_c', 'The temperature must drop this much before the fan slows down')}
+  $('curveForm').innerHTML = html`<h3 data-help="Each fan follows exactly one curve. Tick a fan to move it to this one.">Fans that follow this curve</h3><div>${followers.length ? followers : html`<span class="muted">No fans yet.</span>`}</div><div class="pair">
+      <label data-help="Any name for this curve.">Name</label><input data-curve="name" value="${c.name}" />
+      <label data-help="With more than one temperature ticked below: follow the hottest one or their average.">Several sensors</label><select data-curve="combine_mode">${option('max', 'Use the hottest', c.combine_mode)}${option('avg', 'Use the average', c.combine_mode)}</select>
+      ${num('Response time (s)', 'response_s', 'Short temperature spikes are averaged over this time. Longer is calmer.')}
+      ${num('Hysteresis (°C)', 'hysteresis_c', 'The temperature must drop this much before the fan slows down, so it does not keep changing.')}
       ${num('Speed up (% per s)', 'ramp_up_pct_per_s', '0 is immediate')}
       ${num('Slow down (% per s)', 'ramp_down_pct_per_s', '0 is immediate')}
-    </div><h3>Temperature sources</h3><div style="max-height:220px;overflow:auto">${sources}</div>`;
+    </div><h3 data-help="The temperatures this curve reacts to.">Temperature sources</h3><div style="max-height:220px;overflow:auto">${sources}</div>`;
 }
 
 function curveChanged(form) {

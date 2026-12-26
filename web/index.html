@@ -27,14 +27,14 @@
 
   <div id="controlBar">
     <div class="group">
-      <span class="label">Mode</span>
+      <span class="label" data-help="BIOS: the motherboard controls the fans and PFC touches nothing. Automatic: PFC controls them from the CPU and virtual machine temperatures.">Mode</span>
       <div class="segmented" id="modeSwitch">
         <button data-mode="bios" title="The motherboard controls every fan">BIOS</button>
         <button data-mode="auto" title="PFC controls the fans from host and VM sensors">Automatic</button>
       </div>
     </div>
     <div class="group" id="presetGroup">
-      <span class="label">Behaviour</span>
+      <span class="label" data-help="How eagerly fans react. Pick one and press Save. The measured values of each fan are the same for all of them.">Behaviour</span>
       <div class="segmented" id="presetSwitch">
         <button data-preset="quiet">Quiet</button>
         <button data-preset="balanced">Balanced</button>
@@ -47,7 +47,7 @@
       <button data-act="openAIO" id="aioBtn" class="primary" title="Detect every fan and sensor, measure them again and create the curves">All-in-one setup</button>
     </div>
     <span id="health" class="badge">Connecting…</span>
-    <p id="presetHelp" class="muted group"></p>
+    <p class="muted group" id="presetLine"><span id="presetHelp"></span> <button class="link admin" data-act="calibrateProfile" id="calibrateProfile" hidden></button></p>
   </div>
 
   <main>
@@ -57,7 +57,7 @@
       <div id="setupBanner" class="card accent" hidden>
         <h2>Set up your fans</h2>
         <p class="muted">PFC installs the drivers this machine needs, finds every fan and pump, measures them and creates quiet curves. It takes a few minutes per fan.</p>
-        <button class="primary" data-act="setup">Detect and calibrate</button>
+        <button class="primary" data-act="openAIO">All-in-one setup</button>
       </div>
       <div id="progress" class="card accent" hidden></div>
       <div id="aioReport" class="card accent" hidden></div>
@@ -74,8 +74,8 @@
         <div id="gpus" class="grid"></div>
       </div>
       <details class="card" id="sensorBox">
-        <summary>All sensors</summary>
-        <label class="row muted"><input type="checkbox" id="showHidden" /> Show hidden sensors</label>
+        <summary data-help="Every temperature PFC reads. Show on top turns one into a large card; the pencil there or Rename here changes its name.">All sensors</summary>
+        <div class="row between wrap"><label class="row muted"><input type="checkbox" id="showHidden" /> Show hidden sensors</label><button class="ghost admin" data-act="defaultTiles">Default top cards</button></div>
         <div id="sensors" class="list"></div>
       </details>
     </section>
@@ -83,7 +83,7 @@
     <section id="tab-history" class="tab">
       <div class="card">
         <div class="row between">
-          <h2>History</h2>
+          <h2 data-help="Temperatures and fan speeds over time. Point at a chart to read a value.">History</h2>
           <select id="histRange">
             <option value="1m">Last minute</option>
             <option value="5m">Last 5 minutes</option>
@@ -113,18 +113,22 @@
       <div class="sub active" id="sub-cooling">
         <div class="card">
           <div class="row between">
-            <h2>Hardware</h2>
-            <div class="row"><button data-act="diagnose">Check drivers</button><button class="primary" data-act="setup">Detect and calibrate</button></div>
+            <h2 data-help="All-in-one setup finds drivers, sensors and fans, measures everything and creates the Automatic mode. Check drivers only reports what is missing.">Hardware</h2>
+            <div class="row"><button data-act="diagnose">Check drivers</button><button class="primary" data-act="openAIO">All-in-one setup</button></div>
           </div>
-          <div id="diagnosis" class="muted">Detects new fans and calibrates those not measured yet.</div>
+          <div id="diagnosis" class="muted"></div>
         </div>
         <div class="card">
-          <div class="row between"><h2>Unassigned headers</h2><span class="muted">Test runs one header briefly so you can find it.</span></div>
+          <h2 data-help="Use switches to a behaviour now. Calibrate measures the fans again and adapts that behaviour to how this machine behaves.">Profiles</h2>
+          <div id="profiles" class="list"></div>
+        </div>
+        <div class="card">
+          <h2 data-help="Motherboard connectors PFC can drive that are not in your fan list. Test spins one for a few seconds so you can see which fan it is; Add puts it in the list.">Fan connectors not in use</h2>
           <div id="headers" class="list"></div>
         </div>
         <div class="card">
           <div class="row between">
-            <h2>Curves</h2>
+            <h2 data-help="A curve says how much power a fan gets at each temperature. Quiet, Balanced and Performance write their own; your changes become Custom.">Curves</h2>
             <div class="row"><select id="curveSelect"></select><button data-act="newCurve">New</button><button data-act="deleteCurve" class="danger">Delete</button></div>
           </div>
           <p class="muted">To make your own: press <b>New</b>, shape the line, tick the temperatures it reads and the fans that follow it, then <b>Save</b>. The behaviour changes to Custom.</p>
@@ -141,7 +145,7 @@
 
       <div class="sub" id="sub-vms">
         <div class="card">
-          <h2>Add a virtual machine</h2>
+          <h2 data-help="Needed only for machines with their own GPU: their temperatures also drive the fans.">Add a virtual machine</h2>
           <p class="muted">The agent reports the guest's temperatures and drives its GPU fan. The command carries a token that only works for that machine.</p>
           <div class="row wrap">
             <input id="vmName" placeholder="VM name, as in Proxmox" />
@@ -150,23 +154,23 @@
           </div>
           <pre id="installer" hidden></pre>
         </div>
-        <div class="card"><h2>Machines</h2><div id="vmList" class="list"></div></div>
+        <div class="card"><h2 data-help="Virtual machines that report to this server.">Machines</h2><div id="vmList" class="list"></div></div>
       </div>
 
       <div class="sub" id="sub-notify">
         <div class="card">
-          <h2>Notifications</h2>
+          <h2 data-help="Where PFC sends warnings. ntfy is a free phone notification service; a webhook is any address that accepts JSON.">Notifications</h2>
           <p class="muted">Sent when a fan or pump stops, emergency cooling starts, a sensor disappears or a running VM goes silent, and again when it is solved.</p>
           <label class="field">ntfy topic<input id="ntfyURL" type="url" placeholder="https://ntfy.sh/my-topic" /></label>
           <label class="field">Webhook (JSON)<input id="hookURL" type="url" placeholder="http://host/path" /></label>
           <div class="row"><button class="primary" data-act="saveAlerts">Save</button><button data-act="testAlerts">Send test</button><span id="alertMsg" class="muted"></span></div>
         </div>
-        <div class="card"><h2>Recent events</h2><div id="events" class="list"></div></div>
+        <div class="card"><h2 data-help="Latest warnings and when they were solved.">Recent events</h2><div id="events" class="list"></div></div>
       </div>
 
       <div class="sub" id="sub-access">
         <div class="card">
-          <h2>Users</h2>
+          <h2 data-help="Who can sign in. A viewer only looks; an administrator changes things.">Users</h2>
           <div id="users" class="list"></div>
           <div class="row wrap">
             <input id="newUser" placeholder="Username" autocomplete="off" />
@@ -177,7 +181,7 @@
           <label class="row"><input type="checkbox" id="guestOn" /> Anyone on the network may view without signing in</label>
         </div>
         <div class="card">
-          <h2>API tokens</h2>
+          <h2 data-help="Keys so other programs can read or control PFC without a password.">API tokens</h2>
           <p class="muted">For scripts and other programs. Read only tokens can never change anything.</p>
           <div id="tokens" class="list"></div>
           <div class="row wrap">
@@ -188,7 +192,7 @@
           <pre id="tokenShown" hidden></pre>
         </div>
         <div class="card">
-          <h2>Agents</h2>
+          <h2 data-help="Controls which keys virtual machines may use to send their temperatures.">Agents</h2>
           <label class="row"><input type="checkbox" id="perVM" /> Require a separate token for every virtual machine</label>
           <label class="row"><input type="checkbox" id="noAuth" /> Accept temperatures without any token (not recommended)</label>
           <div class="row"><button data-act="newAgentToken">Replace the shared agent token</button></div>
@@ -197,13 +201,13 @@
 
       <div class="sub" id="sub-network">
         <div class="card">
-          <h2>HTTPS</h2>
+          <h2 data-help="Encrypts the connection. The browser warns once because the certificate is made by this server.">HTTPS</h2>
           <label class="row"><input type="checkbox" id="tlsOn" /> Serve HTTPS on port 9877 with a self-signed certificate</label>
           <label class="row"><input type="checkbox" id="tlsOnly" /> HTTPS only (HTTP redirects)</label>
           <p id="fingerprint" class="muted break"></p>
         </div>
         <div class="card">
-          <h2>Other panels</h2>
+          <h2 data-help="Only if another web page has to show or read PFC. Leave empty otherwise.">Other panels</h2>
           <p class="muted">One address per line, like <code>http://192.168.1.10:8080</code>.</p>
           <label class="field">May embed this interface<textarea id="frames" rows="2"></textarea></label>
           <label class="field">May call the API from a browser<textarea id="cors" rows="2"></textarea></label>
@@ -213,14 +217,19 @@
 
       <div class="sub" id="sub-backup">
         <div class="card">
-          <h2>Backup and restore</h2>
+          <h2 data-help="Saves or brings back the whole configuration in one file.">Backup and restore</h2>
           <label class="row"><input type="checkbox" id="withAuth" /> Include users and tokens (keep that file private)</label>
           <div class="row wrap"><button class="primary" data-act="backup">Download backup</button><button data-act="pickRestore">Restore from file…</button></div>
           <input type="file" id="restoreFile" accept=".json,application/json" hidden />
           <p id="backupMsg" class="muted"></p>
         </div>
         <div class="card">
-          <h2>Safety</h2>
+          <h2 data-help="Returns PFC to the state of a new installation: no users, fans, curves, profiles, virtual machines, tokens or history; the only account is admin / admin and the motherboard controls the fans.">Factory reset</h2>
+          <p class="muted">Deletes everything you have configured. A copy of the current configuration stays on the server.</p>
+          <div class="row"><button class="danger" data-act="factoryReset">Restore factory settings…</button></div>
+        </div>
+        <div class="card">
+          <h2 data-help="Last line of defence: above this temperature every fan runs flat out, whatever the curves say.">Safety</h2>
           <label class="field">Emergency temperature (°C): every fan goes to 100 %<input type="number" id="critical" min="40" max="110" /></label>
         </div>
       </div>
@@ -232,7 +241,7 @@
         <p class="muted">Version <span id="version"></span> · <a href="https://github.com/dasehe/PFC" target="_blank" rel="noopener">github.com/dasehe/PFC</a> · © 2026 dasehe · free software under <a href="https://www.gnu.org/licenses/agpl-3.0.html" target="_blank" rel="noopener">AGPL-3.0-or-later</a>, without warranty</p>
       </div>
       <div class="card admin">
-        <h2>Updates</h2>
+        <h2 data-help="Stable releases are the tested ones; previews carry the latest changes.">Updates</h2>
         <div class="row wrap">
           <select id="channel"><option value="stable">Stable releases</option><option value="dev">Including previews</option></select>
           <button data-act="checkUpdate">Check</button>
@@ -246,6 +255,7 @@
   <div id="saveBar" hidden><span>Unsaved changes</span><button data-act="discard">Discard</button><button class="primary" data-act="save">Save</button></div>
   <div id="toast" role="status" hidden></div>
   <div id="chartTip" role="tooltip" hidden></div>
+  <div id="helpTip" role="tooltip" hidden></div>
 
   <div id="login" class="overlay" hidden>
     <form id="loginForm" class="card">
@@ -261,11 +271,13 @@
   <div id="aio" class="overlay" hidden>
     <form id="aioForm" class="card">
       <h2>All-in-one setup</h2>
-      <p class="muted">Detects every fan and sensor, measures all of them again and creates the curves. Fans change speed for a few minutes each.</p>
+      <p class="muted">Installs what is missing, detects every sensor and fan, measures them all and creates the Automatic mode. Fans change speed for a few minutes each.</p>
+      <p class="warnText" id="aioWarn">This overwrites the measured values, limits and curve assignment of your current fans.</p>
+      <p class="muted" id="aioDrivers" hidden>Change the admin password first if drivers are missing: with the default one they cannot be installed from here.</p>
       <label class="field">Behaviour when it finishes<select id="aioPreset"><option value="quiet">Quiet</option><option value="balanced" selected>Balanced</option><option value="performance">Performance</option></select></label>
       <p class="muted" id="aioHelp"></p>
-      <p class="muted">Your Custom setup is kept.</p>
-      <div class="row"><button class="primary">Start</button><button type="button" data-act="closeAIO">Cancel</button></div>
+      <p class="muted">Your own curves are kept under Custom.</p>
+      <div class="row"><button class="primary" id="aioStart">Start</button><button type="button" data-act="closeAIO">Cancel</button></div>
     </form>
   </div>
 

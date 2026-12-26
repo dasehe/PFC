@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.17.0-dev
+
+- A new installation runs the whole setup by itself: drivers, sensors, fans, measurement and the Automatic mode.
+- **All-in-one setup** replaces "Detect and calibrate". It asks before overwriting the measured values, limits and curve assignment of the current fans (`reset_limits`).
+- **Calibrate** per behaviour: measures the fans again and adapts that behaviour to the temperature the machine rests at. Behaviours now also differ in how fast fans speed up, slow down and how much hysteresis they use. For Custom it only measures.
+- **Profiles** list in Settings, with Use and Calibrate.
+- Fan settings show and edit all measured values, including "Slowest up to %" and "Full speed from %".
+- Temperatures on top: CPU, GPU and board by default; any sensor can be added, renamed or removed (`ui_prefs.pinned_sensors`).
+- A newer version is shown in colour in About, with a dot on the tab.
+- **Factory reset** (Settings, Backup): back to a new installation, with `admin` / `admin`.
+- A "?" next to each option explains it. "Unassigned headers" is now "Fan connectors not in use".
+
 ## 0.16.1-dev
 
 - A short line says what the chosen behaviour does, also in the All-in-one dialog.

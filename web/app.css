@@ -24,8 +24,7 @@ nav button { background: none; border: 0; border-bottom: 2px solid transparent; 
 nav button.active { color: var(--text); border-bottom-color: var(--accent); }
 #controlBar { display: flex; flex-wrap: wrap; align-items: center; gap: 24px; padding: 10px 20px; }
 #controlBar.compact .group { display: none; }
-#presetHelp { flex-basis: 100%; margin: -14px 0 0; font-size: 12px; }
-#presetHelp:empty { display: none; }
+#presetLine { flex-basis: 100%; flex-wrap: wrap; margin: -14px 0 0; font-size: 12px; }
 #controlBar [hidden] { display: none; }
 .group { display: flex; align-items: center; gap: 8px; }
 .label { color: var(--muted); font-size: 12px; }
@@ -52,7 +51,12 @@ main { max-width: 1180px; margin: 0 auto; padding: 4px 20px 90px; }
 .grid .card { margin: 0; }
 .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 14px; }
 .tile { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
-.tile b { display: block; font-size: 26px; font-weight: 650; }
+.tile b { display: block; font-size: 30px; font-weight: 650; }
+.tileHead { display: flex; justify-content: space-between; align-items: flex-start; gap: 4px; }
+.tileHead .admin { white-space: nowrap; margin: -6px -8px 0 0; }
+.tileHead button { padding: 2px 5px; color: var(--muted); }
+#updateInfo.available { color: var(--warn); font-weight: 700; }
+#nav button.available::after { content: ' ●'; color: var(--warn); }
 .row { display: flex; align-items: center; gap: 8px; margin: 6px 0; }
 .row.wrap { flex-wrap: wrap; }
 .row.between { justify-content: space-between; flex-wrap: wrap; }
@@ -68,6 +72,10 @@ main { max-width: 1180px; margin: 0 auto; padding: 4px 20px 90px; }
 .tag { font-size: 11px; border: 1px solid var(--line); border-radius: 4px; padding: 1px 6px; color: var(--muted); }
 .chart { display: block; width: 100%; background: var(--field); border-radius: 6px; touch-action: pan-y; cursor: crosshair; }
 .chart text { fill: var(--muted); font-size: 11px; }
+button.help { width: 16px; height: 16px; padding: 0; border-radius: 50%; font-size: 10px; line-height: 1; color: var(--muted); vertical-align: middle; flex: none; }
+button.link { border: 0; background: none; padding: 0; color: var(--accent); text-decoration: underline; }
+.warnText { color: var(--warn); font-size: 13px; }
+#helpTip { position: fixed; z-index: 60; max-width: min(300px, calc(100vw - 16px)); background: var(--card); border: 1px solid var(--accent); border-radius: 8px; padding: 8px 10px; font-size: 12px; box-shadow: 0 8px 30px #0006; }
 #chartTip { position: fixed; z-index: 50; pointer-events: none; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font-size: 12px; box-shadow: 0 8px 30px #0006; white-space: nowrap; }
 
 button, input, select, textarea { font: inherit; color: var(--text); }
@@ -107,7 +115,7 @@ body.viewer .admin { display: none !important; }
 @media (max-width: 430px) {
   #controlBar { gap: 10px; padding: 10px 12px; }
   #presetGroup, #presetSwitch { width: 100%; }
-  #presetGroup .label { display: none; }
+  #presetGroup .label { font-size: 0; }
   #presetSwitch button { flex: 1; padding: 6px 4px; }
   main { padding-left: 12px; padding-right: 12px; }
 }

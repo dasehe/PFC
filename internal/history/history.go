@@ -123,3 +123,12 @@ func (s *Store) Save() error {
 	}
 	return os.Rename(tmp, s.path)
 }
+
+// Clear forgets every sample, also on disk.
+func (s *Store) Clear() {
+	s.mu.Lock()
+	s.Fine, s.Long, s.recent = nil, nil, nil
+	s.lastIn, s.lastAt = time.Time{}, time.Time{}
+	s.mu.Unlock()
+	_ = s.Save()
+}

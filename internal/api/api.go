@@ -143,6 +143,7 @@ func (s *Server) routes(webFS fs.FS) {
 	s.authRoutes()
 	s.updateRoutes()
 	s.backupRoutes()
+	s.resetRoutes()
 	s.coolingRoutes()
 	s.extraRoutes()
 

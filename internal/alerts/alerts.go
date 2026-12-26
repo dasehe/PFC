@@ -188,3 +188,10 @@ func (m *Manager) send(e Event) error {
 	}
 	return nil
 }
+
+// Reset forgets open conditions and past events.
+func (m *Manager) Reset() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.state, m.events, m.lastError = map[string]*tracked{}, nil, ""
+}

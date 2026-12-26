@@ -76,6 +76,34 @@ function markDirty() {
   $('saveBar').hidden = false;
 }
 
+// ---- short explanations: anything with data-help gets a "?" that shows it.
+function addHelp() {
+  document.querySelectorAll('[data-help]:not([data-helped])').forEach(el => {
+    el.dataset.helped = '1';
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'help';
+    b.textContent = '?';
+    b.setAttribute('aria-label', 'What is this?');
+    el.append(' ', b);
+  });
+}
+new MutationObserver(addHelp).observe(document.body, { childList: true, subtree: true });
+addHelp();
+document.addEventListener('click', e => {
+  const tip = $('helpTip'), b = e.target.closest?.('button.help');
+  if (!b) return (tip.hidden = true);
+  e.preventDefault(); // a "?" inside a label must not tick its box
+  e.stopPropagation();
+  const text = b.parentElement.dataset.help;
+  if (!tip.hidden && tip.textContent === text) return (tip.hidden = true);
+  tip.textContent = text;
+  tip.hidden = false;
+  const r = b.getBoundingClientRect();
+  tip.style.left = Math.max(8, Math.min(r.left, innerWidth - tip.offsetWidth - 8)) + 'px';
+  tip.style.top = (r.bottom + tip.offsetHeight + 12 > innerHeight ? r.top - tip.offsetHeight - 6 : r.bottom + 6) + 'px';
+}, true);
+
 // ---- line charts: drawn at their real size so the numbers stay readable, and
 // pointing at them (or touching them) tells the value there.
 const charts = new WeakMap();
@@ -160,6 +188,7 @@ async function connect() {
     applyRole();
     await load();
     resumeWizard().catch(() => {});
+    if (isAdmin()) checkUpdate().catch(() => {}); // offline is fine
   } catch (e) {
     $('health').textContent = 'No connection';
     $('health').className = 'badge bad';

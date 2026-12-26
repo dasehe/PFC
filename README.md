@@ -13,6 +13,7 @@ The host runs autonomously at all times. When a VM is active and configured to r
 - **Sets itself up**: installs drivers, finds fans and AIO pumps, measures the real duty-to-RPM table of each one and creates the curves.
 - **Fails safe**: emergency cooling, BIOS modes restored on exit or crash, pumps never stopped.
 - **Guests**: a small agent for Windows and Linux reports temperatures and controls NVIDIA and AMD GPU fans.
+- **All-in-one setup**: runs on a new installation and from the web interface; installs what is missing, detects and measures every fan and pump and adapts the behaviours to the machine. Each behaviour can be calibrated again on its own.
 - **Operations**: history charts, ntfy and webhook notifications, HTTPS, users, API tokens, self update.
 
 It needs no other fan software. Do not run CoolerControl, `fancontrol`, `fan2go` or `thinkfan` next to it.

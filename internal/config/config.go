@@ -53,17 +53,23 @@ const (
 
 // Config holds the full persistent configuration for pfc-server.
 type Config struct {
-	SchemaVersion int                `json:"schema_version,omitempty"`
-	Server        ServerConfig       `json:"server"`
-	Mode          Mode               `json:"mode"`
-	CriticalTempC float64            `json:"critical_temp_c"`
-	PollIntervalS int                `json:"poll_interval_s"`
-	Fans          []FanConfig        `json:"fans"`
-	VMs           []VMConfig         `json:"vms,omitempty"`
-	GPUControls   []GPUControlConfig `json:"gpu_controls,omitempty"`
-	Curves        []CurveConfig      `json:"curves"`
-	UIPrefs       UIPrefs            `json:"ui_prefs,omitempty"`
-	Alerts        alerts.Settings    `json:"alerts,omitempty"`
+	SchemaVersion int          `json:"schema_version,omitempty"`
+	Server        ServerConfig `json:"server"`
+	Mode          Mode         `json:"mode"`
+	CriticalTempC float64      `json:"critical_temp_c"`
+	PollIntervalS int          `json:"poll_interval_s"`
+	// FirstSetup asks for one complete detection and measurement on start; the
+	// installer sets it and the wizard clears it.
+	FirstSetup bool `json:"first_setup,omitempty"`
+	// Knees is, per behaviour, the temperature where fans start speeding up on
+	// this machine, taken from its resting temperature.
+	Knees       map[string]float64 `json:"knees,omitempty"`
+	Fans        []FanConfig        `json:"fans"`
+	VMs         []VMConfig         `json:"vms,omitempty"`
+	GPUControls []GPUControlConfig `json:"gpu_controls,omitempty"`
+	Curves      []CurveConfig      `json:"curves"`
+	UIPrefs     UIPrefs            `json:"ui_prefs,omitempty"`
+	Alerts      alerts.Settings    `json:"alerts,omitempty"`
 	// Preset is the behaviour in use: quiet, balanced, performance or custom.
 	Preset string `json:"preset,omitempty"`
 	// Custom remembers the hand made assignment while a preset is in use.
@@ -83,6 +89,8 @@ type VMConfig struct {
 type UIPrefs struct {
 	HiddenSensors []string          `json:"hidden_sensors,omitempty"`
 	SensorAliases map[string]string `json:"sensor_aliases,omitempty"`
+	// PinnedSensors are shown large on top; null means the default ones.
+	PinnedSensors []string `json:"pinned_sensors"`
 }
 
 // FanAssignment is how one fan is regulated.

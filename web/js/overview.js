@@ -16,28 +16,33 @@ function drawCalibration(box) {
 }
 
 function fanCard(f, i) {
-  const field = (label, key, attrs = html`type="number" min="0" max="100"`) =>
-    html`<label>${label}</label><input data-fan="${i}" data-key="${key}" ${attrs} value="${f[key] ?? 0}" />`;
+  const label = (text, help) => html`<label data-help="${help}">${text}</label>`;
+  const field = (text, help, key, value = f[key] ?? 0) =>
+    html`${label(text, help)}<input data-fan="${i}" data-key="${key}" type="number" min="0" max="100" value="${value}" />`;
   return html`<div class="card">
     <div class="row between"><h2>${f.name}</h2><span class="tag">${f.kind === 'pump' ? 'AIO pump' : 'Fan'}${f.enabled ? '' : ' · off'}</span></div>
     <div class="row between"><span class="big" id="rpm-${i}">–</span><span id="pwm-${i}" class="muted"></span></div>
     <div class="bar"><i id="bar-${i}"></i></div>
     <div class="muted" id="src-${i}"></div>
     <div class="error" id="err-${i}"></div>
-    <div id="live-${i}"></div>
+    <div id="live-${i}" class="plot"></div>
     <div class="muted">${f.calibration || 'Not calibrated yet'}</div>
     <details class="admin" data-fan-details="${f.id}" ${openFans.has(f.id) ? 'open' : ''}>
       <summary>Settings</summary>
       ${f.rpm_table?.length > 1 ? html`<div class="muted">Measured speed (RPM) at each power</div><div data-cal="${i}"></div>` : ''}
       <div class="pair">
-        <label>Name</label><input data-fan="${i}" data-key="name" value="${f.name}" />
-        <label>Type</label><select data-fan="${i}" data-key="kind">${option('fan', 'Fan', f.kind || 'fan')}${option('pump', 'AIO pump, never stops', f.kind)}</select>
-        <label>Control</label><select data-fan="${i}" data-key="mode">${option('curve', 'Follow a curve', f.mode || 'curve')}${option('manual', 'Fixed speed', f.mode)}</select>
-        ${f.mode === 'manual' ? field('Speed %', 'manual_pwm')
-          : html`<label>Curve</label><select data-fan="${i}" data-key="curve_id">${cfg.curves.map(c => option(c.id, c.name, f.curve_id))}</select>`}
-        ${field('Minimum %', 'min_pwm')}${field('Maximum %', 'max_pwm')}
-        ${field('Starts at %', 'start_pwm')}${field('Stops below %', 'stop_pwm')}
-        <label>Enabled</label><input type="checkbox" data-fan="${i}" data-key="enabled" ${f.enabled ? 'checked' : ''} />
+        ${label('Name', 'Any name that helps you recognise it.')}<input data-fan="${i}" data-key="name" value="${f.name}" />
+        ${label('Type', 'A pump is never stopped or driven below 30 %.')}<select data-fan="${i}" data-key="kind">${option('fan', 'Fan', f.kind || 'fan')}${option('pump', 'AIO pump, never stops', f.kind)}</select>
+        ${label('Control', 'Follow a temperature curve, or hold one fixed speed.')}<select data-fan="${i}" data-key="mode">${option('curve', 'Follow a curve', f.mode || 'curve')}${option('manual', 'Fixed speed', f.mode)}</select>
+        ${f.mode === 'manual' ? field('Speed %', 'The speed it always holds.', 'manual_pwm')
+          : html`${label('Curve', 'Which temperature curve this fan follows.')}<select data-fan="${i}" data-key="curve_id">${cfg.curves.map(c => option(c.id, c.name, f.curve_id))}</select>`}
+        ${field('Minimum %', 'Never goes below this, whatever the curve says.', 'min_pwm')}
+        ${field('Maximum %', 'Never goes above this, for example to limit noise.', 'max_pwm')}
+        ${field('Starts at %', 'Measured: the power it needs to start from standstill. It gets this push when it must start.', 'start_pwm')}
+        ${field('Stops below %', 'Measured: under this power a spinning fan stops. 0 means it never stops.', 'stop_pwm')}
+        ${field('Slowest up to %', 'Measured: below this power it does not spin any slower. 0 % of a curve starts here.', 'eff_min_pwm')}
+        ${field('Full speed from %', 'Measured: more power than this makes it no faster. 100 % of a curve ends here.', 'eff_max_pwm', f.eff_max_pwm || 100)}
+        ${label('Enabled', 'Off: PFC leaves this fan to the motherboard.')}<input type="checkbox" data-fan="${i}" data-key="enabled" ${f.enabled ? 'checked' : ''} />
       </div>
       <div class="row wrap">
         <button data-act="calibrate" data-id="${f.id}">Calibrate</button>
@@ -54,6 +59,19 @@ const behaviours = {
   performance: 'Cooling first, for long heavy loads; louder. At least 40 %, reacts in 3 s, 100 % already at 75 °C.',
   custom: 'Your own curves: each fan follows the one you choose. Use Edit curves to change them.',
 };
+
+const title = name => (name ? name[0].toUpperCase() + name.slice(1) : '');
+
+function renderProfiles() {
+  const box = $('profiles');
+  const ready = cfg.fans.length && cfg.curves.length;
+  const active = status.preset;
+  const markup = ready ? String(html`${Object.entries(behaviours).map(([name, text]) => html`<div>
+      <span><b>${title(name)}</b>${name === active ? html` <span class="tag">In use</span>` : ''}<br><span class="muted">${text}</span></span>
+      <span class="row">${name === active ? '' : html`<button data-act="useProfile" data-name="${name}">Use</button>`}<button data-act="calibrateProfile" data-name="${name}">${name === 'custom' ? 'Measure fans' : 'Calibrate'}</button></span></div>`)}`)
+    : String(html`<div class="muted">There is no profile yet: no fans or curves. Run the All-in-one setup to create the Automatic mode.</div><div><button class="primary" data-act="openAIO">All-in-one setup</button></div>`);
+  if (box.dataset.shown !== markup) [box.innerHTML, box.dataset.shown] = [markup, markup];
+}
 
 // ---- live speed of every fan
 let liveRange = localStorage.getItem('pfc.liveRange') || '1m', liveSamples = [];
@@ -148,13 +166,15 @@ function updateLive() {
 
   const chosen = pendingPreset || status.preset;
   $('presetHelp').textContent = status.mode === 'bios' ? '' : behaviours[chosen] || '';
+  const calibrate = $('calibrateProfile');
+  calibrate.hidden = status.mode === 'bios' || !cfg.fans.length;
+  calibrate.textContent = chosen === 'custom' ? 'Measure fans' : `Calibrate ${title(chosen)}`;
+  renderProfiles();
   if (pendingPreset) $('presetHelp').textContent += ' Press Save to apply.';
   $('editCurves').hidden = (pendingPreset || status.preset) !== 'custom' || status.mode === 'bios' || !cfg.fans.length;
 
   const gpus = gpuList();
-  const cpu = Math.max(0, ...status.temps.filter(t => ['k10temp', 'coretemp', 'zenpower'].includes(t.driver)).map(t => t.temp_c));
-  const tiles = (cpu ? [['CPU', cpu]] : []).concat(gpus.map(g => [`GPU · ${g.vm}`, g.temp_edge_c]));
-  $('temps').innerHTML = tiles.map(([n, t]) => html`<div class="tile"><span class="muted">${n}</span><b>${t.toFixed(0)} °C</b></div>`).join('');
+  renderTiles();
 
   cfg.fans.forEach((fan, i) => {
     const f = status.fans.find(x => x.id === fan.id);
@@ -182,18 +202,66 @@ function updateLive() {
   renderHeaders();
 }
 
-function renderSensors() {
-  const hidden = new Set(cfg.ui_prefs.hidden_sensors);
-  const host = status.temps.filter(t => $('showHidden').checked || !hidden.has(t.id))
-    .map(t => ({ key: 'host:' + t.id, id: t.id, name: alias('host:' + t.id, t.label), from: t.driver, temp: t.temp_c, hidden: hidden.has(t.id) }));
-  const guests = Object.values(status.vms || {}).flatMap(vm => (vm.sensors || []).map(s => ({
-    key: `vm:${vm.vm_name}:${s.id}`, name: alias(`vm:${vm.vm_name}:${s.id}`, s.label || s.id), from: vm.vm_name, temp: s.temp_c })));
-  $('sensors').innerHTML = host.concat(guests).map(s => html`<div style="opacity:${s.hidden ? .5 : 1}">
-    <span>${s.name} <span class="muted">${s.from}</span></span>
-    <span class="row"><b>${s.temp.toFixed(1)} °C</b>
-      <button class="ghost admin" data-act="rename" data-key="${s.key}" data-name="${s.name}">Rename</button>
-      ${s.id ? html`<button class="ghost admin" data-act="hide" data-id="${s.id}">${s.hidden ? 'Show' : 'Hide'}</button>` : ''}</span></div>`).join('');
+// ---- temperatures: every reading, and the ones shown large on top
+const cpuDrivers = ['k10temp', 'coretemp', 'zenpower'], gpuDrivers = ['amdgpu', 'nouveau', 'nvidia'];
+
+// Each reading has a key that keeps its name and place between restarts.
+function readings() {
+  const out = [];
+  const add = (key, fallback, from, temp, more = {}) => out.push({ key, name: alias(key, fallback), from, temp, ...more });
+  const cpu = status.temps.filter(t => cpuDrivers.includes(t.driver));
+  if (cpu.length) add('cpu', 'CPU', 'processor', Math.max(...cpu.map(t => t.temp_c)), { main: true });
+  const vms = {};
+  gpuList().forEach(g => { vms[g.vm] = Math.max(vms[g.vm] || 0, g.temp_edge_c); });
+  Object.entries(vms).forEach(([vm, t]) => add('gpu:' + vm, `GPU · ${vm}`, vm, t, { main: true }));
+  // The board's own reading: named as such, or the first one of an ITE chip.
+  const board = status.temps.find(t => /systin|system|motherboard|mainboard|ambient/i.test(t.label))
+    || status.temps.find(t => /^it8/.test(t.driver) && /:temp1$/.test(t.id));
+  status.temps.forEach(t => {
+    const gpu = gpuDrivers.includes(t.driver), system = t === board;
+    add('host:' + t.id, system ? 'Board' : gpu ? 'GPU' : t.label, t.driver, t.temp_c, { id: t.id, main: system || (gpu && /edge|temp1$/i.test(t.label + t.id)) });
+  });
+  Object.values(status.vms || {}).forEach(vm => (vm.sensors || []).forEach(s =>
+    add(`vm:${vm.vm_name}:${s.id}`, s.label || s.id, vm.vm_name, s.temp_c)));
+  return out;
 }
+
+const pinnedKeys = all => cfg.ui_prefs.pinned_sensors || all.filter(r => r.main).map(r => r.key);
+
+function renderTiles() {
+  const all = readings(), keys = pinnedKeys(all);
+  $('temps').innerHTML = keys.map(k => all.find(r => r.key === k)).filter(Boolean).map(r => html`<div class="tile">
+    <div class="tileHead"><span class="muted">${r.name}</span><span class="admin">
+      <button class="ghost" data-act="rename" data-key="${r.key}" data-name="${r.name}" title="Rename" aria-label="Rename ${r.name}">✎</button>
+      <button class="ghost" data-act="pin" data-key="${r.key}" title="Remove from top" aria-label="Remove ${r.name} from top">×</button></span></div>
+    <b>${r.temp.toFixed(0)} °C</b></div>`).join('');
+}
+
+function renderSensors() {
+  const hidden = new Set(cfg.ui_prefs.hidden_sensors), all = readings(), keys = pinnedKeys(all);
+  $('sensors').innerHTML = all.filter(r => !r.id || $('showHidden').checked || !hidden.has(r.id) || keys.includes(r.key)).map(r => html`<div style="opacity:${hidden.has(r.id) ? .5 : 1}">
+    <span>${r.name} <span class="muted">${r.from}</span></span>
+    <span class="row"><b>${r.temp.toFixed(1)} °C</b>
+      <button class="ghost admin" data-act="pin" data-key="${r.key}">${keys.includes(r.key) ? 'Remove from top' : 'Show on top'}</button>
+      <button class="ghost admin" data-act="rename" data-key="${r.key}" data-name="${r.name}">Rename</button>
+      ${r.id ? html`<button class="ghost admin" data-act="hide" data-id="${r.id}">${hidden.has(r.id) ? 'Show' : 'Hide'}</button>` : ''}</span></div>`).join('');
+}
+
+actions.pin = b => {
+  const keys = [...pinnedKeys(readings())], i = keys.indexOf(b.dataset.key);
+  if (i < 0) keys.push(b.dataset.key);
+  else keys.splice(i, 1);
+  cfg.ui_prefs.pinned_sensors = keys;
+  markDirty();
+  renderTiles();
+  renderSensors();
+};
+actions.defaultTiles = () => {
+  cfg.ui_prefs.pinned_sensors = null;
+  markDirty();
+  renderTiles();
+  renderSensors();
+};
 
 function renderProgress() {
   const c = status.calibrate, box = $('progress');
@@ -264,6 +332,7 @@ actions.rename = b => {
   if (name.trim()) cfg.ui_prefs.sensor_aliases[b.dataset.key] = name.trim();
   else delete cfg.ui_prefs.sensor_aliases[b.dataset.key];
   markDirty();
+  renderTiles();
   renderSensors();
 };
 actions.hide = b => {

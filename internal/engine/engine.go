@@ -258,6 +258,7 @@ func (e *Engine) UpdateConfig(next *config.Config) error {
 	// Server and alert settings only change through their own endpoints.
 	next.Server = e.cfg.Server
 	next.Alerts = e.cfg.Alerts
+	next.FirstSetup, next.Knees = e.cfg.FirstSetup, e.cfg.Knees
 	for i := range next.VMs {
 		for _, old := range e.cfg.VMs {
 			if old.Name == next.VMs[i].Name {

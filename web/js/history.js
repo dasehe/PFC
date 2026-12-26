@@ -35,17 +35,25 @@ async function pollAlerts() {
 }
 
 let latest = '';
-actions.checkUpdate = () => attempt(async () => {
-  $('updateInfo').textContent = 'Checking…';
-  const channel = $('channel').value;
-  const r = await api('/api/v1/update/check?channel=' + channel);
+// A newer version is shown in colour, here and as a dot on the About tab.
+async function checkUpdate() {
+  const r = await api('/api/v1/update/check?channel=' + $('channel').value);
   latest = r.latest?.tag_name || '';
   const other = latest && latest !== version;
   const older = other && latest.localeCompare(version, undefined, { numeric: true }) < 0;
+  const newer = Boolean(other && !older);
   $('updateBtn').hidden = !other;
   $('updateBtn').textContent = older ? 'Go back' : 'Update';
-  $('updateInfo').textContent = !other ? `${version} is up to date.` : older ? `Installed ${version}; this channel has the older ${latest}.` : `Installed ${version}, available ${latest}.`;
+  $('updateInfo').textContent = !other ? `${version} is up to date.` : older ? `Installed ${version}; this channel has the older ${latest}.` : `Update available: ${latest} (installed ${version}).`;
+  $('updateInfo').classList.toggle('available', newer);
+  document.querySelector('#nav [data-tab=about]').classList.toggle('available', newer);
+}
+actions.checkUpdate = () => attempt(async () => {
+  $('updateInfo').textContent = 'Checking…';
+  $('updateInfo').classList.remove('available');
+  await checkUpdate();
 });
+$('channel').addEventListener('change', () => checkUpdate().catch(() => {}));
 actions.applyUpdate = () => {
   const older = latest.localeCompare(version, undefined, { numeric: true }) < 0;
   if (!confirm(`${older ? 'Go back' : 'Update'} from ${version} to ${latest}? Server and agents are updated and the configuration is backed up first.`)) return;

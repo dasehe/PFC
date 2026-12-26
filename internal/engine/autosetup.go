@@ -50,6 +50,17 @@ type AutoSetupOptions struct {
 	Recalibrate bool `json:"recalibrate"`
 	// Preset, if set, leaves every fan on the automatic curves of that behaviour.
 	Preset string `json:"preset"`
+	// ResetLimits also forgets hand set minimum, maximum and fixed speeds, and
+	// tunes every behaviour to this machine, not only Preset.
+	ResetLimits bool `json:"reset_limits"`
+}
+
+// StartFirstSetup runs the complete setup once on a new installation.
+func (e *Engine) StartFirstSetup() {
+	if !e.Config().FirstSetup {
+		return
+	}
+	_ = e.StartAutoSetup(AutoSetupOptions{Calibrate: true, Recalibrate: true, ResetLimits: true, Preset: "balanced"})
 }
 
 func (e *Engine) AutoSetupStatus() *AutoSetupState {
@@ -113,6 +124,10 @@ func (e *Engine) finishAutoSetup(err error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.autoSetup.Active, e.autoSetup.Done = false, true
+	if e.cfg.FirstSetup && !e.closed { // interrupted by a restart: run again
+		e.cfg.FirstSetup = false
+		_ = config.Save(e.cfgPath, e.cfg)
+	}
 	if err != nil {
 		e.autoSetup.Error, e.autoSetup.Step, e.autoSetup.Message = err.Error(), "error", err.Error()
 		e.autoSetup.Log = append(e.autoSetup.Log, "ERROR: "+err.Error())
@@ -123,7 +138,7 @@ func (e *Engine) finishAutoSetup(err error) {
 func (e *Engine) halted() bool {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
-	return e.autoSetup.Stopped || e.cfg.Mode == config.ModeBIOS
+	return e.autoSetup.Stopped || e.closed || e.cfg.Mode == config.ModeBIOS
 }
 
 func (e *Engine) addResult(id string, ok bool, detail string) {
@@ -200,6 +215,9 @@ func (e *Engine) runAutoSetup(o AutoSetupOptions) {
 						result = "aborted: " + cal.Error
 					}
 					e.setAutoSetup("calibrating", e.AutoSetupStatus().ProgressPct, id+": "+result)
+					if cal.Error == "" && o.ResetLimits {
+						e.resetLimits(id)
+					}
 					e.addResult(id, cal.Error == "", result)
 					break
 				}
@@ -231,8 +249,11 @@ func (e *Engine) runAutoSetup(o AutoSetupOptions) {
 			e.finishAutoSetup(err)
 			return
 		}
+		if o.Recalibrate && o.Preset != "" {
+			e.tune(o)
+		}
 		preset := o.Preset
-		if preset == "" && len(added) > 0 {
+		if preset == "" && len(added) > 0 && e.Config().Preset != "custom" {
 			preset = "balanced"
 		}
 		if preset != "" {
@@ -244,6 +265,77 @@ func (e *Engine) runAutoSetup(o AutoSetupOptions) {
 	}
 	e.setAutoSetup("done", 100, fmt.Sprintf("Done: %d fan(s) added, %d curve(s)", len(added), curves))
 	e.finishAutoSetup(nil)
+}
+
+// resetLimits returns one freshly measured fan to the values that follow from
+// the measurement.
+func (e *Engine) resetLimits(id string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for i := range e.cfg.Fans {
+		if f := &e.cfg.Fans[i]; f.ID == id {
+			f.MinPWM, f.MaxPWM, f.Mode = 0, 100, "curve"
+			if f.Kind == calib.KindPump {
+				f.MinPWM = calib.PumpDefaultMin
+			}
+		}
+	}
+	_ = config.Save(e.cfgPath, e.cfg)
+}
+
+// tune watches the temperatures for a while and adapts the behaviours to the
+// temperature this machine rests at.
+func (e *Engine) tune(o AutoSetupOptions) {
+	e.setAutoSetup("tuning", 92, "Measuring the resting temperature")
+	var seen []float64
+	for range 10 {
+		if e.halted() {
+			return
+		}
+		e.wait(2 * time.Second)
+		if t, ok := e.hottest(); ok {
+			seen = append(seen, t)
+		}
+	}
+	if len(seen) == 0 {
+		return
+	}
+	slices.Sort(seen)
+	resting := seen[len(seen)/2]
+	e.mu.Lock()
+	knees := map[string]float64{}
+	for name, k := range e.cfg.Knees {
+		knees[name] = k
+	}
+	for name, p := range presets {
+		if o.ResetLimits || name == o.Preset {
+			knees[name] = kneeFor(p, resting)
+		}
+	}
+	e.cfg.Knees = knees
+	_ = config.Save(e.cfgPath, e.cfg)
+	e.mu.Unlock()
+	e.setAutoSetup("tuning", 95, fmt.Sprintf("Resting temperature %.0f C", resting))
+}
+
+// hottest is the highest CPU or virtual machine GPU temperature right now.
+func (e *Engine) hottest() (float64, bool) {
+	top := 0.0
+	if snap, err := e.hw.Discover(); err == nil {
+		for _, t := range snap.Temps {
+			if t.Driver == "k10temp" || t.Driver == "coretemp" || t.Driver == "zenpower" {
+				top = max(top, t.TempC)
+			}
+		}
+	}
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	for _, vm := range e.lastStatus.VMs {
+		for _, g := range vm.GPUs {
+			top = max(top, g.TempEdgeC)
+		}
+	}
+	return top, top > 0
 }
 
 // detectFans adds every channel with something spinning on it.
@@ -275,6 +367,9 @@ func (e *Engine) detectFans() ([]string, error) {
 		e.mu.RUnlock()
 		if exists {
 			continue
+		}
+		if e.halted() {
+			break
 		}
 		e.setAutoSetup("detecting", 15+20*i/len(snap.Fans), fmt.Sprintf("Testing %s channel %d", ch.Driver, ch.PWMChannel))
 		if err := e.hw.SetPWMPercent(ch.Driver, ch.DevicePath, ch.PWMChannel, 100); err != nil {

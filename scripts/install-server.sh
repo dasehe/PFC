@@ -111,31 +111,11 @@ if [[ ! -f "$CFG_PATH" ]]; then
     "auth_token": "${TOKEN}"
   },
   "mode": "bios",
-  "active_profile": "balanced",
+  "first_setup": true,
   "critical_temp_c": 85,
   "poll_interval_s": 1,
   "fans": [],
-  "curves": [
-    {
-      "id": "default-quiet",
-      "name": "Quiet Curve",
-      "combine_mode": "max",
-      "sources": [],
-      "hysteresis_c": 2,
-      "ramp_up_pct_per_s": 15,
-      "ramp_down_pct_per_s": 5,
-      "points": [
-        { "temp_c": 35, "pwm": 25 },
-        { "temp_c": 55, "pwm": 40 },
-        { "temp_c": 70, "pwm": 65 },
-        { "temp_c": 82, "pwm": 100 }
-      ]
-    }
-  ],
-  "profiles": [
-    { "id": "balanced", "name": "Balanced (Host)", "mode": "host", "fan_curves": {} },
-    { "id": "gaming", "name": "Gaming (VM Assisted)", "mode": "vm-assisted", "fan_curves": {} }
-  ]
+  "curves": []
 }
 EOF
   chmod 0600 "$CFG_PATH"
@@ -217,6 +197,9 @@ echo "pfc-server installed and running!"
 IP="$(hostname -I 2>/dev/null | awk '{print $1}' || true)"
 [[ -n "$IP" ]] || IP="$(ip -4 -o addr show scope global 2>/dev/null | awk '{print $4; exit}' | cut -d/ -f1)"
 echo "Web UI: http://${IP:-<this-host>}:${PORT}"
-echo "UI Login: admin / admin - change it on first sign-in, then press 'Detect and calibrate'."
+echo "UI Login: admin / admin - change it on first sign-in."
+if grep -q '"first_setup": true' "$CFG_PATH"; then
+  echo "PFC is now detecting and measuring every fan (a few minutes each). Follow it in the web UI."
+fi
 echo "Fans stay under BIOS control until you do."
 echo "Agent Token: $(grep -o '"auth_token": *"[^"]*"' "$CFG_PATH" | cut -d'"' -f4)"

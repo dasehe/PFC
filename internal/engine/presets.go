@@ -6,6 +6,7 @@ package engine
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 
 	"github.com/dasehe/pfc/internal/config"
 )
@@ -13,6 +14,11 @@ import (
 type preset struct {
 	system, gpu, pump []config.CurvePoint
 	responseS         float64
+	// How fast fans follow: percent per second up and down, and how much the
+	// temperature must fall before they slow.
+	up, down, hysteresis float64
+	// margin is how far above the resting temperature fans begin to speed up.
+	margin float64
 }
 
 func pt(t float64, pwm int) config.CurvePoint { return config.CurvePoint{TempC: t, PWM: pwm} }
@@ -24,18 +30,21 @@ var presets = map[string]preset{
 		gpu:       []config.CurvePoint{pt(50, 15), pt(68, 30), pt(78, 60), pt(87, 100)},
 		pump:      []config.CurvePoint{pt(65, 35), pt(75, 55), pt(82, 100)},
 		responseS: 15,
+		up:        5, down: 2, hysteresis: 4, margin: 10,
 	},
 	"balanced": {
 		system:    []config.CurvePoint{pt(45, 25), pt(60, 35), pt(72, 60), pt(82, 100)},
 		gpu:       []config.CurvePoint{pt(45, 20), pt(65, 35), pt(75, 65), pt(85, 100)},
 		pump:      []config.CurvePoint{pt(60, 35), pt(70, 50), pt(80, 100)},
 		responseS: 8,
+		up:        10, down: 3, hysteresis: 3, margin: 7,
 	},
 	"performance": {
 		system:    []config.CurvePoint{pt(40, 40), pt(55, 55), pt(68, 80), pt(75, 100)},
 		gpu:       []config.CurvePoint{pt(40, 35), pt(55, 55), pt(68, 85), pt(78, 100)},
 		pump:      []config.CurvePoint{pt(50, 60), pt(65, 80), pt(72, 100)},
 		responseS: 3,
+		up:        25, down: 3, hysteresis: 2, margin: 3,
 	},
 }
 
@@ -121,9 +130,19 @@ func (e *Engine) ApplyPreset(name string) error {
 			continue
 		}
 		c.Points = append([]config.CurvePoint(nil), points...)
-		c.ResponseS = p.responseS
+		if knee, ok := e.cfg.Knees[name]; ok && c.ID == config.SystemCurveID {
+			c.Points[0].TempC = knee
+		}
+		c.ResponseS, c.HysteresisC, c.RampUpPctPerS, c.RampDnPctPerS = p.responseS, p.hysteresis, p.up, p.down
 	}
 	e.cfg.Preset = name
 	e.fanState = map[string]*fanRuntimeState{}
 	return config.Save(e.cfgPath, e.cfg)
+}
+
+// kneeFor places the first point of a behaviour's system curve just above the
+// temperature the machine rests at, within a safe distance of the standard one.
+func kneeFor(p preset, resting float64) float64 {
+	base := p.system[0].TempC
+	return math.Round(min(max(resting+p.margin, base-5), base+8))
 }
