@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.15.3-dev
 
 - Choosing a behaviour (Quiet, Balanced, Performance, Custom) no longer applies it at once: it is applied with **Save**, or dropped with **Discard**.
 
