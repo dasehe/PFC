@@ -195,6 +195,8 @@ document.addEventListener('click', e => {
 });
 
 function showTab(name) {
+  // Mode and behaviour belong to the overview; the health badge stays everywhere.
+  $('controlBar').classList.toggle('compact', name !== 'overview');
   document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.id === 'tab-' + name));
   if (name === 'history') loadHistory();

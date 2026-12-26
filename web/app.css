@@ -23,6 +23,7 @@ header nav { flex: 1; }
 nav button { background: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0; color: var(--muted); padding: 8px 12px; }
 nav button.active { color: var(--text); border-bottom-color: var(--accent); }
 #controlBar { display: flex; flex-wrap: wrap; align-items: center; gap: 24px; padding: 10px 20px; }
+#controlBar.compact .group { display: none; }
 .group { display: flex; align-items: center; gap: 8px; }
 .label { color: var(--muted); font-size: 12px; }
 .segmented { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }

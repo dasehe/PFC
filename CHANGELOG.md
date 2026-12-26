@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.15.4-dev
+
+- Mode and Behaviour are shown only in Overview; History, Settings and About keep just the health badge.
+
 ## 0.15.3-dev
 
 - Choosing a behaviour (Quiet, Balanced, Performance, Custom) no longer applies it at once: it is applied with **Save**, or dropped with **Discard**.
