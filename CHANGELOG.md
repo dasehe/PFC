@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.17.8-dev
+
+- The motto is now "Precision cooling for everyone".
+
 ## 0.17.7-dev
 
 - **Licence changed to AGPL-3.0-or-later** (copyright dasehe): free to use and improve; whoever distributes it, or offers a modified version over a network, must publish the source.

@@ -1,6 +1,6 @@
 # PFC — Precision Fan Control
 
-*Precision cooling for any platform.*
+*Precision cooling for everyone.*
 
 **PFC** is a lightweight, hardware-agnostic fan and thermal management system for **Linux servers**, at home on **Proxmox VE**, with optional multi-OS VM telemetry agents (**Windows** and **Linux**) and an embedded **FanControl-style Web UI**.
 
