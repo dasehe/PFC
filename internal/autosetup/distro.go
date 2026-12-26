@@ -101,7 +101,11 @@ install_headers
 SRC=` + it87Source + `
 if [ ! -d "$SRC/.git" ]; then
   rm -rf "$SRC"; mkdir -p "$(dirname "$SRC")"
-  git clone -q https://github.com/frankcrawford/it87.git "$SRC"
+  for try in 1 2 3; do # a passing network error must not leave the fans without a driver
+    git clone -q https://github.com/frankcrawford/it87.git "$SRC" && break
+    rm -rf "$SRC"; sleep 10
+  done
+  [ -d "$SRC/.git" ] || { echo "cannot download the it87 driver"; exit 1; }
 fi
 cd "$SRC"
 

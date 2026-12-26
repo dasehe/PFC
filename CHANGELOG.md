@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.17.1-dev
+
+- The it87 driver download is retried after a network error.
+
 ## 0.17.0-dev
 
 - A new installation runs the whole setup by itself: drivers, sensors, fans, measurement and the Automatic mode.

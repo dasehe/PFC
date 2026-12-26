@@ -35,7 +35,10 @@ K="$(ls /lib/modules /usr/lib/modules 2>/dev/null | grep '^[0-9]' | sort -V | ta
 KDIR="/lib/modules/$K/build"
 [ -e "$KDIR" ] || KDIR="/usr/src/kernels/$K"
 echo "building for kernel $K"
-git clone -q https://github.com/frankcrawford/it87.git /tmp/it87
+for try in 1 2 3 4 5; do
+  git clone -q https://github.com/frankcrawford/it87.git /tmp/it87 && break
+  rm -rf /tmp/it87; sleep 15
+done
 cd /tmp/it87
 for rev in ` + it87Revisions + `; do
   git checkout -q "$rev"
