@@ -99,12 +99,20 @@ function renderCurveChart() {
   if (!c) return ($('curveSvg').innerHTML = '');
   let grid = '';
   for (let p = 0; p <= 100; p += 25) grid += `<line x1="34" x2="490" y1="${Y(p)}" y2="${Y(p)}" stroke="var(--line)"/><text x="4" y="${Y(p) + 4}" fill="var(--muted)" font-size="11">${p}%</text>`;
-  for (let t = 20; t <= 100; t += 20) grid += `<text x="${X(t)}" y="294" fill="var(--muted)" font-size="11" text-anchor="middle">${t}°</text>`;
+  for (let t = 20; t <= 100; t += 20) grid += `<text x="${X(t)}" y="294" fill="var(--muted)" font-size="11" text-anchor="${t === 100 ? 'end' : 'middle'}">${t}°</text>`;
   const pts = [...c.points].sort((a, b) => a.temp_c - b.temp_c);
   const line = [`34,${Y(pts[0]?.pwm || 0)}`, ...pts.map(p => `${X(p.temp_c)},${Y(p.pwm)}`), `490,${Y(pts.at(-1)?.pwm || 0)}`].join(' ');
+  // Points are numbered from the coldest up; the rows below use the same numbers.
+  const order = c.points.map((_, i) => i).sort((a, b) => c.points[a].temp_c - c.points[b].temp_c);
+  const number = i => order.indexOf(i) + 1;
   $('curveSvg').innerHTML = grid + `<polyline fill="none" stroke="var(--accent)" stroke-width="2.5" points="${line}"/>` +
-    c.points.map((p, i) => `<circle cx="${X(p.temp_c)}" cy="${Y(p.pwm)}" r="7" data-i="${i}"><title>${p.temp_c} °C → ${p.pwm} %</title></circle>`).join('');
-  $('curvePoints').innerHTML = c.points.map((p, i) => `<span class="tag">${p.temp_c} °C → ${p.pwm} % <button class="ghost" data-act="removePoint" data-i="${i}">×</button></span>`).join('');
+    c.points.map((p, i) => `<circle cx="${X(p.temp_c)}" cy="${Y(p.pwm)}" r="10" data-i="${i}"><title>Point ${number(i)}: ${p.temp_c} °C → ${p.pwm} %</title></circle>` +
+      `<text class="point-no" x="${X(p.temp_c)}" y="${Y(p.pwm) + 4}">${number(i)}</text>`).join('');
+  const input = (i, key, value, min, max, name) => `<input type="number" min="${min}" max="${max}" value="${value}" data-point="${i}" data-key="${key}" aria-label="${name} of point ${number(i)}" />`;
+  $('curvePoints').innerHTML = order.map(i => `<div class="point"><span class="point-badge">${number(i)}</span>
+    ${input(i, 'temp_c', c.points[i].temp_c, 20, 100, 'Temperature')}<span>°C →</span>
+    ${input(i, 'pwm', c.points[i].pwm, 0, 100, 'Power')}<span>%</span>
+    <button class="ghost danger" data-act="removePoint" data-i="${i}" title="Remove point ${number(i)}">×</button></div>`).join('');
 }
 
 function renderCurveForm() {
@@ -133,6 +141,14 @@ function curveChanged(form) {
   if (form) renderCurveForm();
 }
 
+$('curvePoints').addEventListener('change', e => {
+  const { point, key } = e.target.dataset;
+  if (point === undefined) return;
+  const [low, high] = key === 'temp_c' ? [20, 100] : [0, 100];
+  curve().points[+point][key] = Math.min(high, Math.max(low, Math.round(+e.target.value || 0)));
+  curve().points.sort((a, b) => a.temp_c - b.temp_c);
+  curveChanged(false);
+});
 $('curveSelect').addEventListener('change', e => { curveId = e.target.value; renderCurveChart(); renderCurveForm(); });
 $('curveForm').addEventListener('change', e => {
   const c = curve(), { curve: key, source, sensor } = e.target.dataset;
