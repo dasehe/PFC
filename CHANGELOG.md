@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.15.1-dev
+
+Preview release.
+
+- Curve editor: points are numbered on the chart and each number has its own temperature and power fields below.
+
 ## 0.15.0-dev
 
 Preview release.
