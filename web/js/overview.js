@@ -24,10 +24,11 @@ function fanCard(f, i) {
     <div class="bar"><i id="bar-${i}"></i></div>
     <div class="muted" id="src-${i}"></div>
     <div class="error" id="err-${i}"></div>
-    ${rpmChart(f.rpm_table)}
+    <div id="live-${i}"></div>
     <div class="muted">${f.calibration || 'Not calibrated yet'}</div>
     <details class="admin" data-fan-details="${f.id}" ${openFans.has(f.id) ? 'open' : ''}>
       <summary>Settings</summary>
+      ${f.rpm_table?.length > 1 ? html`<div class="muted">Measured speed at each power</div>${rpmChart(f.rpm_table)}` : ''}
       <div class="pair">
         <label>Name</label><input data-fan="${i}" data-key="name" value="${f.name}" />
         <label>Type</label><select data-fan="${i}" data-key="kind">${option('fan', 'Fan', f.kind || 'fan')}${option('pump', 'AIO pump, never stops', f.kind)}</select>
@@ -46,8 +47,50 @@ function fanCard(f, i) {
   </div>`;
 }
 
+// ---- live speed of every fan
+let liveRange = localStorage.getItem('pfc.liveRange') || '1m', liveSamples = [];
+const liveSeconds = { '10s': 10, '30s': 30, '1m': 60, '5m': 300 };
+if (!liveSeconds[liveRange]) liveRange = '1m';
+
+function drawFanCharts() {
+  document.querySelectorAll('#liveRanges button').forEach(b => b.classList.toggle('active', b.dataset.range === liveRange));
+  const seen = new Set();
+  cfg.fans.forEach((fan, i) => {
+    // The history names a fan by its name, adding the id when two share it.
+    let key = fan.name || fan.id;
+    if (seen.has(key)) key += ` (${fan.id})`;
+    seen.add(key);
+    const box = $('live-' + i);
+    if (!box) return;
+    const span = liveSeconds[liveRange], end = liveSamples.at(-1)?.t || 0;
+    const points = liveSamples.filter(s => s.rpm?.[key] !== undefined && s.t >= end - span).map(s => [s.t, s.rpm[key]]);
+    if (points.length < 2) return (box.innerHTML = '<div class="muted">Collecting data…</div>');
+    const speeds = points.map(p => p[1]), low = Math.min(...speeds), high = Math.max(...speeds), top = Math.max(1, high) * 1.15;
+    const line = points.map(([t, v]) => `${(3 + (t - end + span) / span * 260).toFixed(1)},${(55 - v / top * 52).toFixed(1)}`).join(' ');
+    box.innerHTML = html`<svg class="chart" viewBox="0 0 266 58"><polyline fill="none" stroke="var(--accent)" stroke-width="1.5" points="${line}"/></svg>
+      <div class="row between muted small"><span>${low === high ? `${high} RPM` : `${low}–${high} RPM`}</span><span>${$('liveRanges').querySelector('.active').textContent}</span></div>`;
+  });
+}
+
+async function loadFanCharts() {
+  if (!cfg?.fans.length || !$('login').hidden || document.hidden || !$('tab-overview').classList.contains('active')) return;
+  liveSamples = (await api('/api/v1/history?range=' + liveRange)).samples;
+  drawFanCharts();
+}
+
+$('liveRanges').addEventListener('click', e => {
+  const range = e.target.dataset.range;
+  if (!range) return;
+  liveRange = range;
+  localStorage.setItem('pfc.liveRange', range);
+  drawFanCharts();
+  attempt(loadFanCharts);
+});
+
 function renderOverview() {
   $('fans').innerHTML = cfg.fans.length ? html`${cfg.fans.map(fanCard)}` : '<p class="muted">No fans configured.</p>';
+  $('liveRanges').hidden = !cfg.fans.length;
+  drawFanCharts();
   $('setupBanner').hidden = cfg.fans.length > 0 || !isAdmin();
   $('biosBanner').hidden = cfg.mode !== 'bios';
   // In BIOS mode the motherboard decides: nothing here applies.
@@ -91,6 +134,8 @@ function updateLive() {
     b.classList.toggle('active', b.dataset.preset === (pendingPreset || status.preset));
     b.disabled = !isAdmin() || status.mode === 'bios' || !cfg.fans.length;
   });
+
+  $('editCurves').hidden = (pendingPreset || status.preset) !== 'custom' || status.mode === 'bios' || !cfg.fans.length;
 
   const gpus = gpuList();
   const cpu = Math.max(0, ...status.temps.filter(t => ['k10temp', 'coretemp', 'zenpower'].includes(t.driver)).map(t => t.temp_c));
@@ -138,8 +183,9 @@ function renderSensors() {
 
 function renderProgress() {
   const c = status.calibrate, box = $('progress');
+  if (box.dataset.wizard) return; // the setup wizard draws this box itself
   if (!c?.active) {
-    if (!box.dataset.wizard) box.hidden = true;
+    box.hidden = true;
     return;
   }
   box.hidden = false;

@@ -23,7 +23,7 @@ An administrator creates a token in **Config -> HTTPS & Integration -> API token
 |---|---|
 | `GET /api/v1/summary` | `mode` (`bios` or `auto`), `preset`, `fail_safe`, `temps[] {name, temp_c}`, `fans[] {id, name, kind, rpm, pwm_pct, error}`, `alerts[]`, `updated_at` |
 | `GET /api/v1/alerts` | `events[] {time, key, message, resolved}`, `active[]` |
-| `GET /api/v1/history?range=1m\|5m\|10m\|30m\|1h\|6h\|24h\|7d` | `samples[] {t, temps{}, rpm{}}` |
+| `GET /api/v1/history?range=10s\|30s\|1m\|5m\|10m\|30m\|1h\|6h\|24h\|7d` | `samples[] {t, temps{}, rpm{}}` |
 
 Polling every 2-5 seconds is fine. To be told instead of asking, set the webhook address in **Config -> Notifications**.
 

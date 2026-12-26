@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.16.0-dev
+
+- **All-in-one setup** (Overview): detects every fan and sensor, measures all of them again, creates the curves and applies the chosen behaviour, with a Stop button and a report per fan. `POST /api/v1/autosetup/start` accepts `recalibrate` and `preset`; `POST /api/v1/autosetup/stop` is new.
+- Each fan card in Overview draws its speed live, over the last 10 s, 30 s, 1 min or 5 min. The calibration curve moved into the fan's Settings.
+- Easier custom curves: an **Edit curves** button next to Behaviour when Custom is selected, and the curve editor shows and changes which fans follow each curve.
+- A new curve now reads the CPU as well as the virtual machine GPUs.
+- Choosing BIOS mode while the setup runs ends it, instead of being switched back to Automatic.
+
 ## 0.15.5-dev
 
 - History also shows the last 1, 5, 10 and 30 minutes, sampled every second and refreshed every few seconds.

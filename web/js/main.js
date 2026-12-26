@@ -6,6 +6,13 @@ connect();
 setInterval(tick, 2000);
 setInterval(pollAlerts, 5000);
 setTimeout(pollAlerts, 1500);
+loadFanCharts().catch(() => {});
+let liveAge = 0;
+setInterval(() => {
+  if (++liveAge < (liveSeconds[liveRange] > 30 ? 2 : 1)) return;
+  liveAge = 0;
+  loadFanCharts().catch(() => {});
+}, 1000);
 // Short ranges move fast, so they refresh more often.
 let historyAge = 0;
 setInterval(() => {

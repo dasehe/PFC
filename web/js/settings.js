@@ -8,32 +8,71 @@ const curve = () => cfg.curves.find(c => c.id === curveId);
 const lines = id => $(id).value.split('\n').map(s => s.trim().replace(/\/+$/, '')).filter(Boolean);
 
 // ---- setup wizard and drivers
-actions.setup = () => {
+function watchWizard() {
+  $('progress').dataset.wizard = '1';
+  $('aioReport').hidden = true;
+  $('aioBtn').disabled = true;
+  clearInterval(wizardTimer);
+  wizardTimer = setInterval(() => pollWizard().catch(() => {}), 1500);
+}
+
+async function startWizard(options) {
   // Installing packages as root is refused while admin/admin works; the installer already did it.
+  await api('/api/v1/autosetup/start', { install_drivers: !auth.default_password, calibrate: true, ...options });
+  showTab('overview');
+  watchWizard();
+}
+
+actions.setup = () => {
   const drivers = !auth.default_password;
   if (!confirm(`Detect and calibrate now? Fans change speed for a few minutes each.${drivers ? ' Missing drivers are installed.' : ''}`)) return;
-  attempt(async () => {
-    await api('/api/v1/autosetup/start', { install_drivers: drivers, calibrate: true });
-    showTab('overview');
-    $('progress').dataset.wizard = '1';
-    wizardTimer = setInterval(pollWizard, 1500);
-  });
+  attempt(() => startWizard());
 };
+
+// ---- all-in-one: everything from scratch in one go
+actions.openAIO = () => {
+  if (dirty || pendingPreset) return toast('Save or discard your changes first', true);
+  $('aio').hidden = false;
+};
+actions.closeAIO = () => { $('aio').hidden = true; };
+actions.closeReport = () => { $('aioReport').hidden = true; };
+actions.stopWizard = () => attempt(() => api('/api/v1/autosetup/stop', {}));
+$('aioForm').addEventListener('submit', e => {
+  e.preventDefault();
+  $('aio').hidden = true;
+  attempt(() => startWizard({ recalibrate: true, preset: $('aioPreset').value }));
+});
 
 async function pollWizard() {
   const st = await api('/api/v1/autosetup/status');
   const box = $('progress');
   box.hidden = false;
-  if (!status.calibrate?.active) {
-    box.innerHTML = html`<strong>${st.message || 'Working…'}</strong><div class="bar"><i style="width:${st.progress_pct || 0}%"></i></div>`;
-  }
+  const c = status.calibrate;
+  const detail = st.active && c?.active ? html`<div class="muted">${c.current_pwm} % → ${c.current_rpm} RPM</div>` : '';
+  box.innerHTML = html`<div class="row between"><strong>${st.message || 'Working…'}</strong><button data-act="stopWizard" class="danger">Stop</button></div>
+    <div class="bar"><i style="width:${st.progress_pct || 0}%"></i></div>${detail}`;
   if (!st.active && st.done) {
     clearInterval(wizardTimer);
     delete box.dataset.wizard;
     box.hidden = true;
+    $('aioBtn').disabled = false;
     await load();
+    showReport(st);
     toast(st.error || st.message, !!st.error);
   }
+}
+
+function showReport(st) {
+  const results = st.results || [];
+  if (!results.length) return;
+  $('aioReport').innerHTML = html`<div class="row between"><h2>${st.stopped ? 'Setup stopped' : 'Setup finished'}</h2><button data-act="closeReport">Close</button></div>
+    <div class="list">${results.map(r => html`<div><span><b>${r.name}</b> <span class="muted">${r.kind === 'pump' ? 'AIO pump' : 'Fan'}</span></span><span class="${r.ok ? 'muted' : 'error'}">${r.detail}</span></div>`)}</div>`;
+  $('aioReport').hidden = false;
+}
+
+// A wizard started before this page was loaded is followed too.
+async function resumeWizard() {
+  if (isAdmin() && (await api('/api/v1/autosetup/status')).active) watchWizard();
 }
 
 actions.diagnose = () => attempt(async () => {
@@ -129,7 +168,12 @@ function renderCurveForm() {
     ...Object.values(status.vms || {}).flatMap(vm => (vm.sensors || []).map(s => box('vm:' + vm.vm_name, s.id, html`${s.label || s.id} <span class="muted">${vm.vm_name}</span>`))),
   ];
   const num = (label, key, help) => html`<label title="${help}">${label}</label><input type="number" step="any" min="0" data-curve="${key}" value="${c[key] || 0}" />`;
-  $('curveForm').innerHTML = html`<div class="pair">
+  // A fan follows exactly one curve: ticking it here moves it to this one.
+  const followers = cfg.fans.map((fan, i) => {
+    const on = fan.curve_id === c.id && fan.mode !== 'manual';
+    return html`<label class="row"><input type="checkbox" data-follow="${i}" ${on ? 'checked disabled' : ''}/> ${fan.name} <span class="muted">${on ? '' : fan.mode === 'manual' ? 'fixed speed' : cfg.curves.find(x => x.id === fan.curve_id)?.name || ''}</span></label>`;
+  });
+  $('curveForm').innerHTML = html`<h3>Fans that follow this curve</h3><div>${followers.length ? followers : html`<span class="muted">No fans yet.</span>`}</div><div class="pair">
       <label>Name</label><input data-curve="name" value="${c.name}" />
       <label>Several sensors</label><select data-curve="combine_mode">${option('max', 'Use the hottest', c.combine_mode)}${option('avg', 'Use the average', c.combine_mode)}</select>
       ${num('Response time (s)', 'response_s', 'Short temperature spikes are averaged over this time')}
@@ -155,7 +199,13 @@ $('curvePoints').addEventListener('change', e => {
 });
 $('curveSelect').addEventListener('change', e => { curveId = e.target.value; renderCurveChart(); renderCurveForm(); });
 $('curveForm').addEventListener('change', e => {
-  const c = curve(), { curve: key, source, sensor } = e.target.dataset;
+  const c = curve(), { curve: key, source, sensor, follow } = e.target.dataset;
+  if (follow !== undefined) {
+    Object.assign(cfg.fans[+follow], { curve_id: c.id, mode: 'curve' });
+    renderOverview();
+    updateLive();
+    renderCurveForm();
+  }
   if (key) c[key] = e.target.type === 'number' ? +e.target.value : e.target.value;
   if (source) {
     c.sources = c.sources.filter(s => !(s.source === source && (source === 'gpus' || s.sensor_id === sensor)));
@@ -199,11 +249,21 @@ actions.removePoint = el => {
   curve().points.splice(+el.dataset.i, 1);
   curveChanged(false);
 };
+// A new curve reads what the system curve reads: CPU and every VM GPU.
+const newCurveSources = () => (cfg.curves.find(c => c.id === 'auto-system')?.sources || [{ source: 'gpus', sensor_id: '' }]).map(s => ({ ...s }));
+
+actions.editCurves = () => {
+  showTab('settings');
+  showSub('cooling');
+  renderHeaders();
+  $('curveSelect').closest('.card').scrollIntoView({ behavior: 'smooth' });
+};
+
 actions.newCurve = () => {
   const name = prompt('Name of the new curve:');
   if (!name?.trim()) return;
   curveId = 'curve-' + Date.now().toString(36);
-  cfg.curves.push({ id: curveId, name: name.trim(), combine_mode: 'max', sources: [{ source: 'gpus', sensor_id: '' }], points: [{ temp_c: 40, pwm: 25 }, { temp_c: 80, pwm: 100 }], hysteresis_c: 3, ramp_up_pct_per_s: 10, ramp_down_pct_per_s: 3, response_s: 8 });
+  cfg.curves.push({ id: curveId, name: name.trim(), combine_mode: 'max', sources: newCurveSources(), points: [{ temp_c: 40, pwm: 25 }, { temp_c: 80, pwm: 100 }], hysteresis_c: 3, ramp_up_pct_per_s: 10, ramp_down_pct_per_s: 3, response_s: 8 });
   renderCooling();
   markDirty();
 };

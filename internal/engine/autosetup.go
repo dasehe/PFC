@@ -5,6 +5,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -27,6 +28,28 @@ type AutoSetupState struct {
 	CurvesCreated int      `json:"curves_created"`
 	Error         string   `json:"error,omitempty"`
 	Done          bool     `json:"done"`
+	Stopped       bool     `json:"stopped,omitempty"`
+	// Results has one line per fan measured in this run.
+	Results []FanResult `json:"results,omitempty"`
+}
+
+// FanResult says how the measurement of one fan went.
+type FanResult struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Kind   string `json:"kind"`
+	OK     bool   `json:"ok"`
+	Detail string `json:"detail"`
+}
+
+// AutoSetupOptions chooses what the wizard does beyond detecting new fans.
+type AutoSetupOptions struct {
+	InstallDrivers bool `json:"install_drivers"`
+	Calibrate      bool `json:"calibrate"`
+	// Recalibrate measures every fan again, not only the ones never measured.
+	Recalibrate bool `json:"recalibrate"`
+	// Preset, if set, leaves every fan on the automatic curves of that behaviour.
+	Preset string `json:"preset"`
 }
 
 func (e *Engine) AutoSetupStatus() *AutoSetupState {
@@ -37,6 +60,7 @@ func (e *Engine) AutoSetupStatus() *AutoSetupState {
 	}
 	cp := *e.autoSetup
 	cp.Log = append([]string(nil), e.autoSetup.Log...)
+	cp.Results = append([]FanResult(nil), e.autoSetup.Results...)
 	return &cp
 }
 
@@ -54,9 +78,24 @@ func (e *Engine) setAutoSetup(step string, pct int, msg string) {
 	e.mu.Unlock()
 }
 
+// StopAutoSetup ends the wizard: the fan being measured keeps its previous
+// calibration and no behaviour is applied.
+func (e *Engine) StopAutoSetup() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.autoSetup == nil || !e.autoSetup.Active {
+		return
+	}
+	e.autoSetup.Stopped = true
+	e.cancelCalibrateLocked(errors.New("stopped by user"))
+}
+
 // StartAutoSetup detects, calibrates and configures everything:
-// drivers -> connected channels -> calibration -> curves and profiles.
-func (e *Engine) StartAutoSetup(installDrivers, calibrate bool) error {
+// drivers -> connected channels -> calibration -> curves and behaviour.
+func (e *Engine) StartAutoSetup(o AutoSetupOptions) error {
+	if _, ok := presets[o.Preset]; !ok && o.Preset != "" {
+		return fmt.Errorf("unknown behaviour %q", o.Preset)
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.autoSetup != nil && e.autoSetup.Active {
@@ -66,7 +105,7 @@ func (e *Engine) StartAutoSetup(installDrivers, calibrate bool) error {
 		return fmt.Errorf("a calibration is running")
 	}
 	e.autoSetup = &AutoSetupState{Active: true, Step: "diagnosing", ProgressPct: 2, Log: []string{}}
-	go e.runAutoSetup(installDrivers, calibrate)
+	go e.runAutoSetup(o)
 	return nil
 }
 
@@ -80,10 +119,29 @@ func (e *Engine) finishAutoSetup(err error) {
 	}
 }
 
-func (e *Engine) runAutoSetup(installDrivers, calibrate bool) {
+// halted reports that the user stopped the wizard or chose BIOS mode meanwhile.
+func (e *Engine) halted() bool {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.autoSetup.Stopped || e.cfg.Mode == config.ModeBIOS
+}
+
+func (e *Engine) addResult(id string, ok bool, detail string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	r := FanResult{ID: id, Name: id, OK: ok, Detail: detail}
+	for _, f := range e.cfg.Fans {
+		if f.ID == id {
+			r.Name, r.Kind = f.Name, f.Kind
+		}
+	}
+	e.autoSetup.Results = append(e.autoSetup.Results, r)
+}
+
+func (e *Engine) runAutoSetup(o AutoSetupOptions) {
 	rep := autosetup.Diagnose(e.hw)
 	e.setAutoSetup("diagnosing", 5, fmt.Sprintf("%s %s (kernel %s): %d temperatures, %d PWM", rep.BoardVendor, rep.BoardName, rep.Kernel, rep.TempCount, rep.PWMCount))
-	if installDrivers {
+	if o.InstallDrivers {
 		if err := autosetup.Provision(context.Background(), e.hw, func(m string) { e.setAutoSetup("drivers", 10, m) }); err != nil {
 			e.setAutoSetup("drivers", 12, "Drivers: "+err.Error())
 		}
@@ -108,20 +166,24 @@ func (e *Engine) runAutoSetup(installDrivers, calibrate bool) {
 	}
 	curves := e.defaultCurves(added)
 
-	if calibrate {
+	if o.Calibrate {
 		e.mu.RLock()
 		var todo []string
 		for _, f := range e.cfg.Fans {
-			if f.Enabled && len(f.RPMTable) == 0 {
+			if f.Enabled && (o.Recalibrate || len(f.RPMTable) == 0) {
 				todo = append(todo, f.ID)
 			}
 		}
 		e.mu.RUnlock()
 		for i, id := range todo {
+			if e.halted() {
+				break
+			}
 			pct := 40 + 50*i/len(todo)
 			e.setAutoSetup("calibrating", pct, fmt.Sprintf("Calibrating %s (%d of %d), a few minutes each", id, i+1, len(todo)))
 			if err := e.StartCalibrate(id); err != nil {
 				e.setAutoSetup("calibrating", pct, fmt.Sprintf("Skipped %s: %v", id, err))
+				e.addResult(id, false, "Not measured: "+err.Error())
 				continue
 			}
 			for {
@@ -138,6 +200,7 @@ func (e *Engine) runAutoSetup(installDrivers, calibrate bool) {
 						result = "aborted: " + cal.Error
 					}
 					e.setAutoSetup("calibrating", e.AutoSetupStatus().ProgressPct, id+": "+result)
+					e.addResult(id, cal.Error == "", result)
 					break
 				}
 			}
@@ -148,6 +211,18 @@ func (e *Engine) runAutoSetup(installDrivers, calibrate bool) {
 	e.autoSetup.CurvesCreated = curves
 	configured := len(e.cfg.Fans)
 	e.mu.Unlock()
+	if e.halted() {
+		e.mu.Lock()
+		e.autoSetup.Stopped = true
+		chosenBIOS := e.cfg.Mode == config.ModeBIOS
+		e.mu.Unlock()
+		if !chosenBIOS {
+			restoreMode()
+		}
+		e.setAutoSetup("done", 100, "Stopped")
+		e.finishAutoSetup(nil)
+		return
+	}
 	switch {
 	case configured == 0:
 		restoreMode()
@@ -156,8 +231,12 @@ func (e *Engine) runAutoSetup(installDrivers, calibrate bool) {
 			e.finishAutoSetup(err)
 			return
 		}
-		if len(added) > 0 {
-			if err := e.ApplyPreset("balanced"); err != nil {
+		preset := o.Preset
+		if preset == "" && len(added) > 0 {
+			preset = "balanced"
+		}
+		if preset != "" {
+			if err := e.ApplyPreset(preset); err != nil {
 				e.finishAutoSetup(err)
 				return
 			}

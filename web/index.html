@@ -42,6 +42,10 @@
         <button data-preset="custom">Custom</button>
       </div>
     </div>
+    <div class="group admin">
+      <button data-act="editCurves" id="editCurves" hidden>Edit curves</button>
+      <button data-act="openAIO" id="aioBtn" class="primary" title="Detect every fan and sensor, measure them again and create the curves">All-in-one setup</button>
+    </div>
     <span id="health" class="badge">Connecting…</span>
   </div>
 
@@ -55,8 +59,14 @@
         <button class="primary" data-act="setup">Detect and calibrate</button>
       </div>
       <div id="progress" class="card accent" hidden></div>
+      <div id="aioReport" class="card accent" hidden></div>
       <div id="temps" class="tiles"></div>
-      <h2 class="section">Fans</h2>
+      <div class="row between">
+        <h2 class="section">Fans</h2>
+        <div class="segmented compact" id="liveRanges" title="Time shown in the fan charts">
+          <button data-range="10s">10 s</button><button data-range="30s">30 s</button><button data-range="1m">1 min</button><button data-range="5m">5 min</button>
+        </div>
+      </div>
       <div id="fans" class="grid"></div>
       <div id="gpuSection" hidden>
         <h2 class="section">Virtual machine GPUs</h2>
@@ -116,6 +126,7 @@
             <h2>Curves</h2>
             <div class="row"><select id="curveSelect"></select><button data-act="newCurve">New</button><button data-act="deleteCurve" class="danger">Delete</button></div>
           </div>
+          <p class="muted">To make your own: press <b>New</b>, shape the line, tick the temperatures it reads and the fans that follow it, then <b>Save</b>. The behaviour changes to Custom.</p>
           <div class="curve-layout">
             <div>
               <svg id="curveSvg" viewBox="0 0 500 300" role="img" aria-label="Fan curve"></svg>
@@ -242,6 +253,16 @@
       <p id="loginHint" class="muted" hidden>First sign in: <b>admin</b> / <b>admin</b>. Change it right after.</p>
       <p id="loginErr" class="error"></p>
       <button class="primary">Sign in</button>
+    </form>
+  </div>
+
+  <div id="aio" class="overlay" hidden>
+    <form id="aioForm" class="card">
+      <h2>All-in-one setup</h2>
+      <p class="muted">Detects every fan and sensor, measures all of them again and creates the curves. Fans change speed for a few minutes each.</p>
+      <label class="field">Behaviour when it finishes<select id="aioPreset"><option value="quiet">Quiet</option><option value="balanced" selected>Balanced</option><option value="performance">Performance</option></select></label>
+      <p class="muted">Your Custom setup is kept.</p>
+      <div class="row"><button class="primary">Start</button><button type="button" data-act="closeAIO">Cancel</button></div>
     </form>
   </div>
 

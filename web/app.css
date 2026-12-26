@@ -24,12 +24,15 @@ nav button { background: none; border: 0; border-bottom: 2px solid transparent; 
 nav button.active { color: var(--text); border-bottom-color: var(--accent); }
 #controlBar { display: flex; flex-wrap: wrap; align-items: center; gap: 24px; padding: 10px 20px; }
 #controlBar.compact .group { display: none; }
+#controlBar [hidden] { display: none; }
 .group { display: flex; align-items: center; gap: 8px; }
 .label { color: var(--muted); font-size: 12px; }
 .segmented { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
 .segmented button { border: 0; border-radius: 0; background: var(--card); border-right: 1px solid var(--line); }
 .segmented button:last-child { border-right: 0; }
 .segmented button.active { background: var(--accent); color: #fff; }
+.segmented.compact button { padding: 3px 9px; font-size: 12px; }
+.small { font-size: 11px; }
 .badge { margin-left: auto; padding: 4px 10px; border-radius: 99px; border: 1px solid var(--line); font-size: 12px; }
 .badge.ok { color: var(--ok); border-color: var(--ok); }
 .badge.warn { color: var(--warn); border-color: var(--warn); }

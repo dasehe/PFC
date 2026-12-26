@@ -59,19 +59,21 @@ func (s *Server) coolingRoutes() {
 	})))
 
 	s.mux.Handle("POST /api/v1/autosetup/start", s.requireAdmin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var body struct {
-			InstallDrivers bool `json:"install_drivers"`
-			Calibrate      bool `json:"calibrate"`
-		}
+		var body engine.AutoSetupOptions
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		if body.InstallDrivers && s.defaultPasswordBlocks(w) {
 			return
 		}
-		if err := s.eng.StartAutoSetup(body.InstallDrivers, body.Calibrate); err != nil {
+		if err := s.eng.StartAutoSetup(body); err != nil {
 			writeError(w, http.StatusConflict, err.Error())
 			return
 		}
 		writeJSON(w, http.StatusOK, s.eng.AutoSetupStatus())
+	})))
+
+	s.mux.Handle("POST /api/v1/autosetup/stop", s.requireAdmin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.eng.StopAutoSetup()
+		writeJSON(w, http.StatusOK, map[string]string{"status": "stopped"})
 	})))
 
 	s.mux.Handle("GET /api/v1/autosetup/status", s.requireAdmin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

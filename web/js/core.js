@@ -108,6 +108,7 @@ async function connect() {
     showLogin(false);
     applyRole();
     await load();
+    resumeWizard().catch(() => {});
   } catch (e) {
     $('health').textContent = 'No connection';
     $('health').className = 'badge bad';
