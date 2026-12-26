@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Choosing a behaviour (Quiet, Balanced, Performance, Custom) no longer applies it at once: it is applied with **Save**, or dropped with **Discard**.
+
 ## 0.15.2
 
 - **Two modes, BIOS and Automatic.** Automatic uses every sensor: host and virtual machines. Older configurations are converted.

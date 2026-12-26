@@ -3,6 +3,7 @@
 
 // State, API access, sign in, navigation and the refresh loop.
 let cfg = null, hw = null, status = null, auth = null, version = '', dirty = false;
+let pendingPreset = null; // behaviour chosen but not saved yet
 
 const $ = id => document.getElementById(id);
 const actions = {};
@@ -83,6 +84,7 @@ async function load() {
   cfg.ui_prefs.hidden_sensors ||= [];
   cfg.ui_prefs.sensor_aliases ||= {};
   dirty = false;
+  pendingPreset = null;
   $('saveBar').hidden = true;
   renderAll();
 }
@@ -164,7 +166,9 @@ actions.logout = async () => {
 };
 actions.discard = () => attempt(load);
 actions.save = () => attempt(async () => {
-  await api('/api/v1/config', cfg, 'PUT');
+  if (dirty) await api('/api/v1/config', cfg, 'PUT');
+  // After the edits: the behaviour chosen explicitly has the last word.
+  if (pendingPreset) await api('/api/v1/preset', { name: pendingPreset });
   await load();
 }, 'Saved');
 
@@ -180,9 +184,13 @@ document.addEventListener('click', e => {
     return attempt(async () => { await api('/api/v1/mode', { mode: mode.dataset.mode }); await load(); });
   }
   const preset = e.target.closest('#presetSwitch button');
-  if (preset && preset.dataset.preset !== status.preset) {
+  if (preset) {
+    const name = preset.dataset.preset === status.preset ? null : preset.dataset.preset;
+    if (name === pendingPreset) return;
     if (dirty) return toast('Save or discard your changes first', true);
-    return attempt(async () => { await api('/api/v1/preset', { name: preset.dataset.preset }); await load(); });
+    pendingPreset = name;
+    $('saveBar').hidden = !name;
+    updateLive();
   }
 });
 
@@ -207,7 +215,7 @@ async function tick() {
     const changed = next.preset !== status.preset || next.mode !== status.mode ||
       (status.calibrate?.active && !next.calibrate?.active);
     status = next;
-    if (changed && !dirty) await load();
+    if (changed && !dirty && !pendingPreset) await load();
     else updateLive();
   } catch {
     $('health').textContent = 'No connection';

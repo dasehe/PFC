@@ -88,7 +88,7 @@ function updateLive() {
     b.disabled = !isAdmin();
   });
   document.querySelectorAll('#presetSwitch button').forEach(b => {
-    b.classList.toggle('active', b.dataset.preset === status.preset);
+    b.classList.toggle('active', b.dataset.preset === (pendingPreset || status.preset));
     b.disabled = !isAdmin() || status.mode === 'bios' || !cfg.fans.length;
   });
 
