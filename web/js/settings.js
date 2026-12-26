@@ -8,10 +8,13 @@ const curve = () => cfg.curves.find(c => c.id === curveId);
 const lines = id => $(id).value.split('\n').map(s => s.trim().replace(/\/+$/, '')).filter(Boolean);
 
 // ---- setup wizard and drivers
+const setupButtons = busy => document.querySelectorAll('[data-act=openAIO]').forEach(b => { b.disabled = busy; });
+actions.goSetup = () => { showTab('settings'); showSub('cooling'); renderHeaders(); };
+
 function watchWizard() {
   $('progress').dataset.wizard = '1';
   $('aioReport').hidden = true;
-  $('aioBtn').disabled = true;
+  setupButtons(true);
   clearInterval(wizardTimer);
   wizardTimer = setInterval(() => pollWizard().catch(() => {}), 1500);
 }
@@ -90,7 +93,7 @@ async function pollWizard() {
     clearInterval(wizardTimer);
     delete box.dataset.wizard;
     box.hidden = true;
-    $('aioBtn').disabled = false;
+    setupButtons(false);
     await load();
     showReport(st);
     toast(st.error || st.message, !!st.error);

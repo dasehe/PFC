@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.17.4-dev
+
+- Each fan chart in Overview also draws, in red and with its own scale, the temperature that fan follows.
+- All-in-one setup is only in Settings; Overview no longer has the button.
+
 ## 0.17.3-dev
 
 - While the password is still `admin` / `admin`, All-in-one and Settings say that missing drivers will not be installed and why, with a link to change it.

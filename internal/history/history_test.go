@@ -72,3 +72,12 @@ func TestShortRangesAreSampledEverySecond(t *testing.T) {
 		t.Fatalf("joined: %d", len(got))
 	}
 }
+
+func TestKeepsTheTemperatureEachFanFollows(t *testing.T) {
+	s := Open("")
+	now := time.Unix(1_700_000_000, 0)
+	s.Add(now, nil, map[string]float64{"Fan": 900}, map[string]float64{"Fan": 55})
+	if got := s.Range(now, time.Minute); len(got) != 1 || got[0].FanTemps["Fan"] != 55 {
+		t.Fatalf("%+v", got)
+	}
+}

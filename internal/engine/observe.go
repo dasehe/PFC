@@ -111,6 +111,7 @@ func (e *Engine) observe(now time.Time, fans []FanStatus, failSafe bool, maxTemp
 				}
 			}
 		}
+		fanTemps := map[string]float64{}
 		for _, f := range fans {
 			key := f.Name
 			if key == "" {
@@ -120,7 +121,10 @@ func (e *Engine) observe(now time.Time, fans []FanStatus, failSafe bool, maxTemp
 				key += " (" + f.ID + ")"
 			}
 			rpm[key] = float64(f.RPM)
+			if f.SourceTempC != nil {
+				fanTemps[key] = *f.SourceTempC
+			}
 		}
-		e.history.Add(now, temps, rpm)
+		e.history.Add(now, temps, rpm, fanTemps)
 	}
 }

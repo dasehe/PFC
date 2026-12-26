@@ -115,16 +115,24 @@ function niceTop(v) {
 }
 
 // series: [{name, color, points: [[x, y]]}]; label and when name an x value.
+// A series with right: true has its own scale and unit on the right side.
 function drawChart(box, series, { x0, x1, height, unit, label, when, extra = '' }) {
-  const w = Math.max(220, box.clientWidth || 320), left = 38, right = 8, bottom = height - 18;
-  const top = niceTop(Math.max(1, ...series.flatMap(s => s.points.map(p => p[1]))) * 1.05);
+  const second = series.find(s => s.right && s.points.length);
+  const w = Math.max(220, box.clientWidth || 320), left = 38, right = second ? 34 : 8, bottom = height - 18;
+  const top = niceTop(Math.max(1, ...series.filter(s => !s.right).flatMap(s => s.points.map(p => p[1]))) * 1.05);
+  // The right scale spans only what was read, or a few degrees would look flat.
+  const values = second ? second.points.map(p => p[1]) : [0];
+  const low = Math.floor((Math.min(...values) - 3) / 5) * 5, high = Math.max(low + 10, Math.ceil((Math.max(...values) + 3) / 5) * 5);
   const X = x => left + (x - x0) / Math.max(x1 - x0, 1) * (w - left - right);
   const Y = y => bottom - y / top * (bottom - 8);
+  const Y2 = y => bottom - (y - low) / (high - low) * (bottom - 8);
+  const yOf = s => (s.right ? Y2 : Y);
+  const scale = second ? [0, .5, 1].map(f => html`<text x="${w - right + 4}" y="${Y2(low + (high - low) * f) + 4}" style="fill:${second.color}">${Math.round(low + (high - low) * f)}°</text>`) : [];
   const grid = [0, .5, 1].map(f => html`<line x1="${left}" x2="${w - right}" y1="${Y(top * f)}" y2="${Y(top * f)}" stroke="var(--line)"/><text x="${left - 4}" y="${Y(top * f) + 4}" text-anchor="end">${Math.round(top * f)}</text>`);
-  const lines = series.map(s => html`<polyline fill="none" stroke="${s.color}" stroke-width="1.5" points="${s.points.map(p => `${X(p[0]).toFixed(1)},${Y(p[1]).toFixed(1)}`).join(' ')}"><title>${s.name}</title></polyline>`);
+  const lines = series.map(s => html`<polyline fill="none" stroke="${s.color}" stroke-width="1.5" points="${s.points.map(p => `${X(p[0]).toFixed(1)},${yOf(s)(p[1]).toFixed(1)}`).join(' ')}"><title>${s.name}</title></polyline>`);
   const times = [[x0, 'start'], [(x0 + x1) / 2, 'middle'], [x1, 'end']].map(([x, anchor]) => html`<text x="${X(x)}" y="${height - 4}" text-anchor="${anchor}">${when(x)}</text>`);
-  box.innerHTML = `<svg class="chart" height="${height}" viewBox="0 0 ${w} ${height}">${grid.join('')}${times.join('')}${lines.join('')}<g class="cursor"></g></svg>` + extra;
-  charts.set(box, { series, x0, x1, X, Y, w, bottom, unit, label });
+  box.innerHTML = `<svg class="chart" height="${height}" viewBox="0 0 ${w} ${height}">${grid.join('')}${scale.join('')}${times.join('')}${lines.join('')}<g class="cursor"></g></svg>` + extra;
+  charts.set(box, { series, x0, x1, X, yOf, w, bottom, unit, label });
   if (pointer) pointAt(...pointer);
 }
 
@@ -140,8 +148,8 @@ function pointAt(cx, cy) {
   if (!all.length) return (tip.hidden = true);
   const x = near(all, v => data.X(v) - vx)[0];
   const rows = data.series.filter(s => s.points.length).map(s => ({ ...s, p: near(s.points, v => v - x) }));
-  svg.querySelector('.cursor').innerHTML = html`<line x1="${data.X(x)}" x2="${data.X(x)}" y1="8" y2="${data.bottom}" stroke="var(--muted)" stroke-dasharray="3 3"/>${rows.map(s => html`<circle cx="${data.X(s.p[0])}" cy="${data.Y(s.p[1])}" r="3.5" fill="${s.color}"/>`)}`;
-  tip.innerHTML = html`<div class="muted">${data.label(x)}</div>${rows.map(s => html`<div><span data-color="${s.color}">●</span> ${s.name} <b>${Math.round(s.p[1])}${data.unit}</b></div>`)}`;
+  svg.querySelector('.cursor').innerHTML = html`<line x1="${data.X(x)}" x2="${data.X(x)}" y1="8" y2="${data.bottom}" stroke="var(--muted)" stroke-dasharray="3 3"/>${rows.map(s => html`<circle cx="${data.X(s.p[0])}" cy="${data.yOf(s)(s.p[1])}" r="3.5" fill="${s.color}"/>`)}`;
+  tip.innerHTML = html`<div class="muted">${data.label(x)}</div>${rows.map(s => html`<div><span data-color="${s.color}">●</span> ${s.name} <b>${Math.round(s.p[1])}${s.unit || data.unit}</b></div>`)}`;
   tip.querySelectorAll('[data-color]').forEach(el => { el.style.color = el.dataset.color; });
   tip.hidden = false;
   tip.style.left = Math.max(8, Math.min(cx + 14, innerWidth - tip.offsetWidth - 8)) + 'px';

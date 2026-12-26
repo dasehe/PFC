@@ -29,6 +29,8 @@ type Sample struct {
 	T     int64              `json:"t"`
 	Temps map[string]float64 `json:"temps,omitempty"`
 	RPM   map[string]float64 `json:"rpm,omitempty"`
+	// FanTemps is, by fan name, the temperature that fan was following.
+	FanTemps map[string]float64 `json:"fan_temps,omitempty"`
 }
 
 // Store holds the samples in memory and saves them to disk now and then.
@@ -63,10 +65,13 @@ func trim(list []Sample, now time.Time, keep time.Duration) []Sample {
 }
 
 // Add records a sample in each series whose interval has passed.
-func (s *Store) Add(now time.Time, temps, rpm map[string]float64) {
+func (s *Store) Add(now time.Time, temps, rpm map[string]float64, fanTemps ...map[string]float64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	sample := Sample{T: now.Unix(), Temps: temps, RPM: rpm}
+	if len(fanTemps) > 0 {
+		sample.FanTemps = fanTemps[0]
+	}
 	if now.Sub(s.lastAt) >= recentStep/2 {
 		s.lastAt = now
 		s.recent = trim(append(s.recent, sample), now, recentKeep)
