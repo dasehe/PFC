@@ -72,8 +72,8 @@ func TestStopFloorAppliesAfterRangeScaling(t *testing.T) {
 	r := newRig(t)
 	e := r.engine(config.FanConfig{MaxPWM: 100, StopPWM: 30, EffMaxPWM: 80}, 30, "host")
 	e.Step(time.Now())
-	if got := r.read("pwm1"); got != "81" { // stop 30 % + margin, not the scaled 24 %
-		t.Fatalf("expected raw 81, got %s", got)
+	if got := r.read("pwm1"); got != "89" { // stop 30 % + margin, not the scaled 24 %
+		t.Fatalf("expected raw 89, got %s", got)
 	}
 }
 
@@ -446,5 +446,47 @@ func TestCPUFanNeverStops(t *testing.T) {
 		if got := hardwarePWM(fan, logical); got != want {
 			t.Fatalf("%d%%: %d, want %d", logical, got, want)
 		}
+	}
+}
+
+// Seen on an nct6798: a fan measured as turning down to 20 % stalls at 22 %,
+// is kicked, stalls again, for ever.
+func TestAFanThatStallsIsKeptHigher(t *testing.T) {
+	eng := &Engine{fanState: map[string]*fanRuntimeState{}}
+	fan := config.FanConfig{ID: "f", MaxRPM: 1400, StartPWM: 23, StopPWM: 20}
+	now := time.Now()
+	drive := func(raw, rpm int) int {
+		now = now.Add(time.Second)
+		return eng.spinGuard(fan, raw, &FanStatus{RPM: rpm}, now)
+	}
+	drive(25, 220)
+	drive(25, 220)
+	drive(25, 0) // stalls
+	now = now.Add(kickDuration)
+	drive(25, 800)
+	if got := drive(25, 300); got != 28 {
+		t.Fatalf("after one stall: %d", got)
+	}
+	drive(25, 280)
+	drive(25, 0)
+	now = now.Add(kickDuration)
+	drive(25, 800)
+	if got := drive(25, 350); got != 31 {
+		t.Fatalf("after two: %d", got)
+	}
+	if got := drive(60, 900); got != 60 {
+		t.Fatalf("higher duties unchanged: %d", got)
+	}
+}
+
+func TestTachometerGlitchIsNotShown(t *testing.T) {
+	eng := &Engine{}
+	eng.lastStatus.Fans = []FanStatus{{ID: "f", RPM: 450}}
+	fan := config.FanConfig{ID: "f", MaxRPM: 1300}
+	if got := eng.saneRPM(fan, 13775); got != 450 {
+		t.Fatalf("glitch shown: %d", got)
+	}
+	if got := eng.saneRPM(fan, 1310); got != 1310 {
+		t.Fatalf("real reading lost: %d", got)
 	}
 }

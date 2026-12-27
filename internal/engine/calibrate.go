@@ -105,6 +105,7 @@ func (e *Engine) runCalibrate(ctx context.Context, cancel context.CancelCauseFun
 	cal := e.calibrate
 	cal.Active, cal.Done = false, true
 	delete(e.fanState, fan.ID)
+	delete(e.floors, fan.ID)
 	if !drives(e.cfg.Fans, fan) || e.cfg.Mode == config.ModeBIOS {
 		_ = e.hw.RestoreBIOS(fan.Driver, fan.DevicePath, fan.PWMChannel)
 	}

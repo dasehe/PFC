@@ -52,6 +52,7 @@ type fanRuntimeState struct {
 	hasState       bool
 	smoothC        float64
 	smoothed       bool
+	turningAt      int // duty it was last seen turning at; 0 if not driven
 }
 
 // CalibrateState tracks an active Start/Stop PWM calibration run.
@@ -134,7 +135,9 @@ const (
 	kickDuration        = 3 * time.Second
 	unmeasuredFloor     = 35 // lowest duty of a fan that was never calibrated
 	maxKickAttempts     = 3
-	stopMargin          = 2 // duty added above the measured stop and start points
+	stopMargin          = 5 // duty added above the measured stop and start points
+	stallStep           = 3 // added to a fan's floor each time it stalls while driven
+	maxStallFloor       = 50
 )
 
 // Engine executes fan curves, hysteresis, ramp smoothing, and VM TTL watchdog.
@@ -150,6 +153,8 @@ type Engine struct {
 	calibrate  *CalibrateState
 	autoSetup  *AutoSetupState
 	loadTest   *LoadTest
+	// floors holds, per fan, a minimum duty learned from stalls.
+	floors     map[string]int
 	burn       func(context.Context) // nil: load the processor
 	lastSnap   *hwmon.Snapshot
 	lastStatus StatusSnapshot
@@ -600,7 +605,7 @@ func (e *Engine) Step(now time.Time) {
 		fs := FanStatus{
 			ID:      fan.ID,
 			Name:    fan.Name,
-			RPM:     rpmByFanID[fmt.Sprintf("%s:%s:%d", fan.Driver, fan.DevicePath, fan.PWMChannel)],
+			RPM:     e.saneRPM(fan, rpmByFanID[fmt.Sprintf("%s:%s:%d", fan.Driver, fan.DevicePath, fan.PWMChannel)]),
 			CurveID: fan.CurveID,
 		}
 		if !fan.Enabled {
@@ -624,6 +629,7 @@ func (e *Engine) Step(now time.Time) {
 		}
 
 		if e.identify != nil && !failSafe {
+			delete(e.fanState, fan.ID)
 			if fan.Driver == e.identify.Driver && fan.DevicePath == e.identify.DevicePath && fan.PWMChannel == e.identify.PWMChannel {
 				targetPWM := e.identify.TestPWM
 				fs.TargetPWM = targetPWM
@@ -840,6 +846,21 @@ func (e *Engine) spinGuard(fan config.FanConfig, raw int, fs *FanStatus, now tim
 	if raw <= 0 {
 		st.kickstartUntil, st.kickTried, st.stalls = time.Time{}, false, 0
 		return raw
+	}
+	// It stood still at a duty it had just been turning at: the measured stop
+	// point was too optimistic, so keep it a little higher from now on.
+	if fs.RPM == 0 && st.turningAt > 0 && raw < maxStallFloor {
+		if e.floors == nil {
+			e.floors = map[string]int{}
+		}
+		e.floors[fan.ID] = min(maxStallFloor, max(e.floors[fan.ID], st.turningAt)+stallStep)
+		st.turningAt = 0
+	}
+	raw = max(raw, e.floors[fan.ID])
+	if fs.RPM > 0 && !now.Before(st.kickstartUntil) {
+		st.turningAt = raw
+	} else {
+		st.turningAt = 0
 	}
 	hasTach := st.seenRPM || fan.MaxRPM > 0
 	if calib.NeverStops(fan.Kind) && hasTach && fs.RPM == 0 {
@@ -1075,4 +1096,18 @@ func keepMeasurements(next, old []config.FanConfig) {
 func (e *Engine) measuringLocked() bool {
 	return (e.calibrate != nil && e.calibrate.Active) || (e.autoSetup != nil && e.autoSetup.Active) ||
 		(e.loadTest != nil && e.loadTest.Active)
+}
+
+// saneRPM replaces a tachometer glitch (far above anything measured for this
+// fan) with the previous reading. Callers hold e.mu.
+func (e *Engine) saneRPM(fan config.FanConfig, rpm int) int {
+	if fan.MaxRPM <= 0 || rpm <= fan.MaxRPM*3/2+500 {
+		return rpm
+	}
+	for _, f := range e.lastStatus.Fans {
+		if f.ID == fan.ID {
+			return f.RPM
+		}
+	}
+	return fan.MaxRPM
 }

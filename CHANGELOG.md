@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.20.2-dev
+
+- A fan that stalls while driven (seen: kicked and stalling again every 40 s) is kept higher from then on, and the margin above the measured stop point grows from 2 to 5 points.
+- Wild tachometer readings (13 000 RPM on a 1 300 RPM fan) are no longer shown or recorded.
+
 ## 0.20.1
 
 Stable release with everything since 0.17.9.
