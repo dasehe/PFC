@@ -25,6 +25,7 @@ import (
 	"github.com/dasehe/pfc/internal/history"
 	"github.com/dasehe/pfc/internal/hwmon"
 	"github.com/dasehe/pfc/internal/pve"
+	"github.com/dasehe/pfc/internal/sessions"
 	"github.com/dasehe/pfc/internal/tlsutil"
 	"github.com/dasehe/pfc/web"
 )
@@ -88,6 +89,7 @@ func main() {
 	eng.Step(time.Now())
 
 	hist := history.Open(*historyPath)
+	eng.SetSessions(sessions.Open(filepath.Join(filepath.Dir(*historyPath), "sessions")))
 	eng.Observe(alerts.New(eng.AlertSettings), hist)
 	guests := pve.New()
 	eng.SetVMPower(guests.State)

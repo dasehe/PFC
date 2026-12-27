@@ -81,3 +81,16 @@ func TestKeepsTheTemperatureEachFanFollows(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 }
+
+func TestRenamingKeepsAFansReadings(t *testing.T) {
+	s := Open("")
+	now := time.Unix(1_700_000_000, 0)
+	s.Add(now, nil, map[string]float64{"A": 1, "B": 2}, map[string]float64{"A": 40, "B": 50})
+	s.Rename(map[string]string{"A": "B", "B": "A"}) // swapped names
+	for _, span := range []time.Duration{time.Minute, time.Hour, 48 * time.Hour} {
+		got := s.Range(now, span)
+		if len(got) != 1 || got[0].RPM["B"] != 1 || got[0].RPM["A"] != 2 || got[0].FanTemps["B"] != 40 {
+			t.Fatalf("%v: %+v", span, got)
+		}
+	}
+}

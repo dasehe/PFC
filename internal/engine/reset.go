@@ -36,6 +36,9 @@ func (e *Engine) FactoryReset() error {
 		e.alerts.Reset()
 		e.seenVMs = map[string]bool{}
 	}
+	if e.sessions != nil {
+		e.sessions.Clear()
+	}
 	if e.history != nil {
 		e.history.Clear()
 	}

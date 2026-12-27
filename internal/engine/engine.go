@@ -18,6 +18,7 @@ import (
 	"github.com/dasehe/pfc/internal/config"
 	"github.com/dasehe/pfc/internal/history"
 	"github.com/dasehe/pfc/internal/hwmon"
+	"github.com/dasehe/pfc/internal/sessions"
 	"github.com/dasehe/pfc/internal/telemetry"
 )
 
@@ -131,6 +132,8 @@ const (
 	failSafeHysteresisC = 3.0
 	hotSensorMarginC    = 15.0
 	calibrateMarginC    = 5.0
+	learnMarginC        = 6.0 // below critical, learning gives way to full speed
+	learnCoolC          = 7.0
 	identifyMarginC     = 20.0 // closer to critical, identifying stops no fan
 	kickDuration        = 3 * time.Second
 	unmeasuredFloor     = 35 // lowest duty of a fan that was never calibrated
@@ -153,6 +156,8 @@ type Engine struct {
 	calibrate  *CalibrateState
 	autoSetup  *AutoSetupState
 	loadTest   *LoadTest
+	sessions   *sessions.Store
+	relief     bool // learning paused: the machine got hot
 	// floors holds, per fan, a minimum duty learned from stalls.
 	floors     map[string]int
 	burn       func(context.Context) // nil: load the processor
@@ -271,6 +276,7 @@ func (e *Engine) UpdateConfig(next *config.Config) error {
 	next.Alerts = e.cfg.Alerts
 	next.FirstSetup, next.Knees = e.cfg.FirstSetup, e.cfg.Knees
 	keepMeasurements(next.Fans, e.cfg.Fans)
+	e.renameInHistoryLocked(next.Fans)
 	for i := range next.VMs {
 		for _, old := range e.cfg.VMs {
 			if old.Name == next.VMs[i].Name {
@@ -667,6 +673,10 @@ func (e *Engine) Step(now time.Time) {
 			fs.SourceTempC = &tc
 		}
 		test, testing := e.loadPower(fan.ID)
+		label := "Load test"
+		if !testing && fan.Mode != "manual" && fan.Kind != calib.KindPump {
+			test, testing, label = e.learnPowerLocked(now, maxTemp)
+		}
 		switch {
 		case failSafe:
 			targetPWM = 100
@@ -675,7 +685,7 @@ func (e *Engine) Step(now time.Time) {
 			fs.SourceLabel = "FAIL-SAFE"
 		case testing:
 			targetPWM = clampPWM(test, fan.MinPWM, fan.MaxPWM)
-			fs.SourceLabel = "Load test"
+			fs.SourceLabel = label
 		case fan.Mode == "manual":
 			targetPWM = clampPWM(fan.ManualPWM, fan.MinPWM, fan.MaxPWM)
 			fs.SourceLabel = "Manual"
@@ -1110,4 +1120,28 @@ func (e *Engine) saneRPM(fan config.FanConfig, rpm int) int {
 		}
 	}
 	return fan.MaxRPM
+}
+
+// learnPowerLocked is the fan power a learning session wants tried. A warm
+// machine gets full speed until it cools down again.
+func (e *Engine) learnPowerLocked(now time.Time, maxTemp float64) (int, bool, string) {
+	if e.sessions == nil {
+		return 0, false, ""
+	}
+	power, on := e.sessions.Learning(now)
+	if !on {
+		e.relief = false
+		return 0, false, ""
+	}
+	limit := e.cfg.CriticalTempC - learnMarginC
+	switch {
+	case maxTemp >= limit:
+		e.relief = true
+	case maxTemp < limit-learnCoolC:
+		e.relief = false
+	}
+	if e.relief {
+		return 100, true, "Learning: cooling down"
+	}
+	return power, true, "Learning"
 }

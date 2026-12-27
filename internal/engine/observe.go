@@ -11,6 +11,7 @@ import (
 	"github.com/dasehe/pfc/internal/alerts"
 	"github.com/dasehe/pfc/internal/config"
 	"github.com/dasehe/pfc/internal/history"
+	"github.com/dasehe/pfc/internal/sessions"
 )
 
 // smooth is an exponential average of the temperature with a time constant.
@@ -71,6 +72,9 @@ func (e *Engine) History() *history.Store { return e.history }
 
 // observe runs at the end of every tick, with e.mu held.
 func (e *Engine) observe(now time.Time, fans []FanStatus, failSafe bool, maxTemp float64, vms map[string]VMTelemetry) {
+	if e.sessions != nil {
+		e.recordLocked(now, fans, vms)
+	}
 	if e.alerts != nil {
 		present := map[string]alerts.Condition{}
 		if failSafe {
@@ -127,4 +131,85 @@ func (e *Engine) observe(now time.Time, fans []FanStatus, failSafe bool, maxTemp
 		}
 		e.history.Add(now, temps, rpm, fanTemps)
 	}
+}
+
+// historyKeys is the name each fan has in the history: its own, with the id
+// added when another one before it is called the same.
+func historyKeys(fans []config.FanConfig) map[string]string {
+	keys, used := map[string]string{}, map[string]bool{}
+	for _, f := range fans {
+		key := f.Name
+		if key == "" {
+			key = f.ID
+		}
+		if used[key] {
+			key += " (" + f.ID + ")"
+		}
+		used[key], keys[f.ID] = true, key
+	}
+	return keys
+}
+
+// renameInHistoryLocked keeps the charts of a renamed fan in one piece.
+func (e *Engine) renameInHistoryLocked(next []config.FanConfig) {
+	if e.history == nil {
+		return
+	}
+	old, renamed := historyKeys(e.cfg.Fans), map[string]string{}
+	for id, key := range historyKeys(next) {
+		if before, ok := old[id]; ok && before != key {
+			renamed[before] = key
+		}
+	}
+	if len(renamed) > 0 {
+		e.history.Rename(renamed)
+	}
+}
+
+// SetSessions connects the recorder of play and work sessions.
+func (e *Engine) SetSessions(s *sessions.Store) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.sessions = s
+}
+
+// Sessions exposes the recorder to the API.
+func (e *Engine) Sessions() *sessions.Store { return e.sessions }
+
+// recordLocked adds this moment to the running session.
+func (e *Engine) recordLocked(now time.Time, fans []FanStatus, vms map[string]VMTelemetry) {
+	temps, readings := map[string]float64{}, map[string]sessions.Fan{}
+	hottest := func(name string, v float64) {
+		if v > temps[name] {
+			temps[name] = v
+		}
+	}
+	if e.lastSnap != nil {
+		for _, t := range e.lastSnap.Temps {
+			switch t.Driver {
+			case "k10temp", "coretemp", "zenpower":
+				hottest("CPU", t.TempC)
+				hottest(sessions.Hottest, t.TempC)
+			}
+		}
+	}
+	var machines []string
+	spots := map[string]float64{}
+	for name, vm := range vms {
+		machines = append(machines, name)
+		for _, g := range vm.GPUs {
+			if g.TempEdgeC > 0 {
+				hottest("GPU "+name, g.TempEdgeC)
+				if key := "GPU " + name; g.TempHotspotC > spots[key] {
+					spots[key] = g.TempHotspotC
+				}
+				hottest(sessions.Hottest, g.TempEdgeC)
+			}
+		}
+	}
+	keys := historyKeys(e.cfg.Fans)
+	for _, f := range fans {
+		readings[keys[f.ID]] = sessions.Fan{Pct: f.TargetPWM, RPM: f.RPM}
+	}
+	e.sessions.Add(now, temps, readings, machines, spots)
 }

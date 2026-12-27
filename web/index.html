@@ -15,6 +15,7 @@
     <nav id="nav">
       <button data-tab="overview" class="active">Overview</button>
       <button data-tab="history">History</button>
+      <button data-tab="sessions">Sessions</button>
       <button data-tab="settings" class="admin">Settings</button>
       <button data-tab="about">About</button>
     </nav>
@@ -96,6 +97,41 @@
         </div>
         <h3>Temperature (°C)</h3><div id="histTemps"></div>
         <h3>Fan speed (RPM)</h3><div id="histRPM"></div>
+      </div>
+    </section>
+
+    <section id="tab-sessions" class="tab">
+      <div class="card">
+        <h2 data-help="Press Record, play or work as usual, then press Stop. PFC shows how hot it got, what the fans did and what it advises. Recording goes on even if you close this page.">Record a session</h2>
+        <div class="row wrap admin">
+          <input id="sessionName" placeholder="Game or program" maxlength="60" autocomplete="off" />
+          <button class="primary" data-act="record" id="recordBtn">Record</button>
+          <button class="danger" data-act="stopRecord" id="stopRecordBtn" hidden>Stop</button>
+          <span id="recording" class="muted"></span>
+        </div>
+        <label class="row muted admin"><input type="checkbox" id="learnOn" checked /> <span data-help="After 3 minutes PFC changes the fan speed every 3 minutes (45, 80, 60 and 95 %) to learn how your temperatures respond. Pumps are left alone, and if it gets hot the fans go to full speed. Play for 15 minutes or more.">Try fan speeds while I play, to learn what works</span></label>
+        <div class="row wrap"><span class="muted">What I want:</span>
+          <div class="segmented" id="goalSwitch"><button data-goal="quiet">Quieter</button><button data-goal="balanced">Balanced</button><button data-goal="performance">Coolest</button></div>
+        </div>
+        <div id="sessionList" class="list"></div>
+      </div>
+      <div class="card" id="gamesCard" hidden>
+        <h2 data-help="Recordings with the same name are judged together. The more you record, with different behaviours, the better the answer.">Games and programs</h2>
+        <div id="gameList" class="list"></div>
+        <div id="gameReport"></div>
+      </div>
+      <div class="card" id="sessionReport" hidden>
+        <div class="row between"><h2 id="reportTitle"></h2>
+          <div class="row wrap">
+            <label class="muted">Compare with <select id="compareWith"></select></label>
+          </div>
+        </div>
+        <div id="proposal"></div>
+        <div id="advice"></div>
+        <h3>Hottest temperature (°C)</h3><div id="sessionTemps" class="plot"></div>
+        <div class="row between wrap"><h3>Fan power (%)</h3><label class="muted" data-help="Draws what another curve would have asked of the fans over the same temperatures. It cannot tell how the temperatures would have changed.">What if <select id="replayCurve"></select></label></div>
+        <div id="sessionFans" class="plot"></div><p id="replayNote" class="muted"></p>
+        <div id="sessionStats"></div>
       </div>
     </section>
 
@@ -308,6 +344,7 @@
   <script src="js/overview.js"></script>
   <script src="js/settings.js"></script>
   <script src="js/history.js"></script>
+  <script src="js/sessions.js"></script>
   <script src="js/main.js"></script>
 </body>
 </html>

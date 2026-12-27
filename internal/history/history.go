@@ -137,3 +137,33 @@ func (s *Store) Clear() {
 	s.mu.Unlock()
 	_ = s.Save()
 }
+
+// Rename moves the readings of fans to their new names (old name to new), all
+// at once, so two fans can swap theirs.
+func (s *Store) Rename(names map[string]string) {
+	move := func(m map[string]float64) map[string]float64 {
+		if m == nil {
+			return nil
+		}
+		// A new map: the series share the old ones.
+		out := make(map[string]float64, len(m))
+		for k, v := range m {
+			if _, renamed := names[k]; !renamed {
+				out[k] = v
+			}
+		}
+		for from, to := range names {
+			if v, ok := m[from]; ok {
+				out[to] = v
+			}
+		}
+		return out
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, series := range [][]Sample{s.Fine, s.Long, s.recent} {
+		for i := range series {
+			series[i].RPM, series[i].FanTemps = move(series[i].RPM), move(series[i].FanTemps)
+		}
+	}
+}

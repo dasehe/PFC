@@ -116,10 +116,10 @@ function niceTop(v) {
 
 // series: [{name, color, points: [[x, y]]}]; label and when name an x value.
 // A series with right: true has its own scale and unit on the right side.
-function drawChart(box, series, { x0, x1, height, unit, label, when, extra = '' }) {
+function drawChart(box, series, { x0, x1, height, unit, label, when, extra = '', max = 0 }) {
   const second = series.find(s => s.right && s.points.length);
   const w = Math.max(220, box.clientWidth || 320), left = 38, right = second ? 34 : 8, bottom = height - 18;
-  const top = niceTop(Math.max(1, ...series.filter(s => !s.right).flatMap(s => s.points.map(p => p[1]))) * 1.05);
+  const top = max || niceTop(Math.max(1, ...series.filter(s => !s.right).flatMap(s => s.points.map(p => p[1]))) * 1.05);
   // The right scale spans only what was read, or a few degrees would look flat.
   const values = second ? second.points.map(p => p[1]) : [0];
   const low = Math.floor((Math.min(...values) - 3) / 5) * 5, high = Math.max(low + 10, Math.ceil((Math.max(...values) + 3) / 5) * 5);
@@ -129,7 +129,7 @@ function drawChart(box, series, { x0, x1, height, unit, label, when, extra = '' 
   const yOf = s => (s.right ? Y2 : Y);
   const scale = second ? [0, .5, 1].map(f => html`<text x="${w - right + 4}" y="${Y2(low + (high - low) * f) + 4}" style="fill:${second.color}">${Math.round(low + (high - low) * f)}°</text>`) : [];
   const grid = [0, .5, 1].map(f => html`<line x1="${left}" x2="${w - right}" y1="${Y(top * f)}" y2="${Y(top * f)}" stroke="var(--line)"/><text x="${left - 4}" y="${Y(top * f) + 4}" text-anchor="end">${Math.round(top * f)}</text>`);
-  const lines = series.map(s => html`<polyline fill="none" stroke="${s.color}" stroke-width="1.5" points="${s.points.map(p => `${X(p[0]).toFixed(1)},${yOf(s)(p[1]).toFixed(1)}`).join(' ')}"><title>${s.name}</title></polyline>`);
+  const lines = series.map(s => html`<polyline fill="none" stroke="${s.color}" stroke-width="1.5" stroke-dasharray="${s.dashed ? '6 4' : 'none'}" points="${s.points.map(p => `${X(p[0]).toFixed(1)},${yOf(s)(p[1]).toFixed(1)}`).join(' ')}"><title>${s.name}</title></polyline>`);
   const times = [[x0, 'start'], [(x0 + x1) / 2, 'middle'], [x1, 'end']].map(([x, anchor]) => html`<text x="${X(x)}" y="${height - 4}" text-anchor="${anchor}">${when(x)}</text>`);
   box.innerHTML = `<svg class="chart" height="${height}" viewBox="0 0 ${w} ${height}">${grid.join('')}${scale.join('')}${times.join('')}${lines.join('')}<g class="cursor"></g></svg>` + extra;
   charts.set(box, { series, x0, x1, X, yOf, w, bottom, unit, label });
@@ -290,6 +290,7 @@ function showTab(name) {
   document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.id === 'tab-' + name));
   if (name === 'history') loadHistory();
+  if (name === 'sessions') attempt(loadSessions);
 }
 
 function showSub(name) {

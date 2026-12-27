@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.21.0-dev
+
+- New **Sessions** tab: record a game or a program, get a report (peaks, time over your targets, fan power and swings), advice with the behaviour or a curve for it, and compare two recordings (`/api/v1/sessions`).
+- Recordings with the same name are judged together: what each behaviour achieved, which suits the game best and a curve for it (`/api/v1/games`). **What if** draws what another curve would have done over a recording.
+- Say what you want (quieter, balanced or coolest) and get a curve for the game in one click. Session reports show each card's hotspot and its gap over the GPU temperature, and flag it for checking when it runs wide or very hot. Optionally PFC tries several fan speeds while you play, to learn how your temperatures respond and predict the result.
+- Renaming a fan no longer cuts its charts: its past readings follow the new name.
+- Opening the settings of one fan no longer stretches the other cards into empty boxes.
+
 ## 0.20.2-dev
 
 - A fan that stalls while driven (seen: kicked and stalling again every 40 s) is kept higher from then on, and the margin above the measured stop point grows from 2 to 5 points.
