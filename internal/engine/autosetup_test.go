@@ -19,7 +19,7 @@ func runWizard(t *testing.T, eng *Engine, o AutoSetupOptions) *AutoSetupState {
 	if err := eng.StartAutoSetup(o); err != nil {
 		t.Fatal(err)
 	}
-	for range 500 {
+	for range 3000 /* slow shared runners */ {
 		if st := eng.AutoSetupStatus(); st.Done {
 			return st
 		}
@@ -82,7 +82,7 @@ func TestStoppingTheWizardKeepsTheSetup(t *testing.T) {
 		} else {
 			eng.StopAutoSetup()
 		}
-		for range 500 {
+		for range 3000 /* slow shared runners */ {
 			if eng.AutoSetupStatus().Done {
 				break
 			}
@@ -107,7 +107,7 @@ func TestFirstSetupAndTuningToTheMachine(t *testing.T) {
 	eng := New(cfg, filepath.Join(r.base, "config.json"), hwmon.NewManager(r.base))
 	eng.calSleep = func(context.Context, time.Duration) {}
 	eng.StartFirstSetup()
-	for range 500 {
+	for range 3000 /* slow shared runners */ {
 		if st := eng.AutoSetupStatus(); st != nil && st.Done {
 			break
 		}

@@ -18,7 +18,15 @@ jobs:
           go-version: "1.24"
       - run: test -z "$(gofmt -l .)"
       - run: go vet ./...
-      - run: go test -race ./...
+      # A failure shows up as an annotation, readable without opening the log.
+      - name: Test
+        run: |
+          set -o pipefail
+          go test -race ./... 2>&1 | tee test.log || {
+            grep -E -A6 -- '--- FAIL|^FAIL|^panic|DATA RACE' test.log | head -40 | awk '{printf "%s%%0A", $0}' | sed 's/^/::error title=go test::/'
+            echo
+            exit 1
+          }
       - run: GOOS=windows go build ./... && GOARCH=arm64 go build ./...
       - run: bash -n scripts/install-server.sh scripts/install-agent.sh
       - run: for f in web/js/*.js; do node --check "$f"; done
