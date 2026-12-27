@@ -5,6 +5,41 @@
 let curveId = '', drag = -1, wizardTimer = null;
 
 const curve = () => cfg.curves.find(c => c.id === curveId);
+
+// The temperature a curve reads right now, worked out as the server does.
+function sourceTemps(source, sensor) {
+  if (source === 'host') return status.temps.filter(t => t.id === sensor).map(t => t.temp_c);
+  if (source === 'gpus') return gpuList().map(g => g.temp_edge_c).filter(t => t > 0);
+  return (Object.values(status.vms || {}).find(v => 'vm:' + v.vm_name === source)?.sensors || []).filter(s => s.id === sensor).map(s => s.temp_c);
+}
+
+function powerAt(points, t) {
+  const p = [...points].sort((a, b) => a.temp_c - b.temp_c);
+  if (!p.length) return 0;
+  if (t <= p[0].temp_c) return p[0].pwm;
+  const i = p.findIndex(x => t <= x.temp_c);
+  if (i < 0) return p.at(-1).pwm;
+  const a = p[i - 1], b = p[i];
+  return a.pwm + (b.pwm - a.pwm) * (t - a.temp_c) / (b.temp_c - a.temp_c || 1);
+}
+
+function updateCurveNow() {
+  const c = curve();
+  if (!c || !status) return;
+  const values = c.sources.flatMap(s => sourceTemps(s.source, s.sensor_id));
+  document.querySelectorAll('#curveForm [data-temp]').forEach(el => {
+    const found = sourceTemps(el.dataset.temp, el.dataset.sensor);
+    el.textContent = found.length ? `${Math.max(...found).toFixed(1)} °C` : '—';
+  });
+  $('curveSvg').querySelector('.now')?.remove();
+  if (!values.length) return ($('curveNow').textContent = 'No temperature is being read: tick a source.');
+  const avg = c.combine_mode === 'avg';
+  const t = avg ? values.reduce((a, b) => a + b, 0) / values.length : Math.max(...values);
+  const how = values.length < 2 ? '' : ` (${avg ? 'average' : 'hottest'} of ${values.map(v => v.toFixed(0)).join(', ')})`;
+  $('curveNow').textContent = `Now: ${t.toFixed(1)} °C${how} → ${Math.round(powerAt(c.points, t))} %` + (c.response_s > 1 ? `. Fans follow it averaged over ${c.response_s} s.` : '');
+  const x = X(Math.min(100, Math.max(20, t)));
+  $('curveSvg').insertAdjacentHTML('beforeend', `<g class="now"><line x1="${x}" x2="${x}" y1="${Y(100)}" y2="${Y(0)}" stroke="var(--hot)" stroke-dasharray="4 3"/><circle cx="${x}" cy="${Y(powerAt(c.points, t))}" r="4"/></g>`);
+}
 const lines = id => $(id).value.split('\n').map(s => s.trim().replace(/\/+$/, '')).filter(Boolean);
 
 // ---- setup wizard and drivers
@@ -44,7 +79,38 @@ actions.openAIO = () => {
   $('aioStart').textContent = cfg.fans.length ? 'Overwrite and start' : 'Start';
   showDriverWarning();
   $('aio').hidden = false;
+  attempt(listConnectors);
 };
+
+// ---- what each connector cools, asked before anything is measured
+let biosBeforeSpin = false;
+const connectorRef = f => `${f.driver}-pwm${f.pwm_channel}`;
+
+async function listConnectors() {
+  $('aioForm').reset();
+  $('aioHelp').textContent = behaviours[$('aioPreset').value];
+  hw = await api('/api/v1/hardware');
+  const known = f => cfg.fans.find(c => c.driver === f.driver && c.device_path === f.device_path && c.pwm_channel === f.pwm_channel);
+  if (cfg.fans.length) $('aioForm').aioLiquid.value = cfg.fans.some(c => c.kind === 'pump') ? 'yes' : 'no';
+  $('aioHeaders').innerHTML = hw.fans.map((f, i) => ({ f, i, fan: known(f) })).filter(x => x.f.pwm_channel > 0 && !['nouveau', 'amdgpu'].includes(x.f.driver)).map(({ f, i, fan }) => html`<div>
+    <span>${fan?.name || f.label || `Connector ${f.pwm_channel}`} <span class="muted">${f.rpm} RPM</span></span>
+    <span class="row"><button type="button" data-act="spin" data-i="${i}">Spin</button>
+    <select data-ref="${connectorRef(f)}">${option('fan', 'Case or other', fan?.kind || 'fan')}${option('cpu', 'CPU cooler', fan?.kind)}${option('pump', 'AIO pump', fan?.kind)}</select></span></div>`).join('');
+}
+
+actions.spin = b => attempt(async () => {
+  const f = hw.fans[+b.dataset.i];
+  if (cfg.mode === 'bios') { // nothing can be driven while the motherboard is in control
+    biosBeforeSpin = true;
+    await api('/api/v1/mode', { mode: 'auto' });
+    cfg.mode = status.mode = 'auto';
+  }
+  await api('/api/v1/fans/identify', { driver: f.driver, device_path: f.device_path, pwm_channel: f.pwm_channel, test_pwm: 100, duration_s: 15 });
+  b.textContent = 'Spinning…';
+  setTimeout(() => { b.textContent = 'Spin'; }, 15000);
+});
+
+const stopSpinning = () => api('/api/v1/fans/identify', { stop: true });
 $('aioPreset').addEventListener('change', e => { $('aioHelp').textContent = behaviours[e.target.value]; });
 
 // Calibrating a behaviour measures the fans again and adapts it to this
@@ -72,13 +138,27 @@ function showDriverWarning() {
 }
 actions.changePassword = () => { $('aio').hidden = true; actions.account(); };
 
-actions.closeAIO = () => { $('aio').hidden = true; };
+actions.closeAIO = () => attempt(async () => {
+  $('aio').hidden = true;
+  await stopSpinning();
+  if (biosBeforeSpin) await api('/api/v1/mode', { mode: 'bios' });
+  biosBeforeSpin = false;
+  await load();
+});
 actions.closeReport = () => { $('aioReport').hidden = true; };
 actions.stopWizard = () => attempt(() => api('/api/v1/autosetup/stop', {}));
 $('aioForm').addEventListener('submit', e => {
   e.preventDefault();
+  const chosen = kind => [...$('aioHeaders').querySelectorAll('select')].filter(s => s.value === kind).map(s => s.dataset.ref);
+  const liquid = $('aioForm').aioLiquid.value === 'yes';
+  if (liquid && !chosen('pump').length) return toast('Say which connector is the pump: use Spin to find it', true);
+  if (!liquid && chosen('pump').length) return toast('You said there is no liquid cooling, but one connector is marked as pump', true);
   $('aio').hidden = true;
-  attempt(() => startWizard({ recalibrate: true, reset_limits: true, preset: $('aioPreset').value }));
+  biosBeforeSpin = false;
+  attempt(async () => {
+    await stopSpinning();
+    await startWizard({ recalibrate: true, reset_limits: true, preset: $('aioPreset').value, declared: true, pumps: chosen('pump'), cpu_fans: chosen('cpu') });
+  });
 });
 
 async function pollWizard() {
@@ -104,7 +184,7 @@ function showReport(st) {
   const results = st.results || [];
   if (!results.length) return;
   $('aioReport').innerHTML = html`<div class="row between"><h2>${st.stopped ? 'Setup stopped' : 'Setup finished'}</h2><button data-act="closeReport">Close</button></div>
-    <div class="list">${results.map(r => html`<div><span><b>${r.name}</b> <span class="muted">${r.kind === 'pump' ? 'AIO pump' : 'Fan'}</span></span><span class="${r.ok ? 'muted' : 'error'}">${r.detail}</span></div>`)}</div>`;
+    <div class="list">${results.map(r => html`<div><span><b>${r.name}</b> <span class="muted">${kindName(r.kind)}</span></span><span class="${r.ok ? 'muted' : 'error'}">${r.detail}</span></div>`)}</div>`;
   $('aioReport').hidden = false;
 }
 
@@ -176,6 +256,7 @@ function lockProfileCurve() {
 }
 
 function renderCooling() {
+  queueMicrotask(updateCurveNow);
   if (!curve()) curveId = (cfg.fans.map(f => cfg.curves.find(c => c.id === f.curve_id)).find(Boolean) || cfg.curves[0])?.id || '';
   const group = (label, list) => list.length ? html`<optgroup label="${label}">${list.map(c => option(c.id, c.name, curveId))}</optgroup>` : '';
   $('curveSelect').innerHTML = [group('Custom (yours)', cfg.curves.filter(c => !c.profile)), group('Made by the setup (read only)', cfg.curves.filter(c => c.profile))].join('');
@@ -211,7 +292,7 @@ function renderCurveForm() {
   const c = curve();
   if (!c) return ($('curveForm').innerHTML = '');
   const has = (source, sensor) => c.sources.some(s => s.source === source && (!sensor || s.sensor_id === sensor));
-  const box = (source, sensor, label) => html`<label class="row"><input type="checkbox" data-source="${source}" data-sensor="${sensor}" ${has(source, sensor) ? 'checked' : ''}/> ${label}</label>`;
+  const box = (source, sensor, label) => html`<label class="row"><input type="checkbox" data-source="${source}" data-sensor="${sensor}" ${has(source, sensor) ? 'checked' : ''}/> ${label} <b data-temp="${source}" data-sensor="${sensor}"></b></label>`;
   const hidden = new Set(cfg.ui_prefs.hidden_sensors);
   const sources = [
     ...status.temps.filter(t => !hidden.has(t.id) || has('host', t.id)).map(t => box('host', t.id, html`${alias('host:' + t.id, t.label)} <span class="muted">${t.driver}</span>`)),
@@ -235,6 +316,7 @@ function renderCurveForm() {
 }
 
 function curveChanged(form) {
+  queueMicrotask(updateCurveNow);
   markDirty();
   renderCurveChart();
   if (form) renderCurveForm();
@@ -248,7 +330,7 @@ $('curvePoints').addEventListener('change', e => {
   curve().points.sort((a, b) => a.temp_c - b.temp_c);
   curveChanged(false);
 });
-$('curveSelect').addEventListener('change', e => { curveId = e.target.value; renderCurveChart(); renderCurveForm(); lockProfileCurve(); });
+$('curveSelect').addEventListener('change', e => { curveId = e.target.value; renderCurveChart(); renderCurveForm(); lockProfileCurve(); updateCurveNow(); });
 $('curveForm').addEventListener('change', e => {
   const c = curve(), { curve: key, source, sensor, follow } = e.target.dataset;
   if (follow !== undefined) {

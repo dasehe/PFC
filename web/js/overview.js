@@ -15,12 +15,14 @@ function drawCalibration(box) {
     { x0: 0, x1: 100, height: 110, unit: ' RPM', label: x => `At ${Math.round(x)} % power`, when: x => `${Math.round(x)} %` });
 }
 
+const kindName = k => (k === 'pump' ? 'AIO pump' : k === 'cpu' ? 'CPU cooler' : 'Fan');
+
 function fanCard(f, i) {
   const label = (text, help) => html`<label data-help="${help}">${text}</label>`;
   const field = (text, help, key, value = f[key] ?? 0) =>
     html`${label(text, help)}<input data-fan="${i}" data-key="${key}" type="number" min="0" max="100" value="${value}" />`;
   return html`<div class="card" id="card-${i}">
-    <div class="row between"><h2>${f.name}</h2><span class="tag">${f.kind === 'pump' ? 'AIO pump' : 'Fan'}${f.enabled ? '' : ' · off'}</span></div>
+    <div class="row between"><h2>${f.name}</h2><span class="tag">${kindName(f.kind)}${f.enabled ? '' : ' · off'}</span></div>
     <div class="row between"><span class="big" id="rpm-${i}">–</span><span id="pwm-${i}" class="muted"></span></div>
     <div class="bar"><i id="bar-${i}"></i></div>
     <div class="muted" id="src-${i}"></div>
@@ -33,7 +35,7 @@ function fanCard(f, i) {
       ${f.rpm_table?.length > 1 ? html`<div class="muted">Measured speed (RPM) at each power</div><div data-cal="${i}"></div>` : ''}
       <div class="pair">
         ${label('Name', 'Any name that helps you recognise it.')}<input data-fan="${i}" data-key="name" value="${f.name}" />
-        ${label('Type', 'AIO pump: the liquid must always move. It is never stopped or driven below 30 % (35 % by default), calibration does not try to stop it, it has its own curve, and if it reads 0 RPM it goes to 100 % with an alarm. A fan may stop.')}<select data-fan="${i}" data-key="kind">${option('fan', 'Fan', f.kind || 'fan')}${option('pump', 'AIO pump, never stops', f.kind)}</select>
+        ${label('Type', 'AIO pump: the liquid must always move. It is never stopped or driven below 30 % (35 % by default), calibration does not try to stop it, it has its own curve, and if it reads 0 RPM it goes to 100 % with an alarm. A fan may stop.')}<select data-fan="${i}" data-key="kind">${option('fan', 'Fan', f.kind || 'fan')}${option('cpu', 'CPU cooler, never stops', f.kind)}${option('pump', 'AIO pump, never stops', f.kind)}</select>
         ${label('Control', 'Follow a temperature curve, or hold one fixed speed.')}<select data-fan="${i}" data-key="mode">${option('curve', 'Follow a curve', f.mode || 'curve')}${option('manual', 'Fixed speed', f.mode)}</select>
         ${f.mode === 'manual' ? field('Speed %', 'The speed it always holds.', 'manual_pwm')
           : html`${label('Curve', 'Which temperature curve this fan follows.')}<select data-fan="${i}" data-key="curve_id">${cfg.curves.filter(c => !c.profile || c.id === f.curve_id).map(c => option(c.id, c.name, f.curve_id))}</select>`}
@@ -206,6 +208,7 @@ function updateLive() {
   });
 
   if ($('sensorBox').open) renderSensors();
+  if ($('sub-cooling').classList.contains('active')) updateCurveNow();
   renderProgress();
   renderHeaders();
 }
@@ -301,7 +304,7 @@ $('fans').addEventListener('change', e => {
   f[key] = e.target.type === 'checkbox' ? e.target.checked : e.target.type === 'number' ? +e.target.value : e.target.value;
   if (key === 'kind') {
     Object.assign(f, { rpm_table: [], calibration: '', start_pwm: 0, stop_pwm: 0, eff_min_pwm: 0, eff_max_pwm: 100 });
-    if (f.kind === 'pump') f.min_pwm = Math.max(f.min_pwm || 0, 35);
+    if (f.kind === 'pump' || f.kind === 'cpu') f.min_pwm = Math.max(f.min_pwm || 0, 35);
   }
   markDirty();
   if (key === 'kind' || key === 'mode') renderOverview(), updateLive();

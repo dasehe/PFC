@@ -290,7 +290,7 @@ type FanConfig struct {
 	ManualPWM  int    `json:"manual_pwm"`
 	Enabled    bool   `json:"enabled"`
 
-	Kind        string        `json:"kind,omitempty"`        // "fan" (default) or "pump"
+	Kind        string        `json:"kind,omitempty"`        // "fan" (default), "cpu" or "pump"
 	RPMTable    []calib.Point `json:"rpm_table,omitempty"`   // measured duty -> speed
 	Calibration string        `json:"calibration,omitempty"` // one line result of the last run
 }

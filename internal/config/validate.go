@@ -84,7 +84,7 @@ func Validate(c *Config) error {
 		if !pct(f.MinPWM) || !pct(f.MaxPWM) || !pct(f.ManualPWM) || !pct(f.StartPWM) || !pct(f.StopPWM) {
 			return bad("fan %q: PWM values must be 0..100", f.ID)
 		}
-		if f.Kind != "" && f.Kind != "fan" && f.Kind != "pump" {
+		if f.Kind != "" && f.Kind != "fan" && f.Kind != "pump" && f.Kind != "cpu" {
 			return bad("fan %q: unknown kind %q", f.ID, f.Kind)
 		}
 		if f.MaxPWM > 0 && f.MinPWM > f.MaxPWM {

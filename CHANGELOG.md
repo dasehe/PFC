@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.19.0-dev
+
+- **All-in-one asks before measuring**: whether there is liquid cooling and what each connector cools, with **Spin** to find it. The pump and the CPU fan are then never stopped, not even while calibrating.
+- New fan type **CPU cooler**: never stops or goes below 30 %, and 0 RPM sends it to 100 % with a warning.
+- The curve editor shows the temperature the curve is reading now (with the average or the hottest of its sensors), marks it on the chart and shows each sensor's value.
+
 ## 0.18.0-dev
 
 New, and three fixes to 0.17.9:

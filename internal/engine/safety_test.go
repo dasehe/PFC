@@ -439,3 +439,12 @@ func TestFindingAFanQuietsTheOthersOnlyWhileCool(t *testing.T) {
 		t.Fatalf("not restored: %s want %s", r.read("pwm1"), normal)
 	}
 }
+
+func TestCPUFanNeverStops(t *testing.T) {
+	fan := config.FanConfig{Kind: calib.KindCPU, MaxPWM: 100}
+	for logical, want := range map[int]int{0: 30, 20: 30, 60: 60} {
+		if got := hardwarePWM(fan, logical); got != want {
+			t.Fatalf("%d%%: %d, want %d", logical, got, want)
+		}
+	}
+}

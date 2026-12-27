@@ -137,6 +137,7 @@
             <div>
               <svg id="curveSvg" viewBox="0 0 500 300" role="img" aria-label="Fan curve"></svg>
               <p class="muted">Drag points or type their values. Click the chart to add one, double click a point to remove it.</p>
+              <p id="curveNow" class="muted"></p>
               <div id="curvePoints" class="points"></div>
             </div>
             <div id="curveForm"></div>
@@ -274,6 +275,13 @@
     <form id="aioForm" class="card">
       <h2>All-in-one setup</h2>
       <p class="muted">Installs what is missing, detects every sensor and fan, measures them all and creates the Automatic mode. Fans change speed for a few minutes each.</p>
+      <fieldset>
+        <legend>Do you have liquid cooling (AIO)?</legend>
+        <label class="row"><input type="radio" name="aioLiquid" value="yes" required /> Yes</label>
+        <label class="row"><input type="radio" name="aioLiquid" value="no" /> No</label>
+      </fieldset>
+      <p class="muted">Say what each connector cools. <b>Spin</b> runs one at full speed for 15 s so you can find it. The pump and the CPU fan are never stopped.</p>
+      <div id="aioHeaders" class="list"></div>
       <p class="warnText" id="aioWarn">This overwrites the measured values, limits and curve assignment of your current fans.</p>
       <p class="warnText driverWarn" hidden>Missing drivers will not be installed from here: you still use the default password <b>admin</b> / <b>admin</b>, and installing runs as root on this server, so anyone on the network could trigger it. <button type="button" class="link" data-act="changePassword">Change the password</button></p>
       <label class="field">Behaviour when it finishes<select id="aioPreset"><option value="quiet">Quiet</option><option value="balanced" selected>Balanced</option><option value="performance">Performance</option></select></label>

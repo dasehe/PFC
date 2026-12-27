@@ -53,6 +53,11 @@ type AutoSetupOptions struct {
 	// ResetLimits also forgets hand set minimum, maximum and fixed speeds, and
 	// tunes every behaviour to this machine, not only Preset.
 	ResetLimits bool `json:"reset_limits"`
+	// Declared means the user said what each connector cools: Pumps and
+	// CPUFans list them ("driver-pwmN"), every other one is an ordinary fan.
+	Declared bool     `json:"declared"`
+	Pumps    []string `json:"pumps"`
+	CPUFans  []string `json:"cpu_fans"`
 }
 
 // StartFirstSetup runs the complete setup once on a new installation.
@@ -179,6 +184,9 @@ func (e *Engine) runAutoSetup(o AutoSetupOptions) {
 		e.finishAutoSetup(err)
 		return
 	}
+	if o.Declared {
+		e.declare(o)
+	}
 	curves := e.defaultCurves(added)
 
 	if o.Calibrate {
@@ -275,9 +283,41 @@ func (e *Engine) resetLimits(id string) {
 	for i := range e.cfg.Fans {
 		if f := &e.cfg.Fans[i]; f.ID == id {
 			f.MinPWM, f.MaxPWM, f.Mode = 0, 100, "curve"
-			if f.Kind == calib.KindPump {
+			if calib.NeverStops(f.Kind) {
 				f.MinPWM = calib.PumpDefaultMin
 			}
+		}
+	}
+	_ = config.Save(e.cfgPath, e.cfg)
+}
+
+// declare applies what the user said about each connector. A fan whose kind
+// changes loses its measurements: they were taken under other rules.
+func (e *Engine) declare(o AutoSetupOptions) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for i := range e.cfg.Fans {
+		f := &e.cfg.Fans[i]
+		ref := fmt.Sprintf("%s-pwm%d", f.Driver, f.PWMChannel)
+		kind, name := calib.KindFan, fmt.Sprintf("Fan %d", f.PWMChannel)
+		switch {
+		case slices.Contains(o.Pumps, ref):
+			kind, name = calib.KindPump, "AIO pump"
+		case slices.Contains(o.CPUFans, ref):
+			kind, name = calib.KindCPU, "CPU fan"
+		}
+		if f.Kind == kind {
+			continue
+		}
+		// Names typed by the user stay.
+		if f.Name == "" || f.Name == "AIO pump" || f.Name == "CPU fan" || f.Name == fmt.Sprintf("Fan %d", f.PWMChannel) {
+			f.Name = name
+		}
+		f.Kind, f.RPMTable, f.Calibration = kind, nil, ""
+		f.StartPWM, f.StopPWM, f.EffMinPWM, f.EffMaxPWM = 0, 0, 0, 100
+		f.MinPWM = 0
+		if calib.NeverStops(kind) {
+			f.MinPWM, f.ManualPWM = calib.PumpDefaultMin, max(f.ManualPWM, calib.PumpDefaultMin)
 		}
 	}
 	_ = config.Save(e.cfgPath, e.cfg)

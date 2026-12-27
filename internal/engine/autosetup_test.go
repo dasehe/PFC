@@ -199,3 +199,26 @@ func TestBehaviourCurvesStayApartFromCustomOnes(t *testing.T) {
 		}
 	}
 }
+
+func TestDeclaredConnectorsSetTheKind(t *testing.T) {
+	r := newRig(t)
+	eng := r.engine(config.FanConfig{MaxPWM: 100}, 40, "host")
+	eng.cfg.Preset = "custom"
+	eng.calSleep = func(context.Context, time.Duration) {}
+	for _, step := range []struct {
+		o    AutoSetupOptions
+		kind string
+		min  int
+	}{
+		{AutoSetupOptions{Declared: true, Pumps: []string{"nct6798-pwm1"}}, calib.KindPump, 35},
+		{AutoSetupOptions{}, calib.KindPump, 35}, // not asked: stays
+		{AutoSetupOptions{Declared: true, CPUFans: []string{"nct6798-pwm1"}}, calib.KindCPU, 35},
+		{AutoSetupOptions{Declared: true}, calib.KindFan, 0},
+	} {
+		step.o.Calibrate, step.o.Recalibrate = true, true
+		runWizard(t, eng, step.o)
+		if f := eng.Config().Fans[0]; f.Kind != step.kind || f.MinPWM != step.min || len(f.RPMTable) == 0 {
+			t.Fatalf("%+v: kind %q min %d table %d", step.o, f.Kind, f.MinPWM, len(f.RPMTable))
+		}
+	}
+}

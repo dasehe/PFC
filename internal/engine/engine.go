@@ -633,7 +633,7 @@ func (e *Engine) Step(now time.Time) {
 			// is warm: then they keep following their curves.
 			if maxTemp < e.cfg.CriticalTempC-identifyMarginC {
 				target, raw := 0, 0
-				if fan.Kind == calib.KindPump { // never stopped
+				if calib.NeverStops(fan.Kind) {
 					target = max(fan.MinPWM, calib.PumpDefaultMin)
 					raw = hardwarePWM(fan, target)
 				}
@@ -802,7 +802,7 @@ func (e *Engine) stateFor(id string) *fanRuntimeState {
 // hardwarePWM converts a logical 0..100 target into the duty to write. The
 // calibrated stop floor is a raw duty, so it applies after range scaling.
 func hardwarePWM(fan config.FanConfig, logical int) int {
-	if fan.Kind == calib.KindPump {
+	if calib.NeverStops(fan.Kind) {
 		return min(100, max(logical, fan.MinPWM, calib.PumpFloor))
 	}
 	raw := logical
@@ -829,8 +829,8 @@ func (e *Engine) spinGuard(fan config.FanConfig, raw int, fs *FanStatus, now tim
 		return raw
 	}
 	hasTach := st.seenRPM || fan.MaxRPM > 0
-	if fan.Kind == calib.KindPump && hasTach && fs.RPM == 0 {
-		fs.LastError = "pump reports 0 RPM: running it at full speed"
+	if calib.NeverStops(fan.Kind) && hasTach && fs.RPM == 0 {
+		fs.LastError = "pump or CPU fan reports 0 RPM: running it at full speed"
 		return 100
 	}
 	if fs.RPM > 0 {

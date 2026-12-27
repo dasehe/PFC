@@ -17,6 +17,7 @@ import (
 const (
 	KindFan  = "fan"
 	KindPump = "pump"
+	KindCPU  = "cpu" // the fan of the processor's cooler
 )
 
 const (
@@ -87,7 +88,7 @@ func (r *run) set(duty int) error {
 	if err := r.ctx.Err(); err != nil {
 		return context.Cause(r.ctx)
 	}
-	if r.result.Kind == KindPump && duty < PumpFloor {
+	if NeverStops(r.result.Kind) && duty < PumpFloor {
 		duty = PumpFloor
 	}
 	return r.fan.Set(duty)
@@ -172,7 +173,7 @@ func (r *run) measure(phase string, duty int) (int, error) {
 // learnLatency lowers the duty from full speed and times the first reaction.
 func (r *run) learnLatency(top int) error {
 	duty := 25
-	if r.result.Kind == KindPump {
+	if NeverStops(r.result.Kind) {
 		duty = PumpFloor
 	}
 	if err := r.set(duty); err != nil {
@@ -284,7 +285,7 @@ func (r *run) startsAt(duty int) (bool, int, error) {
 // Run calibrates one channel. A pump is never taken below PumpFloor and its
 // stop and start points are not probed.
 func Run(ctx context.Context, fan Fan, kind string) (Result, error) {
-	if kind != KindPump {
+	if !NeverStops(kind) {
 		kind = KindFan
 	}
 	res := Result{Kind: kind, EffMax: 100}
@@ -315,7 +316,7 @@ func Run(ctx context.Context, fan Fan, kind string) (Result, error) {
 	duties := []int{90, 80, 70, 60, 50, 40, 35, 30, 25, 20, 15, 10, 5, 0}
 	lowestSpinning, highestStopped := 100, -1
 	for i, d := range duties {
-		if kind == KindPump && d < PumpFloor {
+		if NeverStops(kind) && d < PumpFloor {
 			break
 		}
 		r.pct = 8 + i*3
@@ -553,6 +554,8 @@ func (r Result) Summary() string {
 	switch {
 	case !r.Controllable:
 		s += ", speed does not follow PWM"
+	case r.Kind == KindCPU:
+		s += fmt.Sprintf(", CPU cooler (never below %d%%)", PumpFloor)
 	case r.Kind == KindPump:
 		s += fmt.Sprintf(", pump (never below %d%%)", PumpFloor)
 	case r.CanStop:
@@ -568,3 +571,6 @@ func (r Result) Summary() string {
 	}
 	return s
 }
+
+// NeverStops reports whether a kind of fan must always keep turning.
+func NeverStops(kind string) bool { return kind == KindPump || kind == KindCPU }
