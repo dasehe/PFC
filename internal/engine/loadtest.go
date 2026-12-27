@@ -87,11 +87,12 @@ func (e *Engine) StartLoadTest(curve config.CurveConfig, fans []string) error {
 	case !slices.ContainsFunc(e.cfg.Fans, func(f config.FanConfig) bool { return f.Enabled && slices.Contains(fans, f.ID) }):
 		return fmt.Errorf("%w: tick which fans follow this curve first", config.ErrInvalid)
 	}
-	if _, ok := e.curveTempLocked(curve); !ok {
+	now, ok := e.curveTempLocked(curve)
+	if !ok {
 		return fmt.Errorf("%w: the curve reads no temperature right now", config.ErrInvalid)
 	}
 	ctx, cancel := context.WithCancelCause(context.Background())
-	e.loadTest = &LoadTest{Active: true, CurveID: curve.ID, Phase: "rest", power: 30, fans: slices.Clone(fans), cancel: cancel}
+	e.loadTest = &LoadTest{Active: true, CurveID: curve.ID, Phase: "rest", TempC: now, power: 30, fans: slices.Clone(fans), cancel: cancel}
 	go e.runLoadTest(ctx, curve)
 	return nil
 }

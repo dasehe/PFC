@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.20.1
+
+Stable release with everything since 0.17.9.
+
+- Quiet, Balanced and Performance have their **own curves**, made by the setup and read only; Custom has yours.
+- **All-in-one asks** whether there is liquid cooling and what each connector cools, with **Spin** to find it. The pump and the CPU fan are never stopped, and one that stalls above 30 % is kept above that point.
+- New fan type **CPU cooler**. Case fans are called "Chassis".
+- **Find it** on each fan card runs it at full speed; it is locked while something is being measured.
+- The curve editor shows the temperature the curve reads now, and **Auto-tune with CPU load** proposes its points.
+- Fixes: fans never calibrated are no longer driven where they could stand still, one wrong reading no longer repeats a whole calibration, and saving an old page no longer erases calibrations.
+
 ## 0.20.0-dev
 
 - Case fans are called "Chassis" in the interface.

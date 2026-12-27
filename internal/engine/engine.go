@@ -448,7 +448,7 @@ func (e *Engine) StartIdentify(driver, devPath string, pwmChannel, testPWM int, 
 		testPWM = 100
 	}
 	e.mu.Lock()
-	if e.closed || e.cfg.Mode == config.ModeBIOS || (e.calibrate != nil && e.calibrate.Active) {
+	if e.closed || e.cfg.Mode == config.ModeBIOS || e.measuringLocked() {
 		e.mu.Unlock()
 		return
 	}
@@ -1069,4 +1069,10 @@ func keepMeasurements(next, old []config.FanConfig) {
 			f.EffMinPWM, f.EffMaxPWM = o.EffMinPWM, o.EffMaxPWM
 		}
 	}
+}
+
+// measuringLocked reports that a calibration, the setup or a load test owns the fans.
+func (e *Engine) measuringLocked() bool {
+	return (e.calibrate != nil && e.calibrate.Active) || (e.autoSetup != nil && e.autoSetup.Active) ||
+		(e.loadTest != nil && e.loadTest.Active)
 }

@@ -182,10 +182,13 @@ function updateLive() {
   const gpus = gpuList();
   renderTiles();
 
+  // While something is being measured, no fan may be driven by hand.
+  const measuring = Boolean(status.calibrate?.active || $('progress').dataset.wizard || loadBusy);
   const finding = cfg.fans.findIndex(fan => status.identify && fan.driver === status.identify.driver && fan.device_path === status.identify.device_path && fan.pwm_channel === status.identify.pwm_channel);
   cfg.fans.forEach((fan, i) => {
     $('card-' + i)?.classList.toggle('finding', finding === i);
     $('card-' + i)?.classList.toggle('faded', finding >= 0 && finding !== i);
+    if ($('find-' + i)) $('find-' + i).disabled = measuring || cfg.mode === 'bios';
     if ($('find-' + i)) $('find-' + i).textContent = finding === i ? 'Stop: this one is at full speed' : 'Find it: full speed 15 s';
     const f = status.fans.find(x => x.id === fan.id);
     if (!f || !$('rpm-' + i)) return;
@@ -333,7 +336,6 @@ actions.calibrate = b => {
 actions.findFan = b => {
   const fan = cfg.fans[+b.dataset.i], id = status.identify;
   const stop = id && id.driver === fan.driver && id.device_path === fan.device_path && id.pwm_channel === fan.pwm_channel;
-  if (status.calibrate?.active) return toast('Wait for the calibration to finish', true);
   attempt(async () => {
     await api('/api/v1/fans/identify', stop ? { stop: true } : { driver: fan.driver, device_path: fan.device_path, pwm_channel: fan.pwm_channel, test_pwm: 100, duration_s: 15 });
     await tick();

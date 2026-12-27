@@ -259,7 +259,7 @@ function lockProfileCurve() {
 }
 
 // ---- fit a curve by loading the processor
-let loadTimer = null;
+let loadTimer = null, loadBusy = false;
 
 actions.loadTest = () => {
   const c = curve();
@@ -281,6 +281,8 @@ function watchLoadTest() {
 
 async function pollLoadTest() {
   const t = await api('/api/v1/loadtest');
+  loadBusy = t.active;
+  document.querySelectorAll('#headers [data-act=identify]').forEach(b => { b.disabled = t.active; });
   $('loadTest').hidden = !t.active;
   $('loadTestBtn').disabled = t.active || Boolean(curve()?.profile);
   if (t.active) {

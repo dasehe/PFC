@@ -83,3 +83,23 @@ func TestLoadTestStopsAndStaysBelowCritical(t *testing.T) {
 		}
 	}
 }
+
+func TestNoFanIsDrivenByHandDuringALoadTest(t *testing.T) {
+	r := newRig(t)
+	eng := r.engine(config.FanConfig{MaxPWM: 100}, 40, "host")
+	eng.Step(time.Now())
+	eng.burn = func(context.Context) {}
+	eng.calSleep = func(ctx context.Context, _ time.Duration) { <-ctx.Done() }
+	if err := eng.StartLoadTest(eng.Config().Curves[0], []string{"f"}); err != nil {
+		t.Fatal(err)
+	}
+	if st := eng.LoadTestStatus(); st.TempC != 50 {
+		t.Fatalf("first reading %v", st.TempC)
+	}
+	eng.StartIdentify("nct6798", "hwmon0", 1, 100, time.Second, time.Now())
+	if eng.Status().Identify != nil {
+		t.Fatal("identify accepted during a load test")
+	}
+	eng.StopLoadTest()
+	finished(eng)
+}
