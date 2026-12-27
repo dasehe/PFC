@@ -95,7 +95,7 @@ async function listConnectors() {
   $('aioHeaders').innerHTML = hw.fans.map((f, i) => ({ f, i, fan: known(f) })).filter(x => x.f.pwm_channel > 0 && !['nouveau', 'amdgpu'].includes(x.f.driver)).map(({ f, i, fan }) => html`<div>
     <span>${fan?.name || f.label || `Connector ${f.pwm_channel}`} <span class="muted">${f.rpm} RPM</span></span>
     <span class="row"><button type="button" data-act="spin" data-i="${i}">Spin</button>
-    <select data-ref="${connectorRef(f)}">${option('fan', 'Case or other', fan?.kind || 'fan')}${option('cpu', 'CPU cooler', fan?.kind)}${option('pump', 'AIO pump', fan?.kind)}</select></span></div>`).join('');
+    <select data-ref="${connectorRef(f)}">${option('fan', 'Chassis or other', fan?.kind || 'fan')}${option('cpu', 'CPU cooler', fan?.kind)}${option('pump', 'AIO pump', fan?.kind)}</select></span></div>`).join('');
 }
 
 actions.spin = b => attempt(async () => {
@@ -190,7 +190,9 @@ function showReport(st) {
 
 // A wizard started before this page was loaded is followed too.
 async function resumeWizard() {
-  if (isAdmin() && (await api('/api/v1/autosetup/status')).active) watchWizard();
+  if (!isAdmin()) return;
+  if ((await api('/api/v1/autosetup/status')).active) watchWizard();
+  if ((await api('/api/v1/loadtest')).active) watchLoadTest();
 }
 
 actions.diagnose = () => attempt(async () => {
@@ -252,7 +254,50 @@ function lockProfileCurve() {
   $('curvePoints').querySelectorAll('input, button').forEach(el => { el.disabled = locked; });
   $('curveSvg').classList.toggle('locked', locked);
   $('curveLocked').hidden = !locked;
+  $('loadTestBtn').disabled = locked;
   document.querySelector('[data-act=deleteCurve]').disabled = locked;
+}
+
+// ---- fit a curve by loading the processor
+let loadTimer = null;
+
+actions.loadTest = () => {
+  const c = curve();
+  const fans = cfg.fans.filter(f => f.curve_id === c.id && f.mode !== 'manual').map(f => f.id);
+  if (!fans.length) return toast('Tick which fans follow this curve first', true);
+  if (!confirm('Every processor core will be busy for about 5 minutes, which slows down your virtual machines meanwhile. Continue?')) return;
+  attempt(async () => {
+    await api('/api/v1/loadtest', { curve: c, fans });
+    watchLoadTest();
+  });
+};
+actions.stopLoadTest = () => attempt(() => api('/api/v1/loadtest', { stop: true }));
+
+function watchLoadTest() {
+  clearInterval(loadTimer);
+  loadTimer = setInterval(() => pollLoadTest().catch(() => {}), 1500);
+  pollLoadTest().catch(() => {});
+}
+
+async function pollLoadTest() {
+  const t = await api('/api/v1/loadtest');
+  $('loadTest').hidden = !t.active;
+  $('loadTestBtn').disabled = t.active || Boolean(curve()?.profile);
+  if (t.active) {
+    const what = { rest: 'Reading the temperature at rest', load: 'Processor busy, fans at medium speed' }[t.phase] || 'Processor busy, fans at full speed';
+    $('loadTest').innerHTML = html`<div class="row between"><span>${what}: <b>${(t.temp_c || 0).toFixed(1)} °C</b></span><button data-act="stopLoadTest" class="danger">Stop</button></div><div class="bar"><i style="width:${t.progress_pct || 0}%"></i></div>`;
+    return;
+  }
+  clearInterval(loadTimer);
+  if (t.error) return toast(t.error, true);
+  const c = cfg.curves.find(x => x.id === t.curve_id);
+  if (!t.points || !c) return;
+  c.points = t.points;
+  curveId = c.id;
+  renderCooling();
+  markDirty();
+  $('loadTest').hidden = false;
+  $('loadTest').innerHTML = html`<p>Rest ${t.rest_c.toFixed(0)} °C, under load ${t.medium_c.toFixed(0)} °C, at full speed ${t.full_c.toFixed(0)} °C. The new points are on the chart: check them and press <b>Save</b>.</p>${t.note ? html`<p class="warnText">${t.note}</p>` : ''}`;
 }
 
 function renderCooling() {

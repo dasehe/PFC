@@ -149,6 +149,8 @@ type Engine struct {
 	identify   *IdentifyState
 	calibrate  *CalibrateState
 	autoSetup  *AutoSetupState
+	loadTest   *LoadTest
+	burn       func(context.Context) // nil: load the processor
 	lastSnap   *hwmon.Snapshot
 	lastStatus StatusSnapshot
 	lastStep   time.Time
@@ -235,6 +237,7 @@ func (e *Engine) SetMode(mode config.Mode) error {
 	e.cfg.Mode = mode
 	if mode == config.ModeBIOS {
 		e.cancelCalibrateLocked(errors.New("switched to BIOS mode"))
+		e.cancelLoadTestLocked(errors.New("switched to BIOS mode"))
 		for _, f := range e.cfg.Fans {
 			_ = e.hw.RestoreBIOS(f.Driver, f.DevicePath, f.PWMChannel)
 		}
@@ -568,6 +571,7 @@ func (e *Engine) Step(now time.Time) {
 		// BIOS mode means the motherboard decides; PFC writes nothing.
 		failSafe, e.identify = false, nil
 		e.cancelCalibrateLocked(errors.New("switched to BIOS mode"))
+		e.cancelLoadTestLocked(errors.New("switched to BIOS mode"))
 	}
 	e.failSafe = failSafe
 	e.maxTemp = maxTemp
@@ -656,12 +660,16 @@ func (e *Engine) Step(now time.Time) {
 			tc := tempC
 			fs.SourceTempC = &tc
 		}
+		test, testing := e.loadPower(fan.ID)
 		switch {
 		case failSafe:
 			targetPWM = 100
 			mt := maxTemp
 			fs.SourceTempC = &mt
 			fs.SourceLabel = "FAIL-SAFE"
+		case testing:
+			targetPWM = clampPWM(test, fan.MinPWM, fan.MaxPWM)
+			fs.SourceLabel = "Load test"
 		case fan.Mode == "manual":
 			targetPWM = clampPWM(fan.ManualPWM, fan.MinPWM, fan.MaxPWM)
 			fs.SourceLabel = "Manual"
@@ -787,6 +795,7 @@ func (e *Engine) Shutdown() {
 	defer e.mu.Unlock()
 	e.closed = true
 	e.cancelCalibrateLocked(errors.New("server stopping"))
+	e.cancelLoadTestLocked(errors.New("server stopping"))
 	_ = e.hw.RestoreAll()
 }
 
@@ -803,7 +812,11 @@ func (e *Engine) stateFor(id string) *fanRuntimeState {
 // calibrated stop floor is a raw duty, so it applies after range scaling.
 func hardwarePWM(fan config.FanConfig, logical int) int {
 	if calib.NeverStops(fan.Kind) {
-		return min(100, max(logical, fan.MinPWM, calib.PumpFloor))
+		floor := calib.PumpFloor
+		if fan.StopPWM > 0 { // it was seen stalling below this one
+			floor = max(floor, fan.StopPWM+stopMargin)
+		}
+		return min(100, max(logical, fan.MinPWM, floor))
 	}
 	raw := logical
 	if fan.EffMinPWM > 0 || (fan.EffMaxPWM > 0 && fan.EffMaxPWM < 100) {

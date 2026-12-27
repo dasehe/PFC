@@ -120,6 +120,9 @@ func (e *Engine) StartAutoSetup(o AutoSetupOptions) error {
 	if e.calibrate != nil && e.calibrate.Active {
 		return fmt.Errorf("a calibration is running")
 	}
+	if e.loadTest != nil && e.loadTest.Active {
+		return fmt.Errorf("a load test is running")
+	}
 	e.autoSetup = &AutoSetupState{Active: true, Step: "diagnosing", ProgressPct: 2, Log: []string{}}
 	go e.runAutoSetup(o)
 	return nil

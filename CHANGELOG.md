@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.20.0-dev
+
+- Case fans are called "Chassis" in the interface.
+- A pump or CPU fan that stalls above 30 % is noticed while calibrating, started again and kept above that point from then on.
+- **Auto-tune with CPU load** for your own curves: reads their temperature at rest and under load and proposes the points (`/api/v1/loadtest`).
+
 ## 0.19.0-dev
 
 - **All-in-one asks before measuring**: whether there is liquid cooling and what each connector cools, with **Spin** to find it. The pump and the CPU fan are then never stopped, not even while calibrating.

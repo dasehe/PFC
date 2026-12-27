@@ -43,6 +43,8 @@ func (e *Engine) StartCalibrate(fanID string) error {
 		return fmt.Errorf("fan %q not found", fanID)
 	case e.calibrate != nil && e.calibrate.Active:
 		return fmt.Errorf("calibration already running")
+	case e.loadTest != nil && e.loadTest.Active:
+		return fmt.Errorf("a load test is running")
 	case e.cfg.Mode == config.ModeBIOS:
 		return fmt.Errorf("the motherboard controls the fans in BIOS mode: switch to Automatic first")
 	case e.closed || e.failSafe || e.maxTemp >= e.cfg.CriticalTempC-calibrateMarginC:
@@ -136,6 +138,7 @@ func (e *Engine) runCalibrate(ctx context.Context, cancel context.CancelCauseFun
 			if f.MinPWM < calib.PumpFloor {
 				f.MinPWM = calib.PumpDefaultMin
 			}
+			f.MinPWM = max(f.MinPWM, res.SafeMinimum())
 		}
 	}
 	_ = config.Save(e.cfgPath, e.cfg)

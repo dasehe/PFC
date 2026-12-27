@@ -214,3 +214,15 @@ func TestOneWildReadingDoesNotRepeatTheWholeTable(t *testing.T) {
 		t.Fatalf("table[25]=%d, duties driven %v", table[25], reads)
 	}
 }
+
+func TestPumpThatStallsAboveTheFloorIsKeptAboveIt(t *testing.T) {
+	// Factory limit: this pump stands still under 40 % and needs 45 % to start.
+	s := &sim{stop: 40, start: 45, sat: 100, max: 2800}
+	r, err := Run(context.Background(), s.fan(), KindPump)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.CanStop || r.StallPWM != 35 || r.StopPWM != 40 || r.SafeMinimum() != 45 || s.rpm == 0 || r.MinRPM == 0 {
+		t.Fatalf("rpm %d, %+v", s.rpm, r)
+	}
+}

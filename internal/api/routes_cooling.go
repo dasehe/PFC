@@ -161,6 +161,29 @@ func (s *Server) coolingRoutes() {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "calibrating", "fan_id": body.FanID})
 	})))
 
+	s.mux.Handle("GET /api/v1/loadtest", s.requireAdmin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, s.eng.LoadTestStatus())
+	})))
+
+	s.mux.Handle("POST /api/v1/loadtest", s.requireAdmin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Curve config.CurveConfig `json:"curve"`
+			Fans  []string           `json:"fans"`
+			Stop  bool               `json:"stop"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if body.Stop {
+			s.eng.StopLoadTest()
+		} else if err := s.eng.StartLoadTest(body.Curve, body.Fans); err != nil {
+			writeError(w, errStatus(err), err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, s.eng.LoadTestStatus())
+	})))
+
 	s.mux.Handle("POST /api/v1/fans/identify", s.requireAdmin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Driver     string `json:"driver"`

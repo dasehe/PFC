@@ -35,6 +35,7 @@ const (
 	latencyProbe  = 30 // seconds watched for the first reaction
 	measureReads  = 60
 	maxRechecks   = 4
+	stallMargin   = 5 // above the lowest duty a stalling pump turned at
 )
 
 // ErrNoTachometer means the header never reported a rotation.
@@ -52,11 +53,14 @@ type Result struct {
 	CanStop  bool   `json:"can_stop"`
 	StopPWM  int    `json:"stop_pwm"`  // lowest duty that keeps it spinning; 0 if it never stops
 	StartPWM int    `json:"start_pwm"` // lowest duty that starts it from rest; 0 if it never stops
-	MinRPM   int    `json:"min_rpm"`
-	StartRPM int    `json:"start_rpm"`
-	MaxRPM   int    `json:"max_rpm"`
-	EffMin   int    `json:"eff_min_pwm"` // below this the speed no longer drops
-	EffMax   int    `json:"eff_max_pwm"` // above this the speed no longer rises
+	// StallPWM is set when a pump or CPU fan stood still at a duty it should
+	// bear; StopPWM is then the lowest one it was seen turning at.
+	StallPWM int `json:"stall_pwm,omitempty"`
+	MinRPM   int `json:"min_rpm"`
+	StartRPM int `json:"start_rpm"`
+	MaxRPM   int `json:"max_rpm"`
+	EffMin   int `json:"eff_min_pwm"` // below this the speed no longer drops
+	EffMax   int `json:"eff_max_pwm"` // above this the speed no longer rises
 	// Controllable is false when the speed does not follow the duty.
 	Controllable bool `json:"controllable"`
 	// Levels is set when the fan only has a few fixed speeds (e.g. Dell SMM).
@@ -325,6 +329,14 @@ func Run(ctx context.Context, fan Fan, kind string) (Result, error) {
 			return res, err
 		}
 		table[d] = rpm
+		if rpm == 0 && NeverStops(kind) {
+			// Stop lowering at once and start it again.
+			res.StallPWM, res.StopPWM = d, lowestSpinning
+			if _, err := r.measure("restart", 100); err != nil {
+				return res, err
+			}
+			break
+		}
 		if rpm == 0 {
 			highestStopped = d
 			break
@@ -551,6 +563,9 @@ func Interpolate(table []Point, duty int) int {
 // Summary is a one line human description of a result.
 func (r Result) Summary() string {
 	s := fmt.Sprintf("%d-%d RPM", r.MinRPM, r.MaxRPM)
+	if r.StallPWM > 0 {
+		s += fmt.Sprintf(", stalls at %d%%: kept at %d%% or more", r.StallPWM, r.StopPWM+stallMargin)
+	}
 	switch {
 	case !r.Controllable:
 		s += ", speed does not follow PWM"
@@ -574,3 +589,11 @@ func (r Result) Summary() string {
 
 // NeverStops reports whether a kind of fan must always keep turning.
 func NeverStops(kind string) bool { return kind == KindPump || kind == KindCPU }
+
+// SafeMinimum is the lowest duty a pump or CPU fan that stalled should get.
+func (r Result) SafeMinimum() int {
+	if r.StallPWM == 0 {
+		return 0
+	}
+	return min(100, r.StopPWM+stallMargin)
+}
