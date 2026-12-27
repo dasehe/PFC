@@ -1,6 +1,6 @@
 # Integrating PFC into another panel
 
-This is the stable surface for programs such as [DLLM](https://github.com/dasehe/DLLM). This describes API **2**. `api` is bumped only when a field below changes meaning or disappears; new fields may appear at any time.
+This is the stable surface for programs such as [DLLM](https://github.com/dasehe/DLLM). This describes API **2**; endpoints added later are marked with the version that brought them. `api` is bumped only when a field below changes meaning or disappears; new fields may appear at any time.
 
 ## 1. Detect
 
@@ -15,7 +15,7 @@ The default port is 9876 (HTTP) and, when enabled, 9877 (HTTPS, self-signed: pin
 
 ## 2. Authenticate
 
-An administrator creates a token in **Config -> HTTPS & Integration -> API tokens**. Send it as `Authorization: Bearer <token>`. A read only token is enough to monitor; agent tokens do not work here.
+An administrator creates a token in **Settings -> Access -> API tokens**. Send it as `Authorization: Bearer <token>`. A read only token is enough to monitor; agent tokens do not work here.
 
 ## 3. Monitor
 
@@ -23,10 +23,13 @@ An administrator creates a token in **Config -> HTTPS & Integration -> API token
 |---|---|
 | `GET /api/v1/summary` | `mode` (`bios` or `auto`), `preset`, `fail_safe`, `temps[] {name, temp_c}`, `fans[] {id, name, kind, rpm, pwm_pct, error}`, `alerts[]`, `updated_at` |
 | `GET /api/v1/alerts` | `events[] {time, key, message, resolved}`, `active[]` |
-| `POST /api/v1/factory-reset` | admin; body `{"confirm":"RESET"}`; back to a new installation |
-| `GET /api/v1/history?range=10s\|30s\|1m\|5m\|10m\|30m\|1h\|6h\|24h\|7d` | `samples[] {t, temps{}, rpm{}}` |
+| `GET /api/v1/history?range=10s\|30s\|1m\|5m\|10m\|30m\|1h\|6h\|24h\|7d` | `samples[] {t, temps{}, rpm{}, fan_temps{}}` |
+| `GET /api/v1/sessions` (0.21) | `sessions[] {id, name, behaviour, machines, start, end, active, learn}` |
+| `GET /api/v1/sessions/{id}?cpu=&gpu=` (0.21) | `session` with `samples[]`, and `report {seconds, temps[], fans[], spots[], advice[], behaviour, proposals[]}` |
+| `GET /api/v1/games` (0.21) | `games[] {name, sessions, seconds}` |
+| `GET /api/v1/games/report?name=&cpu=&gpu=` (0.21) | the same report over all recordings of a name, plus `trials[]` per behaviour |
 
-Polling every 2-5 seconds is fine. To be told instead of asking, set the webhook address in **Config -> Notifications**.
+Polling every 2-5 seconds is fine. To be told instead of asking, set the webhook address in **Settings -> Notifications**.
 
 ## 4. Change (administrator token)
 
@@ -34,6 +37,14 @@ Polling every 2-5 seconds is fine. To be told instead of asking, set the webhook
 |---|---|
 | `POST /api/v1/mode` | `{"mode": "bios" \| "auto"}` |
 | `POST /api/v1/preset` | `{"name": "quiet" \| "balanced" \| "performance" \| "custom"}` |
+| `POST /api/v1/sessions` (0.21) | `{"name": "Game", "learn": true}`: start recording |
+| `POST /api/v1/sessions/stop` (0.21) | `{}` |
+| `DELETE /api/v1/sessions/{id}` (0.21) | |
+| `POST /api/v1/sessions/{id}/replay` (0.21) | `{"curve": {...}}`: what a curve would have asked for (read only tokens may call it) |
+| `POST /api/v1/loadtest` (0.20) | `{"curve": {...}, "fans": ["id"]}` or `{"stop": true}`; `GET` for progress |
+| `POST /api/v1/factory-reset` | `{"confirm": "RESET"}`: back to a new installation |
+
+In `summary` and the configuration, a fan's `kind` is `fan`, `cpu` (0.19) or `pump`.
 
 ## 5. Show PFC's own interface inside your panel
 

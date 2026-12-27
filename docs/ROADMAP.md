@@ -6,13 +6,16 @@
 - [ ] ARM64 and Windows 10 / Server guests: built, untested.
 - [ ] Apply DLLM integration (see INTEGRATION.md).
 - [ ] Optional IPMI backend for server boards.
-- [ ] Translations.
+- [ ] Translations (the interface is in English).
+- [ ] First automatic setup: stop no connector until the user says which one is the pump.
 
 ## Tuning under real load (games, virtual machines)
 In this order:
-- [x] Record a session and report it: peak temperatures and time spent high, reaction delay of the fans, hunting, which machines ran and how loaded they were.
+- [x] Record a session and report it: peak temperatures and time spent high, fan swings, which machines ran, GPU hotspot.
+- [ ] Report the reaction delay of the fans.
 - [x] Compare two sessions in one chart (before and after a change).
-- [ ] Targets instead of curves ("GPU under 75 C, CPU under 70 C, as quiet as possible"): propose changes from the recordings.
+- [x] Goals instead of curves (quieter, balanced, coolest): propose a curve from the recordings, learning by trying fan speeds.
+- [ ] Own temperature targets per goal.
 - [x] Replay a new curve over a recorded session to see when the fans would have sped up.
 - [x] Judge all the recordings of a game together and advise the behaviour that suits it.
 - [ ] Which fan helps which temperature: vary them one at a time during a load.

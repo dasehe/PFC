@@ -2,23 +2,43 @@
 
 *Precision cooling for everyone.*
 
-**PFC** is a lightweight, hardware-agnostic fan and thermal management system for **Linux servers**, at home on **Proxmox VE**, with optional multi-OS VM telemetry agents (**Windows** and **Linux**) and an embedded **FanControl-style Web UI**.
+**PFC** controls the fans and pumps of **Linux servers**, at home on **Proxmox VE**, from one static binary with an embedded web interface. Optional agents in virtual machines (**Windows** and **Linux**) add their temperatures, for example from a passthrough graphics card.
 
-The host runs autonomously at all times. When a VM is active and configured to report telemetry (such as passthrough GPU temperatures), Proxmox ingests those metrics over the internal bridge network with an automatic TTL watchdog. If the VM is powered off or disconnects, Proxmox seamlessly falls back to host-only sensors.
+The host runs on its own at all times. While a virtual machine reports, its temperatures count; when it stops or disconnects, PFC carries on with the host's sensors.
 
 ---
 
 ## What it does
 
-- **Two modes.** *BIOS*: the motherboard controls every fan and PFC writes nothing. *Automatic*: PFC drives the fans from every sensor it has, on the host and in virtual machines (for example a passthrough GPU).
-- **One behaviour to choose**: Quiet, Balanced, Performance, or Custom for your own curves.
-- **Sets itself up**: installs drivers, finds fans and AIO pumps, measures the real duty-to-RPM table of each one and creates the curves.
-- **Fails safe**: emergency cooling, BIOS modes restored on exit or crash, pumps never stopped.
-- **Guests**: a small agent for Windows and Linux reports temperatures and controls NVIDIA and AMD GPU fans.
-- **All-in-one setup**: runs on a new installation and from the web interface; installs what is missing, detects and measures every fan and pump and adapts the behaviours to the machine. Each behaviour can be calibrated again on its own.
-- **Operations**: history charts, ntfy and webhook notifications, HTTPS, users, API tokens, self update.
+### Sets itself up
+- A new installation installs the drivers it needs, finds every fan and pump, measures them and creates the curves.
+- **All-in-one setup** does it again on request. It first asks whether there is liquid cooling and what each connector cools (**Spin** runs one so you can find it).
+- Calibration measures how each fan really behaves: stop and start points, useful range, fixed steps, and how long slow controllers take to react.
+
+### Controls
+- **Two modes.** *BIOS*: the motherboard controls every fan and PFC writes nothing. *Automatic*: PFC drives them from host and virtual machine temperatures.
+- **Behaviours**: Quiet, Balanced and Performance, each with its own curves, and **Custom** for yours. **Calibrate** adapts one to the machine.
+- **Curves** follow the hottest or the average of the sensors you tick; the editor shows what the curve reads right now. **Auto-tune with CPU load** proposes its points.
+- **Find it** runs one fan at full speed for a few seconds to locate it in the case.
+
+### Learns from real use
+- **Sessions**: record a game or a program and get a report: peaks, time over your goal, what each fan did, and each card's hotspot, flagged when it looks like a cooling problem.
+- Say whether you want it **quieter, balanced or coolest** and apply a curve for that game in one click. Several recordings of the same game are judged together.
+- Optionally PFC **tries several fan speeds while you play**, to learn how your temperatures respond and predict the result.
+- Compare two recordings, or see **what another curve would have done** over one.
+
+### Stays safe
+- Emergency temperature: every fan at 100 %.
+- Pumps and CPU coolers are never stopped; a fan that stalls is restarted and then kept a little higher.
+- The motherboard gets the fans back on exit, stop or crash.
+
+### Operates
+- Temperature cards you choose, live fan charts and history from one minute to seven days.
+- ntfy and webhook alerts, HTTPS, users and read only viewers, API tokens, backup and restore, factory reset, self update (stable or preview).
 
 It needs no other fan software. Do not run CoolerControl, `fancontrol`, `fan2go` or `thinkfan` next to it.
+
+The interface is in English.
 
 ---
 
@@ -39,11 +59,13 @@ It needs no other fan software. Do not run CoolerControl, `fancontrol`, `fan2go`
   curl -fsSL https://github.com/dasehe/PFC/releases/latest/download/install-server.sh | bash -s -- --uninstall
   ```
 
-After installation, open `http://<PROXMOX_IP>:9876` and sign in with **`admin` / `admin`**. Change the default password from the user button in the top bar.
+After installation, open `http://<PROXMOX_IP>:9876` and sign in with **`admin` / `admin`**. Change the default password from the user button in the top bar; until then, drivers can only be installed by the installer, not from the web interface.
+
+The first setup starts by itself and takes a few minutes per fan. It cannot know which connector is a pump: if you have liquid cooling, run **Settings -> Fans and curves -> All-in-one setup** afterwards and mark it.
 
 ### Linking a VM Agent (`pfc-agent`)
 
-The easiest method is to sign into the Web UI, open **`Config → VM Management`**, pick the OS, optionally enter the VM name, and click **`Copy Installer`** — it automatically fills in the server URL and active token (or omits the token if disabled in `Security & Agent Token`).
+Open **Settings -> Virtual machines**, type the VM name as in Proxmox, pick the OS and press **Get install command**: it carries the server address and a token that only works for that machine.
 
 Manual commands:
 
@@ -75,10 +97,9 @@ All installers accept a local mirror of a release (`--base-url` / `-BaseUrl`) ho
 
 ---
 
-## Notifications, history and integration
+## Notifications and integration
 
-- **Config -> Notifications**: ntfy or webhook warnings for stopped fans or pumps, emergency cooling, missing sensors and silent VMs.
-- **History**: temperatures and fan speeds for the last hour up to seven days.
+- **Settings -> Notifications**: ntfy or webhook warnings for stopped fans or pumps, emergency cooling, missing sensors and silent VMs.
 - **Other panels**: [integration API](docs/INTEGRATION.md) with read only tokens and an embeddable view.
 - The token agents use only sends telemetry. Scripts need an API token.
 
@@ -92,7 +113,7 @@ All installers accept a local mirror of a release (`--base-url` / `-BaseUrl`) ho
 
 ## Building from Source
 
-Requires Go 1.22+.
+Requires Go 1.24+.
 
 ```bash
 go test -v ./...
@@ -107,18 +128,12 @@ CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o pfc-agent ./cmd/pfc-agent
 ```text
 pfc/
 ├── cmd/
-│   ├── pfc-server/        # Proxmox/Linux daemon + embedded Web UI
-│   └── pfc-agent/         # Multi-OS VM telemetry agent (Windows/Linux)
-├── internal/
-│   ├── api/               # REST API, RBAC, session auth, OTA endpoints
-│   ├── config/            # Atomic JSON config, password hashing, user roles
-│   ├── engine/            # Curves, hysteresis, ramp limiting, calibration, fail-safe
-│   ├── hwmon/             # Linux sysfs hwmon discovery & PWM control
-│   ├── telemetry/         # Guest sensor & GPU collectors (Windows/Linux)
-│   └── updater/           # Dev/Stable self-updater with rate-limit-free fallback
-├── web/                   # Embedded FanControl-style Web UI
-├── scripts/               # One-line installers (server, Linux agent, Windows agent)
-└── docs/                  # Architecture, compatibility, and roadmap
+│   ├── pfc-server/   # Host daemon with the embedded web interface
+│   └── pfc-agent/    # Guest agent (Windows, Linux)
+├── internal/         # See docs/ARCHITECTURE.md
+├── web/              # Web interface: plain HTML, CSS and JavaScript
+├── scripts/          # Installers (server, Linux agent, Windows agent)
+└── docs/             # Architecture, integration, compatibility, roadmap
 ```
 
 ---
