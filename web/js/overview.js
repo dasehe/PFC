@@ -94,7 +94,7 @@ function drawFanCharts() {
     const range = $('liveRanges').querySelector('.active').textContent;
     // In BIOS mode no curve is followed: show the processor's temperature.
     const temps = liveSamples.filter(s => s.t >= end - span).map(s => [s.t, s.fan_temps?.[key] ?? s.temps?.CPU]).filter(p => p[1] !== undefined);
-    const legend = temps.length ? html`<div class="legend muted"><span class="speed">● Speed</span><span class="temp">● Temperature it follows: <b>${Math.round(temps.at(-1)[1])} °C</b></span></div>` : '';
+    const legend = temps.length ? html`<div class="legend muted"><span class="speed">● Speed</span><span class="temp">● Temperature: <b>${Math.round(temps.at(-1)[1])} °C</b></span></div>` : '';
     drawChart(box, [{ name: fan.name, color: 'var(--accent)', points }, { name: 'Temperature', color: 'var(--hot)', points: temps, right: true, unit: ' °C' }], { extra: String(legend), x0: end - span, x1: end, height: 96, unit: ' RPM',
       label: t => new Date(t * 1000).toLocaleTimeString(), when: t => t === end ? 'now' : t === end - span ? `−${range}` : '' });
   });

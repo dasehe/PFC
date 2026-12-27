@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.17.9
+
+Stable release with everything since 0.15.2.
+
+- **PFC is now Precision Fan Control**, "precision cooling for everyone", free software under **AGPL-3.0-or-later**.
+- A new installation detects and measures every fan by itself. **All-in-one setup** in Settings does it again, after confirming.
+- **Calibrate** each behaviour to the machine; for Custom it only measures. Behaviours are explained and applied with **Save**.
+- Calibration waits for fans that react slowly. **If you calibrated before, calibrate again.**
+- Charts show their values: live speed and temperature of each fan (10 s to 5 min), history from 1 minute to 7 days.
+- Temperature cards on top, chosen by you. Easier custom curves. A "?" explains each option.
+- A newer version is highlighted in About. **Factory reset** in Settings.
+
 ## 0.17.8-dev
 
 - The motto is now "Precision cooling for everyone".
