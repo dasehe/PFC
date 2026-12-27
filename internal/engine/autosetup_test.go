@@ -47,7 +47,7 @@ func TestAllInOneMeasuresAgainAndAppliesTheBehaviour(t *testing.T) {
 		t.Fatalf("report: %+v", st.Results)
 	}
 	cfg := eng.Config()
-	if cfg.Preset != "quiet" || cfg.Fans[0].CurveID != config.SystemCurveID {
+	if cfg.Preset != "quiet" || cfg.Fans[0].CurveID != "quiet-system" {
 		t.Fatalf("preset %q curve %q", cfg.Preset, cfg.Fans[0].CurveID)
 	}
 	if err := eng.ApplyPreset("custom"); err != nil {
@@ -126,7 +126,7 @@ func TestFirstSetupAndTuningToTheMachine(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, c := range eng.Config().Curves {
-			if c.ID == config.SystemCurveID && c.Points[0].TempC != knee {
+			if c.ID == name+"-system" && c.Points[0].TempC != knee {
 				t.Fatalf("%s: curve %+v", name, c.Points)
 			}
 		}
@@ -153,5 +153,49 @@ func TestMeasuringOnlyKeepsHandSetLimits(t *testing.T) {
 	runWizard(t, eng, AutoSetupOptions{Calibrate: true, Recalibrate: true, ResetLimits: true, Preset: "quiet"})
 	if f := eng.Config().Fans[0]; f.MinPWM != 0 || f.MaxPWM != 100 {
 		t.Fatalf("limits kept: %+v", f)
+	}
+}
+
+func TestBehaviourCurvesStayApartFromCustomOnes(t *testing.T) {
+	r := newRig(t)
+	r.write("name", "coretemp")
+	eng := r.engine(config.FanConfig{MaxPWM: 100}, 40, "host")
+	eng.cfg.Fans[0].Driver, eng.cfg.Preset = "coretemp", "custom"
+	eng.cfg.Curves = append(eng.cfg.Curves, config.CurveConfig{ID: "auto-system", Name: "System (CPU + GPUs)", Points: []config.CurvePoint{{TempC: 40, PWM: 25}}})
+	if err := eng.ApplyPreset("quiet"); err != nil {
+		t.Fatal(err)
+	}
+	cfg := eng.Config()
+	names := map[string]string{}
+	for _, c := range cfg.Curves {
+		names[c.ID] = c.Name
+	}
+	for id, name := range map[string]string{"quiet-system": "Quiet · CPU + GPUs", "balanced-system": "Balanced · CPU + GPUs", "performance-pump": "Performance · Pump"} {
+		if names[id] != name {
+			t.Fatalf("curves %v", names)
+		}
+	}
+	if _, old := names["auto-system"]; old || cfg.Fans[0].CurveID != "quiet-system" {
+		t.Fatalf("old curve kept or not followed: %v %s", names, cfg.Fans[0].CurveID)
+	}
+	// Back to the hand made setup, then to Custom from a setup without one.
+	if err := eng.ApplyPreset("custom"); err != nil || eng.Config().Fans[0].CurveID != "c" {
+		t.Fatalf("custom setup lost: %v", err)
+	}
+	if err := eng.ApplyPreset("balanced"); err != nil {
+		t.Fatal(err)
+	}
+	eng.cfg.Custom = nil
+	if err := eng.ApplyPreset("custom"); err != nil {
+		t.Fatal(err)
+	}
+	cfg = eng.Config()
+	if cfg.Fans[0].CurveID != "mine-system" {
+		t.Fatalf("custom follows %s", cfg.Fans[0].CurveID)
+	}
+	for _, c := range cfg.Curves {
+		if c.ID == "mine-system" && (c.Profile != "" || c.Points[1].PWM != 35) {
+			t.Fatalf("not a copy of balanced: %+v", c)
+		}
 	}
 }

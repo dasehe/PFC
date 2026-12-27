@@ -128,10 +128,11 @@
         </div>
         <div class="card">
           <div class="row between">
-            <h2 data-help="A curve says how much power a fan gets at each temperature. Quiet, Balanced and Performance write their own; your changes become Custom.">Curves</h2>
+            <h2 data-help="A curve says how much power a fan gets at each temperature. Each behaviour has its own; the ones you make belong to Custom.">Curves</h2>
             <div class="row"><select id="curveSelect"></select><button data-act="newCurve">New</button><button data-act="deleteCurve" class="danger">Delete</button></div>
           </div>
-          <p class="muted">To make your own: press <b>New</b>, shape the line, tick the temperatures it reads and the fans that follow it, then <b>Save</b>. The behaviour changes to Custom.</p>
+          <p class="muted">Quiet, Balanced and Performance have their own curves, made by the setup. To make yours: press <b>New</b> (it copies the one on screen), shape the line, tick the temperatures it reads and the fans that follow it, then <b>Save</b>. The behaviour changes to Custom.</p>
+          <p class="warnText" id="curveLocked" hidden>This curve belongs to a behaviour and is read only. Press <b>New</b> to make your own from it.</p>
           <div class="curve-layout">
             <div>
               <svg id="curveSvg" viewBox="0 0 500 300" role="img" aria-label="Fan curve"></svg>

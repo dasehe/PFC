@@ -19,12 +19,13 @@ function fanCard(f, i) {
   const label = (text, help) => html`<label data-help="${help}">${text}</label>`;
   const field = (text, help, key, value = f[key] ?? 0) =>
     html`${label(text, help)}<input data-fan="${i}" data-key="${key}" type="number" min="0" max="100" value="${value}" />`;
-  return html`<div class="card">
+  return html`<div class="card" id="card-${i}">
     <div class="row between"><h2>${f.name}</h2><span class="tag">${f.kind === 'pump' ? 'AIO pump' : 'Fan'}${f.enabled ? '' : ' · off'}</span></div>
     <div class="row between"><span class="big" id="rpm-${i}">–</span><span id="pwm-${i}" class="muted"></span></div>
     <div class="bar"><i id="bar-${i}"></i></div>
     <div class="muted" id="src-${i}"></div>
     <div class="error" id="err-${i}"></div>
+    <div class="row admin"><button data-act="findFan" data-i="${i}" id="find-${i}" title="This fan runs at full speed for 15 seconds while the others stop (a pump stays at its minimum)">Find it: full speed 15 s</button></div>
     <div id="live-${i}" class="plot"></div>
     <div class="muted">${f.calibration || 'Not calibrated yet'}</div>
     <details class="admin" data-fan-details="${f.id}" ${openFans.has(f.id) ? 'open' : ''}>
@@ -32,10 +33,10 @@ function fanCard(f, i) {
       ${f.rpm_table?.length > 1 ? html`<div class="muted">Measured speed (RPM) at each power</div><div data-cal="${i}"></div>` : ''}
       <div class="pair">
         ${label('Name', 'Any name that helps you recognise it.')}<input data-fan="${i}" data-key="name" value="${f.name}" />
-        ${label('Type', 'A pump is never stopped or driven below 30 %.')}<select data-fan="${i}" data-key="kind">${option('fan', 'Fan', f.kind || 'fan')}${option('pump', 'AIO pump, never stops', f.kind)}</select>
+        ${label('Type', 'AIO pump: the liquid must always move. It is never stopped or driven below 30 % (35 % by default), calibration does not try to stop it, it has its own curve, and if it reads 0 RPM it goes to 100 % with an alarm. A fan may stop.')}<select data-fan="${i}" data-key="kind">${option('fan', 'Fan', f.kind || 'fan')}${option('pump', 'AIO pump, never stops', f.kind)}</select>
         ${label('Control', 'Follow a temperature curve, or hold one fixed speed.')}<select data-fan="${i}" data-key="mode">${option('curve', 'Follow a curve', f.mode || 'curve')}${option('manual', 'Fixed speed', f.mode)}</select>
         ${f.mode === 'manual' ? field('Speed %', 'The speed it always holds.', 'manual_pwm')
-          : html`${label('Curve', 'Which temperature curve this fan follows.')}<select data-fan="${i}" data-key="curve_id">${cfg.curves.map(c => option(c.id, c.name, f.curve_id))}</select>`}
+          : html`${label('Curve', 'Which temperature curve this fan follows.')}<select data-fan="${i}" data-key="curve_id">${cfg.curves.filter(c => !c.profile || c.id === f.curve_id).map(c => option(c.id, c.name, f.curve_id))}</select>`}
         ${field('Minimum %', 'Never goes below this, whatever the curve says.', 'min_pwm')}
         ${field('Maximum %', 'Never goes above this, for example to limit noise.', 'max_pwm')}
         ${field('Starts at %', 'Measured: the power it needs to start from standstill. It gets this push when it must start.', 'start_pwm')}
@@ -57,7 +58,7 @@ const behaviours = {
   quiet: 'Silence first, for everyday use. Fans stay at 20 % up to 50 °C, react calmly (15 s) and reach 100 % at 83 °C.',
   balanced: 'Noise and temperature in balance, recommended. 25 % up to 45 °C, reacts in 8 s, 100 % at 82 °C.',
   performance: 'Cooling first, for long heavy loads; louder. At least 40 %, reacts in 3 s, 100 % already at 75 °C.',
-  custom: 'Your own curves: each fan follows the one you choose. Use Edit curves to change them.',
+  custom: 'Your own curves, apart from the other three. They start as a copy of what was in use; Edit curves changes them.',
 };
 
 const title = name => (name ? name[0].toUpperCase() + name.slice(1) : '');
@@ -142,7 +143,7 @@ function renderGPUs(gpus) {
       : html`<div class="pair admin">
           <label>Fan control</label><select data-gpu="${i}" data-key="mode">${option('auto', 'Driver (automatic)', c.mode)}${option('fixed', 'Fixed speed', c.mode)}${option('curve', 'Follow a curve', c.mode)}</select>
           ${c.mode === 'fixed' ? html`<label>Speed %</label><input type="number" min="0" max="100" data-gpu="${i}" data-key="fixed_pwm" value="${c.fixed_pwm}" />` : ''}
-          ${c.mode === 'curve' ? html`<label>Curve</label><select data-gpu="${i}" data-key="curve_id">${cfg.curves.map(x => option(x.id, x.name, c.curve_id))}</select>` : ''}
+          ${c.mode === 'curve' ? html`<label>Curve</label><select data-gpu="${i}" data-key="curve_id">${cfg.curves.filter(x => !x.profile || x.id === c.curve_id).map(x => option(x.id, x.name, c.curve_id))}</select>` : ''}
         </div>`;
     return html`<div class="card"><div class="row between"><h2>${g.name}</h2><span class="tag">${g.vm}</span></div>
       <div class="row between"><span class="big" id="gtemp-${i}"></span><span class="muted" id="gfan-${i}"></span></div>${control}</div>`;
@@ -179,7 +180,11 @@ function updateLive() {
   const gpus = gpuList();
   renderTiles();
 
+  const finding = cfg.fans.findIndex(fan => status.identify && fan.driver === status.identify.driver && fan.device_path === status.identify.device_path && fan.pwm_channel === status.identify.pwm_channel);
   cfg.fans.forEach((fan, i) => {
+    $('card-' + i)?.classList.toggle('finding', finding === i);
+    $('card-' + i)?.classList.toggle('faded', finding >= 0 && finding !== i);
+    if ($('find-' + i)) $('find-' + i).textContent = finding === i ? 'Stop: this one is at full speed' : 'Find it: full speed 15 s';
     const f = status.fans.find(x => x.id === fan.id);
     if (!f || !$('rpm-' + i)) return;
     $('rpm-' + i).textContent = `${f.rpm} RPM`;
@@ -320,6 +325,16 @@ actions.calibrate = b => {
   if (confirm(`Calibrate ${fan.name}? ${what} It takes a few minutes.`)) {
     attempt(async () => { await api('/api/v1/fans/calibrate', { fan_id: fan.id }); await tick(); });
   }
+};
+// Spins one fan up so it can be found inside the case.
+actions.findFan = b => {
+  const fan = cfg.fans[+b.dataset.i], id = status.identify;
+  const stop = id && id.driver === fan.driver && id.device_path === fan.device_path && id.pwm_channel === fan.pwm_channel;
+  if (status.calibrate?.active) return toast('Wait for the calibration to finish', true);
+  attempt(async () => {
+    await api('/api/v1/fans/identify', stop ? { stop: true } : { driver: fan.driver, device_path: fan.device_path, pwm_channel: fan.pwm_channel, test_pwm: 100, duration_s: 15 });
+    await tick();
+  });
 };
 actions.stopCalibrate = () => attempt(() => api('/api/v1/fans/calibrate', { stop: true }));
 actions.removeFan = b => {

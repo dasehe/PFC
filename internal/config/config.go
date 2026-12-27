@@ -317,6 +317,9 @@ type CurveConfig struct {
 	// ResponseS smooths the temperature over this many seconds, so short
 	// spikes do not make the fans surge. The fail-safe always uses the raw value.
 	ResponseS float64 `json:"response_s,omitempty"`
+	// Profile names the behaviour a curve was made for by the setup; empty for
+	// the curves of the Custom behaviour.
+	Profile string `json:"profile,omitempty"`
 }
 
 // DefaultConfig returns a safe baseline configuration.

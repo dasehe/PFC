@@ -419,63 +419,29 @@ func LooksLikePump(label string, biosDuty int, known bool, fullRPM int) bool {
 	return known && biosDuty >= 98 && fullRPM >= 1800
 }
 
-// defaultCurves creates the quiet curves and assigns one to each new fan.
+// defaultCurves makes the curves of every behaviour and puts each new fan on
+// the current one's, or on Balanced.
 func (e *Engine) defaultCurves(added []string) (created int) {
 	snap, err := e.hw.Discover()
 	if err != nil {
 		return 0
 	}
-	cpu := ""
-	for _, t := range snap.Temps {
-		if (t.Driver == "k10temp" || t.Driver == "coretemp" || t.Driver == "zenpower") && (cpu == "" || t.Channel == 1) {
-			cpu = t.ID
-			if t.Channel == 1 {
-				break
-			}
-		}
-	}
-	if cpu == "" && len(snap.Temps) > 0 {
-		cpu = snap.Temps[0].ID
-	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	add := func(id, name string, sources []config.SensorRef, points ...config.CurvePoint) {
-		if len(sources) == 0 || hasCurveID(e.cfg.Curves, id) {
-			return
-		}
-		e.cfg.Curves = append(e.cfg.Curves, config.CurveConfig{ID: id, Name: name, CombineMode: "max", Sources: sources,
-			HysteresisC: 3, RampUpPctPerS: 10, RampDnPctPerS: 3, ResponseS: presets["balanced"].responseS, Points: points})
-		created++
+	before := len(e.cfg.Curves)
+	e.buildProfileCurves(snap)
+	created = len(e.cfg.Curves) - before
+	name := e.cfg.Preset
+	if _, ok := presets[name]; !ok {
+		name = "balanced"
 	}
-	var host []config.SensorRef
-	if cpu != "" {
-		host = []config.SensorRef{{Source: "host", SensorID: cpu}}
-	}
-	p := func(t float64, pwm int) config.CurvePoint { return config.CurvePoint{TempC: t, PWM: pwm} }
-	system := append(append([]config.SensorRef(nil), host...), config.SensorRef{Source: config.SourceGuestGPUs})
-	add(config.SystemCurveID, "System (CPU + GPUs)", system, p(45, 25), p(60, 35), p(72, 60), p(82, 100))
-	add("auto-pump", "Pump", host, p(60, 35), p(70, 50), p(80, 100))
 	for i := range e.cfg.Fans {
-		f := &e.cfg.Fans[i]
-		if !slices.Contains(added, f.ID) {
-			continue
+		if f := &e.cfg.Fans[i]; slices.Contains(added, f.ID) {
+			followBehaviour(e.cfg, f, name)
 		}
-		switch {
-		case f.Kind == calib.KindPump:
-			f.CurveID = "auto-pump"
-		case f.Driver == "nouveau" || f.Driver == "amdgpu":
-			for _, t := range snap.Temps {
-				if t.DevicePath == f.DevicePath {
-					id := "auto-gpu-" + f.Driver
-					add(id, "Quiet ("+f.Driver+" GPU)", []config.SensorRef{{Source: "host", SensorID: t.ID}}, p(45, 20), p(65, 35), p(75, 65), p(85, 100))
-					f.CurveID = id
-					break
-				}
-			}
-		}
-		if f.CurveID == "" {
-			f.CurveID = config.SystemCurveID
-		}
+	}
+	if e.cfg.Preset == "custom" {
+		detachProfileCurves(e.cfg)
 	}
 	// Unwired Super I/O inputs only add noise to the dashboard; they can be shown again.
 	for _, t := range snap.Temps {

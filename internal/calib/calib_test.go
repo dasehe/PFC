@@ -193,3 +193,24 @@ func TestSlowControllerIsGivenTimeToReact(t *testing.T) {
 	}
 	t.Logf("simulated calibration: %v", waited)
 }
+
+func TestOneWildReadingDoesNotRepeatTheWholeTable(t *testing.T) {
+	table := map[int]int{}
+	for d := 0; d <= 100; d += 5 {
+		table[d] = 300 + d*10
+	}
+	table[25] = 2400 // wrong: faster than everything above it
+	reads := map[int]int{}
+	duty := 0
+	r := &run{ctx: context.Background(), result: &Result{}, settle: time.Second, fan: Fan{
+		Set:   func(d int) error { duty = d; reads[d]++; return nil },
+		Read:  func() int { return 300 + duty*10 },
+		Sleep: func(context.Context, time.Duration) {},
+	}}
+	if err := r.recheck(table); err != nil {
+		t.Fatal(err)
+	}
+	if table[25] != 550 || reads[25] != 1 || len(reads) != 2 {
+		t.Fatalf("table[25]=%d, duties driven %v", table[25], reads)
+	}
+}

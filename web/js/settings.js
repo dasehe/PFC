@@ -165,13 +165,25 @@ const X = t => 34 + (t - 20) / 80 * 456, Y = p => 275 - p / 100 * 262;
 const T = x => Math.round(Math.min(100, Math.max(20, 20 + (x - 34) / 456 * 80)));
 const P = y => Math.round(Math.min(100, Math.max(0, (275 - y) / 262 * 100)));
 
+// Curves made for a behaviour are shown, not edited.
+function lockProfileCurve() {
+  const locked = Boolean(curve()?.profile);
+  $('curveForm').querySelectorAll('input, select').forEach(el => { el.disabled = locked; });
+  $('curvePoints').querySelectorAll('input, button').forEach(el => { el.disabled = locked; });
+  $('curveSvg').classList.toggle('locked', locked);
+  $('curveLocked').hidden = !locked;
+  document.querySelector('[data-act=deleteCurve]').disabled = locked;
+}
+
 function renderCooling() {
-  if (!curve()) curveId = cfg.curves[0]?.id || '';
-  $('curveSelect').innerHTML = cfg.curves.map(c => option(c.id, c.name, curveId)).join('');
+  if (!curve()) curveId = (cfg.fans.map(f => cfg.curves.find(c => c.id === f.curve_id)).find(Boolean) || cfg.curves[0])?.id || '';
+  const group = (label, list) => list.length ? html`<optgroup label="${label}">${list.map(c => option(c.id, c.name, curveId))}</optgroup>` : '';
+  $('curveSelect').innerHTML = [group('Custom (yours)', cfg.curves.filter(c => !c.profile)), group('Made by the setup (read only)', cfg.curves.filter(c => c.profile))].join('');
   $('critical').value = cfg.critical_temp_c;
   showDriverWarning();
   renderCurveChart();
   renderCurveForm();
+  lockProfileCurve();
   renderHeaders();
 }
 
@@ -236,7 +248,7 @@ $('curvePoints').addEventListener('change', e => {
   curve().points.sort((a, b) => a.temp_c - b.temp_c);
   curveChanged(false);
 });
-$('curveSelect').addEventListener('change', e => { curveId = e.target.value; renderCurveChart(); renderCurveForm(); });
+$('curveSelect').addEventListener('change', e => { curveId = e.target.value; renderCurveChart(); renderCurveForm(); lockProfileCurve(); });
 $('curveForm').addEventListener('change', e => {
   const c = curve(), { curve: key, source, sensor, follow } = e.target.dataset;
   if (follow !== undefined) {
@@ -259,7 +271,7 @@ const svgPoint = e => {
   return { x: (e.clientX - r.left) * 500 / r.width, y: (e.clientY - r.top) * 300 / r.height };
 };
 $('curveSvg').addEventListener('pointerdown', e => {
-  if (!curve() || cfg.mode === undefined) return;
+  if (!curve() || curve().profile) return;
   if (e.target.tagName === 'circle') {
     drag = +e.target.dataset.i;
     $('curveSvg').setPointerCapture(e.pointerId);
@@ -281,15 +293,13 @@ $('curveSvg').addEventListener('pointerup', () => {
   drag = -1;
 });
 $('curveSvg').addEventListener('dblclick', e => {
-  if (e.target.tagName === 'circle') actions.removePoint(e.target);
+  if (e.target.tagName === 'circle' && !curve().profile) actions.removePoint(e.target);
 });
 actions.removePoint = el => {
   if (curve().points.length <= 1) return toast('A curve needs at least one point', true);
   curve().points.splice(+el.dataset.i, 1);
   curveChanged(false);
 };
-// A new curve reads what the system curve reads: CPU and every VM GPU.
-const newCurveSources = () => (cfg.curves.find(c => c.id === 'auto-system')?.sources || [{ source: 'gpus', sensor_id: '' }]).map(s => ({ ...s }));
 
 actions.editCurves = () => {
   showTab('settings');
@@ -298,15 +308,19 @@ actions.editCurves = () => {
   $('curveSelect').closest('.card').scrollIntoView({ behavior: 'smooth' });
 };
 
+// A new curve is a copy of the one on screen, to be changed freely. The fans'
+// measured values stay with each fan, whichever curve it follows.
 actions.newCurve = () => {
   const name = prompt('Name of the new curve:');
   if (!name?.trim()) return;
+  const from = curve() || { combine_mode: 'max', sources: [{ source: 'gpus', sensor_id: '' }], points: [{ temp_c: 40, pwm: 25 }, { temp_c: 80, pwm: 100 }], hysteresis_c: 3, ramp_up_pct_per_s: 10, ramp_down_pct_per_s: 3, response_s: 8 };
   curveId = 'curve-' + Date.now().toString(36);
-  cfg.curves.push({ id: curveId, name: name.trim(), combine_mode: 'max', sources: newCurveSources(), points: [{ temp_c: 40, pwm: 25 }, { temp_c: 80, pwm: 100 }], hysteresis_c: 3, ramp_up_pct_per_s: 10, ramp_down_pct_per_s: 3, response_s: 8 });
+  cfg.curves.push({ ...structuredClone(from), id: curveId, name: name.trim(), profile: undefined });
   renderCooling();
   markDirty();
 };
 actions.deleteCurve = () => {
+  if (curve()?.profile) return toast('This curve belongs to a behaviour; the setup keeps it', true);
   if (cfg.fans.some(f => f.curve_id === curveId)) return toast('A fan uses this curve', true);
   if (!confirm(`Delete the curve ${curve()?.name}?`)) return;
   cfg.curves = cfg.curves.filter(c => c.id !== curveId);

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.18.0-dev
+
+New, and three fixes to 0.17.9:
+
+- A fan that was never calibrated is no longer driven below 35 %, where it could stand still without any warning.
+- One wrong tachometer reading no longer makes the calibration repeat the whole table.
+- Quiet, Balanced and Performance have their **own curves**, named after them and all made by the setup; they are read only. Custom has your curves: it starts from a copy of what was in use, and **New** copies the curve on screen.
+- Each fan card has **Find it**: that fan runs at full speed for 15 s while the others stop (a pump keeps its minimum, and on a warm machine none is stopped).
+- Saving from a page opened before a calibration finished no longer erases its results.
+
 ## 0.17.9
 
 Stable release with everything since 0.15.2.

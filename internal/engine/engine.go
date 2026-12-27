@@ -130,7 +130,9 @@ const (
 	failSafeHysteresisC = 3.0
 	hotSensorMarginC    = 15.0
 	calibrateMarginC    = 5.0
+	identifyMarginC     = 20.0 // closer to critical, identifying stops no fan
 	kickDuration        = 3 * time.Second
+	unmeasuredFloor     = 35 // lowest duty of a fan that was never calibrated
 	maxKickAttempts     = 3
 	stopMargin          = 2 // duty added above the measured stop and start points
 )
@@ -252,6 +254,7 @@ func (e *Engine) UpdateConfig(next *config.Config) error {
 	// Editing fans or curves by hand leaves the preset.
 	if behaviour(next) != behaviour(e.cfg) {
 		next.Preset, next.Custom = "custom", nil
+		detachProfileCurves(next)
 	} else {
 		next.Preset, next.Custom = e.cfg.Preset, e.cfg.Custom
 	}
@@ -259,6 +262,7 @@ func (e *Engine) UpdateConfig(next *config.Config) error {
 	next.Server = e.cfg.Server
 	next.Alerts = e.cfg.Alerts
 	next.FirstSetup, next.Knees = e.cfg.FirstSetup, e.cfg.Knees
+	keepMeasurements(next.Fans, e.cfg.Fans)
 	for i := range next.VMs {
 		for _, old := range e.cfg.VMs {
 			if old.Name == next.VMs[i].Name {
@@ -622,15 +626,24 @@ func (e *Engine) Step(now time.Time) {
 				if err := e.hw.SetPWMPercent(fan.Driver, fan.DevicePath, fan.PWMChannel, targetPWM); err != nil {
 					fs.LastError = err.Error()
 				}
-			} else {
-				targetPWM := fan.MinPWM
-				fs.TargetPWM = targetPWM
-				if err := e.hw.SetPWMPercent(fan.Driver, fan.DevicePath, fan.PWMChannel, hardwarePWM(fan, targetPWM)); err != nil {
+				statuses = append(statuses, fs)
+				continue
+			}
+			// The others go quiet so only one is heard, unless the machine
+			// is warm: then they keep following their curves.
+			if maxTemp < e.cfg.CriticalTempC-identifyMarginC {
+				target, raw := 0, 0
+				if fan.Kind == calib.KindPump { // never stopped
+					target = max(fan.MinPWM, calib.PumpDefaultMin)
+					raw = hardwarePWM(fan, target)
+				}
+				fs.TargetPWM = target
+				if err := e.hw.SetPWMPercent(fan.Driver, fan.DevicePath, fan.PWMChannel, raw); err != nil {
 					fs.LastError = err.Error()
 				}
+				statuses = append(statuses, fs)
+				continue
 			}
-			statuses = append(statuses, fs)
-			continue
 		}
 
 		targetPWM := fan.MinPWM
@@ -795,6 +808,11 @@ func hardwarePWM(fan config.FanConfig, logical int) int {
 	raw := logical
 	if fan.EffMinPWM > 0 || (fan.EffMaxPWM > 0 && fan.EffMaxPWM < 100) {
 		raw = scaleEffectivePWM(logical, fan.EffMinPWM, fan.EffMaxPWM)
+	}
+	// Where a fan stops is unknown until it is measured, and a stopped one
+	// that was never seen turning raises no alarm: stay safely above that.
+	if logical > 0 && len(fan.RPMTable) == 0 && fan.StartPWM == 0 && fan.StopPWM == 0 && raw < unmeasuredFloor {
+		raw = unmeasuredFloor
 	}
 	if logical > 0 && fan.StopPWM > 0 && raw < fan.StopPWM+stopMargin {
 		raw = min(100, fan.StopPWM+stopMargin)
@@ -1022,4 +1040,20 @@ func cleanTelemetry(sensors []VMSensor, gpus []telemetry.GPUInfo) ([]VMSensor, [
 		cp[i].Note = config.CleanName(cp[i].Note)
 	}
 	return out, cp
+}
+
+// keepMeasurements protects calibrations from a save made by a page that was
+// loaded before they finished. Changing the kind of a fan discards them.
+func keepMeasurements(next, old []config.FanConfig) {
+	for i := range next {
+		f := &next[i]
+		for _, o := range old {
+			if o.ID != f.ID || o.Kind != f.Kind || len(f.RPMTable) > 0 || len(o.RPMTable) == 0 {
+				continue
+			}
+			f.RPMTable, f.Calibration = o.RPMTable, o.Calibration
+			f.StartPWM, f.StopPWM, f.MinRPM, f.MaxRPM = o.StartPWM, o.StopPWM, o.MinRPM, o.MaxRPM
+			f.EffMinPWM, f.EffMaxPWM = o.EffMinPWM, o.EffMaxPWM
+		}
+	}
 }

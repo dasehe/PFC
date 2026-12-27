@@ -33,6 +33,7 @@ const (
 	settleFirst   = 15 * time.Second
 	latencyProbe  = 30 // seconds watched for the first reaction
 	measureReads  = 60
+	maxRechecks   = 4
 )
 
 // ErrNoTachometer means the header never reported a rotation.
@@ -193,38 +194,40 @@ func (r *run) learnLatency(top int) error {
 	return nil
 }
 
-// recheck measures again every point that is slower than one with less power:
-// a fan does not do that, so it was read before it had settled.
+// recheck measures again the points that contradict the rest (a fan does not
+// turn slower with more power). The worst one goes first and only a few are
+// tried: one wrong fast reading must not send the whole table back to be read.
 func (r *run) recheck(table map[int]int) error {
-	for pass := 0; pass < 2; pass++ {
-		var odd []int
-		points := make([]int, 0, len(table))
-		for d := range table {
-			points = append(points, d)
-		}
-		sort.Ints(points)
-		fastest := 0
-		for _, d := range points {
-			rpm := table[d]
-			if rpm < fastest-max(60, fastest*3/20) {
-				odd = append(odd, d)
+	slower := func(a, b int) bool { return a < b-max(60, b*3/20) }
+	for try := 0; try < maxRechecks; try++ {
+		worst, against := 0, 0
+		for d, rpm := range table {
+			n := 0
+			for e, other := range table {
+				if (e < d && slower(rpm, other)) || (e > d && slower(other, rpm)) {
+					n++
+				}
 			}
-			fastest = max(fastest, rpm)
+			if n > against || (n == against && n > 0 && d > worst) {
+				worst, against = d, n
+			}
 		}
-		if len(odd) == 0 {
+		if against == 0 {
 			return nil
 		}
-		for _, d := range odd {
-			// Come from full speed, so a slow reaction shows as a change.
-			if _, err := r.measure("recheck", 100); err != nil {
-				return err
-			}
-			rpm, err := r.measure("recheck", d)
-			if err != nil {
-				return err
-			}
-			table[d] = rpm
+		// Come from the other end, so a slow reaction shows as a change.
+		from := 100
+		if worst > 60 {
+			from = 30
 		}
+		if _, err := r.measure("recheck", from); err != nil {
+			return err
+		}
+		rpm, err := r.measure("recheck", worst)
+		if err != nil {
+			return err
+		}
+		table[worst] = rpm
 	}
 	return nil
 }

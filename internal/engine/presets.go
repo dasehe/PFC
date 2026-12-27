@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 
 	"github.com/dasehe/pfc/internal/config"
 )
@@ -81,23 +82,21 @@ func (e *Engine) ApplyPreset(name string) error {
 				f.Mode, f.CurveID, f.ManualPWM = a.Mode, a.CurveID, a.ManualPWM
 			}
 		}
+		detachProfileCurves(e.cfg)
 		e.cfg.Preset, e.cfg.Custom = "custom", nil
 		e.fanState = map[string]*fanRuntimeState{}
 		return config.Save(e.cfgPath, e.cfg)
 	}
-	p, ok := presets[name]
-	if !ok {
+	if _, ok := presets[name]; !ok {
 		return fmt.Errorf("%w: unknown behaviour %q", config.ErrInvalid, name)
 	}
-	e.mu.Lock()
-	var ids []string
-	for _, f := range e.cfg.Fans {
-		if f.Enabled {
-			ids = append(ids, f.ID)
-		}
+	snap, err := e.hw.Discover()
+	if err != nil {
+		return err
 	}
-	if len(ids) == 0 {
-		e.mu.Unlock()
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if !slices.ContainsFunc(e.cfg.Fans, func(f config.FanConfig) bool { return f.Enabled }) {
 		return fmt.Errorf("%w: no fans configured yet: run the detection first", config.ErrInvalid)
 	}
 	if e.cfg.Preset == "custom" {
@@ -106,35 +105,20 @@ func (e *Engine) ApplyPreset(name string) error {
 			e.cfg.Custom[f.ID] = config.FanAssignment{Mode: f.Mode, CurveID: f.CurveID, ManualPWM: f.ManualPWM}
 		}
 	}
+	e.buildProfileCurves(snap)
 	for i := range e.cfg.Fans {
 		if f := &e.cfg.Fans[i]; f.Enabled {
-			f.CurveID, f.Mode = "", "curve"
+			f.Mode = "curve"
+			followBehaviour(e.cfg, f, name)
 		}
 	}
-	e.mu.Unlock()
-	e.defaultCurves(ids) // creates what is missing and assigns by fan type
-
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	for i := range e.cfg.Curves {
-		c := &e.cfg.Curves[i]
-		var points []config.CurvePoint
-		switch c.ID {
-		case config.SystemCurveID:
-			points = p.system
-		case "auto-pump":
-			points = p.pump
-		case "auto-gpu-nouveau", "auto-gpu-amdgpu":
-			points = p.gpu
-		default:
-			continue
+	for i := range e.cfg.GPUControls {
+		g := &e.cfg.GPUControls[i]
+		if x := slices.IndexFunc(e.cfg.Curves, func(c config.CurveConfig) bool { return c.ID == g.CurveID }); x < 0 || e.cfg.Curves[x].Profile != "" || legacyCurve(g.CurveID) {
+			g.CurveID = name + "-system"
 		}
-		c.Points = append([]config.CurvePoint(nil), points...)
-		if knee, ok := e.cfg.Knees[name]; ok && c.ID == config.SystemCurveID {
-			c.Points[0].TempC = knee
-		}
-		c.ResponseS, c.HysteresisC, c.RampUpPctPerS, c.RampDnPctPerS = p.responseS, p.hysteresis, p.up, p.down
 	}
+	dropLegacyCurves(e.cfg)
 	e.cfg.Preset = name
 	e.fanState = map[string]*fanRuntimeState{}
 	return config.Save(e.cfgPath, e.cfg)

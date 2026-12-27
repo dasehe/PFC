@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/dasehe/pfc/internal/alerts"
+	"github.com/dasehe/pfc/internal/calib"
 	"github.com/dasehe/pfc/internal/config"
 	"github.com/dasehe/pfc/internal/hwmon"
 	"github.com/dasehe/pfc/internal/telemetry"
@@ -382,5 +383,59 @@ func TestGPUHotspotDoesNotTripTheFailSafeAtNormalTemperatures(t *testing.T) {
 		if got := emergencyTemp(id, label, 95); got != 80 {
 			t.Fatalf("%s counts as %v", label, got)
 		}
+	}
+}
+
+// An interrupted setup leaves fans unmeasured: the curve must not stop them.
+func TestUnmeasuredFanIsNotDrivenBelowTheSafeFloor(t *testing.T) {
+	fan := config.FanConfig{MaxPWM: 100}
+	for logical, want := range map[int]int{0: 0, 20: 35, 26: 35, 60: 60} {
+		if got := hardwarePWM(fan, logical); got != want {
+			t.Fatalf("%d%%: %d, want %d", logical, got, want)
+		}
+	}
+	fan.StartPWM, fan.StopPWM = 22, 18 // measured: the floor no longer applies
+	if got := hardwarePWM(fan, 25); got != 25 {
+		t.Fatalf("measured fan: %d", got)
+	}
+}
+
+func TestStaleSaveKeepsTheCalibration(t *testing.T) {
+	old := []config.FanConfig{{ID: "f", Kind: "fan", StopPWM: 18, Calibration: "ok", RPMTable: []calib.Point{{PWM: 100, RPM: 900}}}}
+	next := []config.FanConfig{{ID: "f", Kind: "fan"}}
+	keepMeasurements(next, old)
+	if next[0].StopPWM != 18 || len(next[0].RPMTable) != 1 {
+		t.Fatalf("lost: %+v", next[0])
+	}
+	next = []config.FanConfig{{ID: "f", Kind: "pump"}}
+	keepMeasurements(next, old)
+	if len(next[0].RPMTable) != 0 {
+		t.Fatal("kept across a change of kind")
+	}
+}
+
+func TestFindingAFanQuietsTheOthersOnlyWhileCool(t *testing.T) {
+	r := newRig(t)
+	r.write("pwm2", "128")
+	r.write("pwm2_enable", "5")
+	r.write("fan2_input", "900")
+	eng := r.engine(config.FanConfig{MaxPWM: 100}, 60, "host")
+	eng.cfg.Fans = append(eng.cfg.Fans, config.FanConfig{ID: "g", Driver: "nct6798", DevicePath: "hwmon0", PWMChannel: 2, MaxPWM: 100, Enabled: true, CurveID: "c"})
+	now := time.Now()
+	eng.Step(now)
+	normal := r.read("pwm2")
+	eng.StartIdentify("nct6798", "hwmon0", 1, 100, 15*time.Second, now)
+	if r.read("pwm1") != "255" || r.read("pwm2") != "0" {
+		t.Fatalf("cool: %s %s", r.read("pwm1"), r.read("pwm2"))
+	}
+	r.write("temp1_input", "70000")
+	eng.Step(now.Add(time.Second))
+	if r.read("pwm2") == "0" {
+		t.Fatal("stopped a fan on a warm machine")
+	}
+	r.write("temp1_input", "50000")
+	eng.Step(now.Add(20 * time.Second))
+	if r.read("pwm1") != normal || eng.Status().Identify != nil {
+		t.Fatalf("not restored: %s want %s", r.read("pwm1"), normal)
 	}
 }
