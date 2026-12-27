@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.21.1-dev
+
+Fixes from a code review:
+
+- Learning ignores pumps and hand set fans; recordings made under BIOS count as such; cards on the host are recorded; charts record a guest card's own temperature, not its hotspot.
+- A game's advice can suggest a quieter behaviour, and no longer asks for Performance when it was already tried. A new game curve is modelled on one that reads processor and cards, and is not created without fans to follow it.
+- Floors learned from stalls are kept across restarts. Renaming a fan renames it in recordings too. **What if** reads what the curve reads. Only the newest 100 recordings are kept.
+- Factory reset waits for a load test; expired sign-ins are forgotten; agent update targets live next to the configuration; `--purge` also removes `/var/lib/pfc`; NVML is also looked for in NVSMI.
+
 ## 0.21.0-dev
 
 - New **Sessions** tab: record a game or a program, get a report (peaks, time over your targets, fan power and swings), advice with the behaviour or a curve for it, and compare two recordings (`/api/v1/sessions`).

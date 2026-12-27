@@ -219,3 +219,33 @@ func TestAWideHotspotIsReportedForChecking(t *testing.T) {
 		}
 	}
 }
+
+func TestPumpsDoNotDiluteWhatWasTried(t *testing.T) {
+	x := Sample{Fans: map[string]Fan{"Rear": {Pct: 45}, "Pump": {Pct: 100, Fixed: true}}}
+	if p, ok := movedPower(x); !ok || p != 45 {
+		t.Fatalf("%v %v", p, ok)
+	}
+}
+
+func TestRenameAndPrune(t *testing.T) {
+	s := Open(filepath.Join(t.TempDir(), "s"))
+	t0 := time.Unix(1_700_000_000, 0)
+	for i := range maxKept + 3 {
+		at := t0.Add(time.Duration(i) * time.Minute)
+		if _, err := s.Start(at, "g", "quiet", false); err != nil {
+			t.Fatal(err)
+		}
+		s.Add(at, nil, map[string]Fan{"Old": {Pct: 30}}, nil)
+		if _, err := s.Stop(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := len(s.ids()); n > maxKept+1 {
+		t.Fatalf("%d files", n)
+	}
+	s.Rename(map[string]string{"Old": "New"})
+	x, err := s.Get(s.ids()[0])
+	if err != nil || x.Samples[0].Fans["New"].Pct != 30 || len(x.Samples[0].Fans) != 1 {
+		t.Fatalf("%v %+v", err, x.Samples)
+	}
+}

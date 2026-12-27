@@ -86,7 +86,7 @@ Manual commands:
 ### Removing
 
 ```bash
-curl -fsSL .../install-server.sh | bash -s -- --purge      # server, config and the drivers it installed
+curl -fsSL .../install-server.sh | bash -s -- --purge      # server, config, history, recordings and the drivers it installed
 curl -fsSL .../install-agent.sh  | bash -s -- --uninstall  # Linux guest
 ```
 ```powershell

@@ -490,3 +490,17 @@ func TestTachometerGlitchIsNotShown(t *testing.T) {
 		t.Fatalf("real reading lost: %d", got)
 	}
 }
+
+func TestALearnedFloorSurvivesARestart(t *testing.T) {
+	r := newRig(t)
+	eng := r.engine(config.FanConfig{MaxPWM: 100, MaxRPM: 1400, StartPWM: 23, StopPWM: 20}, 40, "host")
+	now := time.Now()
+	for _, rpm := range []int{900, 900, 0} {
+		now = now.Add(time.Second)
+		eng.spinGuard(eng.cfg.Fans[0], 25, &FanStatus{RPM: rpm}, now)
+	}
+	saved, err := config.Load(filepath.Join(r.base, "config.json"))
+	if err != nil || saved.Fans[0].LearnedFloor != 28 {
+		t.Fatalf("%v %+v", err, saved.Fans)
+	}
+}

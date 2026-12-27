@@ -157,9 +157,8 @@ type Engine struct {
 	autoSetup  *AutoSetupState
 	loadTest   *LoadTest
 	sessions   *sessions.Store
-	relief     bool // learning paused: the machine got hot
-	// floors holds, per fan, a minimum duty learned from stalls.
-	floors     map[string]int
+	relief     bool                  // learning paused: the machine got hot
+	floors     map[string]int        // minimum learned from stalls, also kept in the config
 	burn       func(context.Context) // nil: load the processor
 	lastSnap   *hwmon.Snapshot
 	lastStatus StatusSnapshot
@@ -863,10 +862,18 @@ func (e *Engine) spinGuard(fan config.FanConfig, raw int, fs *FanStatus, now tim
 		if e.floors == nil {
 			e.floors = map[string]int{}
 		}
-		e.floors[fan.ID] = min(maxStallFloor, max(e.floors[fan.ID], st.turningAt)+stallStep)
+		e.floors[fan.ID] = min(maxStallFloor, max(e.floors[fan.ID], fan.LearnedFloor, st.turningAt)+stallStep)
+		if e.cfg != nil {
+			for i := range e.cfg.Fans {
+				if e.cfg.Fans[i].ID == fan.ID { // kept across restarts
+					e.cfg.Fans[i].LearnedFloor = e.floors[fan.ID]
+					_ = config.Save(e.cfgPath, e.cfg)
+				}
+			}
+		}
 		st.turningAt = 0
 	}
-	raw = max(raw, e.floors[fan.ID])
+	raw = max(raw, fan.LearnedFloor, e.floors[fan.ID])
 	if fs.RPM > 0 && !now.Before(st.kickstartUntil) {
 		st.turningAt = raw
 	} else {
@@ -1097,7 +1104,7 @@ func keepMeasurements(next, old []config.FanConfig) {
 			}
 			f.RPMTable, f.Calibration = o.RPMTable, o.Calibration
 			f.StartPWM, f.StopPWM, f.MinRPM, f.MaxRPM = o.StartPWM, o.StopPWM, o.MinRPM, o.MaxRPM
-			f.EffMinPWM, f.EffMaxPWM = o.EffMinPWM, o.EffMaxPWM
+			f.EffMinPWM, f.EffMaxPWM, f.LearnedFloor = o.EffMinPWM, o.EffMaxPWM, o.LearnedFloor
 		}
 	}
 }

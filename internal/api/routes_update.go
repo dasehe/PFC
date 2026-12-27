@@ -108,7 +108,7 @@ func (s *Server) updateRoutes() {
 				}
 			}
 			if b, err := json.MarshalIndent(s.agentTargets, "", "  "); err == nil {
-				_ = os.WriteFile(agentTargetsFile, b, 0o600)
+				_ = os.WriteFile(s.agentTargetsFile(), b, 0o600)
 			}
 			s.agentMu.Unlock()
 		}

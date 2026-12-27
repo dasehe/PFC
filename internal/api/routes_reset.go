@@ -36,7 +36,7 @@ func (s *Server) resetRoutes() {
 		s.sessionMu.Unlock()
 		s.agentMu.Lock()
 		s.agentTargets = map[string]*updater.ReleaseInfo{}
-		_ = os.Remove(agentTargetsFile)
+		_ = os.Remove(s.agentTargetsFile())
 		s.agentMu.Unlock()
 		if s.onExit != nil && s.eng.Config().Server.TLS != tls {
 			defer func() {

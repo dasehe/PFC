@@ -317,7 +317,8 @@ func (e *Engine) declare(o AutoSetupOptions) {
 			f.Name = name
 		}
 		f.Kind, f.RPMTable, f.Calibration = kind, nil, ""
-		f.StartPWM, f.StopPWM, f.EffMinPWM, f.EffMaxPWM = 0, 0, 0, 100
+		f.StartPWM, f.StopPWM, f.EffMinPWM, f.EffMaxPWM, f.LearnedFloor = 0, 0, 0, 100, 0
+		delete(e.floors, f.ID)
 		f.MinPWM = 0
 		if calib.NeverStops(kind) {
 			f.MinPWM, f.ManualPWM = calib.PumpDefaultMin, max(f.ManualPWM, calib.PumpDefaultMin)

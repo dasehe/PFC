@@ -29,6 +29,8 @@ const (
 type Fan struct {
 	Pct int `json:"pct"`
 	RPM int `json:"rpm"`
+	// Fixed: a pump or a hand set fan, which learning never moves.
+	Fixed bool `json:"fixed,omitempty"`
 }
 
 // Sample is one moment of a session.
@@ -90,6 +92,7 @@ func (s *Store) Start(now time.Time, name, behaviour string, learn bool) (Sessio
 		return Session{}, err
 	}
 	s.saved = now
+	s.prune()
 	return s.summary(*s.active), nil
 }
 
@@ -282,4 +285,50 @@ func (s *Store) Learning(now time.Time) (int, bool) {
 		return 0, false
 	}
 	return learnPowers[int(t/learnStep)%len(learnPowers)], true
+}
+
+// Rename moves the fans of every recording to their new names (old to new).
+func (s *Store) Rename(names map[string]string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	move := func(x *Session) bool {
+		changed := false
+		for i := range x.Samples {
+			old := x.Samples[i].Fans
+			fans := make(map[string]Fan, len(old))
+			for k, v := range old {
+				if _, renamed := names[k]; !renamed {
+					fans[k] = v
+				}
+			}
+			for from, to := range names {
+				if v, ok := old[from]; ok {
+					fans[to], changed = v, true
+				}
+			}
+			x.Samples[i].Fans = fans
+		}
+		return changed
+	}
+	for _, id := range s.ids() {
+		if s.active != nil && s.active.ID == id {
+			continue
+		}
+		if x, err := s.read(id); err == nil && move(&x) {
+			_ = s.write(x)
+		}
+	}
+	if s.active != nil {
+		move(s.active)
+	}
+}
+
+// prune removes the oldest recordings beyond the number kept. Callers hold s.mu.
+func (s *Store) prune() {
+	ids := s.ids()
+	for i := maxKept; i < len(ids); i++ {
+		if p, err := s.path(ids[i]); err == nil {
+			_ = os.Remove(p)
+		}
+	}
 }

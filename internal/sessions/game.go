@@ -130,6 +130,12 @@ func Judge(recordings []Session, t Targets) GameReport {
 		}
 	}
 	all.End = seconds
+	// One behaviour in every recording: the general advice can speak of it.
+	if len(trials) == 1 {
+		for name := range trials {
+			all.Behaviour = name
+		}
+	}
 	out := GameReport{Report: Analyse(all, t), Trials: []Trial{}}
 	for i, f := range out.Fans {
 		out.Fans[i].Swings = 0
@@ -191,9 +197,12 @@ func choose(r *GameReport, recordings int, t Targets) {
 	default:
 		r.Behaviour = w.Behaviour
 		advice = append(advice, fmt.Sprintf("None kept within the targets. %s came closest (peak %.0f °C, %d %% of the time over).", titles[w.Behaviour], w.PeakC, w.AbovePct))
-		if w.Behaviour != "performance" {
+		switch {
+		case !slices.ContainsFunc(r.Trials, func(x Trial) bool { return x.Behaviour == "performance" }):
 			r.Behaviour = "performance"
 			advice = append(advice, "Try Performance for this one.")
+		case w.Behaviour != "performance":
+			advice = append(advice, "Performance was tried and did no better: check airflow, dust and thermal paste.")
 		}
 	}
 	if r.Behaviour == "" || r.Behaviour == "custom" && len(r.Trials) == 1 {

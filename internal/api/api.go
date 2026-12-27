@@ -15,6 +15,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -58,9 +59,8 @@ type Server struct {
 }
 
 const (
-	agentTargetsFile = "/etc/pfc/agent_targets.json"
-	sessionCookie    = "pfc_session"
-	sessionTTL       = 24 * time.Hour
+	sessionCookie = "pfc_session"
+	sessionTTL    = 24 * time.Hour
 )
 
 func NewServer(eng *engine.Engine, hw *hwmon.Manager, webFS fs.FS, version string, onExit func()) *Server {
@@ -74,7 +74,7 @@ func NewServer(eng *engine.Engine, hw *hwmon.Manager, webFS fs.FS, version strin
 		sessions:     map[string]sessionEntry{},
 		failures:     map[string]loginFailure{},
 	}
-	if b, err := os.ReadFile(agentTargetsFile); err == nil {
+	if b, err := os.ReadFile(s.agentTargetsFile()); err == nil {
 		_ = json.Unmarshal(b, &s.agentTargets)
 	}
 	s.routes(webFS)
@@ -130,10 +130,8 @@ func (s *Server) loginResult(ip string, ok bool) {
 		delete(s.failures, ip)
 		return
 	}
+	s.pruneLocked(time.Now())
 	f := s.failures[ip]
-	if !f.until.IsZero() && time.Now().After(f.until) {
-		f.count = 0
-	}
 	f.count++
 	f.until = time.Now().Add(loginLockout)
 	s.failures[ip] = f
@@ -163,6 +161,7 @@ func (s *Server) createSession(acct config.UserAccount) string {
 	_, _ = rand.Read(b)
 	sid := hex.EncodeToString(b)
 	s.sessionMu.Lock()
+	s.pruneLocked(time.Now())
 	s.sessions[sid] = sessionEntry{User: acct.Username, Role: acct.Role, Hash: acct.PasswordHash, ExpiresAt: time.Now().Add(sessionTTL)}
 	s.sessionMu.Unlock()
 	return sid
@@ -328,4 +327,24 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 
 func writeError(w http.ResponseWriter, code int, msg string) {
 	writeJSON(w, code, map[string]string{"error": msg})
+}
+
+// agentTargetsFile sits next to the configuration.
+func (s *Server) agentTargetsFile() string {
+	return filepath.Join(s.configDir(), "agent_targets.json")
+}
+
+// pruneLocked forgets expired sessions and old failed sign ins. Callers hold
+// s.sessionMu.
+func (s *Server) pruneLocked(now time.Time) {
+	for id, x := range s.sessions {
+		if now.After(x.ExpiresAt) {
+			delete(s.sessions, id)
+		}
+	}
+	for ip, f := range s.failures {
+		if now.After(f.until) {
+			delete(s.failures, ip)
+		}
+	}
 }

@@ -33,6 +33,20 @@ type Proposal struct {
 
 type reading struct{ power, temp float64 }
 
+// movedPower averages the fans cooling can actually steer.
+func movedPower(x Sample) (float64, bool) {
+	sum, n := 0, 0
+	for _, f := range x.Fans {
+		if !f.Fixed {
+			sum, n = sum+f.Pct, n+1
+		}
+	}
+	if n == 0 {
+		return 0, false
+	}
+	return float64(sum) / float64(n), true
+}
+
 // readings are one minute averages of fan power and hottest temperature,
 // leaving out the minute after the fans changed speed (still settling).
 func readings(s Session) []reading {
@@ -54,11 +68,11 @@ func readings(s Session) []reading {
 		if n == 0 {
 			from = x.T
 		}
-		sum := 0
-		for _, f := range x.Fans {
-			sum += f.Pct
+		p, moved := movedPower(x)
+		if !moved {
+			continue
 		}
-		temp, power, n = temp+t, power+float64(sum)/float64(len(x.Fans)), n+1
+		temp, power, n = temp+t, power+p, n+1
 		if x.T-from >= window-int64(step.Seconds()) {
 			flush()
 		}
@@ -122,8 +136,8 @@ func Propose(recordings []Session) []Proposal {
 			if t, ok := x.Temps[Hottest]; ok {
 				temps = append(temps, t)
 			}
-			for _, f := range x.Fans {
-				powers = append(powers, float64(f.Pct))
+			if p, ok := movedPower(x); ok {
+				powers = append(powers, p)
 			}
 		}
 	}

@@ -7,6 +7,7 @@ package telemetry
 
 import (
 	"fmt"
+	"os"
 	"sync"
 	"syscall"
 	"unsafe"
@@ -27,6 +28,9 @@ var (
 
 func nvmlReady() error {
 	nvmlOnce.Do(func() {
+		if nvmlDLL.Load() != nil { // some drivers only leave it in NVSMI
+			nvmlDLL.Name = os.Getenv("ProgramFiles") + `\NVIDIA Corporation\NVSMI\nvml.dll`
+		}
 		for _, p := range []*syscall.LazyProc{nvmlInit, nvmlHandle, nvmlNumFans, nvmlSetFan, nvmlDefaultFan, nvmlCount} {
 			if err := p.Find(); err != nil {
 				nvmlErr = err

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/dasehe/pfc/internal/alerts"
+	"github.com/dasehe/pfc/internal/calib"
 	"github.com/dasehe/pfc/internal/config"
 	"github.com/dasehe/pfc/internal/history"
 	"github.com/dasehe/pfc/internal/sessions"
@@ -109,8 +110,18 @@ func (e *Engine) observe(now time.Time, fans []FanStatus, failSafe bool, maxTemp
 			}
 		}
 		for name, vm := range vms {
+			key := "GPU " + name
+			for _, g := range vm.GPUs {
+				if g.TempEdgeC > temps[key] {
+					temps[key] = g.TempEdgeC
+				}
+			}
+			if temps[key] > 0 {
+				continue
+			}
+			// Agents that list no cards: any graphics sensor but the hot ones.
 			for _, s := range vm.Sensors {
-				if key := "GPU " + name; strings.HasPrefix(s.ID, "gpu") && s.TempC > temps[key] {
+				if strings.Contains(s.ID, "gpu") && !strings.Contains(s.ID, "hotspot") && !strings.Contains(s.ID, "mem") && s.TempC > temps[key] {
 					temps[key] = s.TempC
 				}
 			}
@@ -163,6 +174,9 @@ func (e *Engine) renameInHistoryLocked(next []config.FanConfig) {
 	}
 	if len(renamed) > 0 {
 		e.history.Rename(renamed)
+		if e.sessions != nil {
+			e.sessions.Rename(renamed)
+		}
 	}
 }
 
@@ -190,6 +204,11 @@ func (e *Engine) recordLocked(now time.Time, fans []FanStatus, vms map[string]VM
 			case "k10temp", "coretemp", "zenpower":
 				hottest("CPU", t.TempC)
 				hottest(sessions.Hottest, t.TempC)
+			case "nouveau", "amdgpu":
+				if l := strings.ToLower(t.Label); !strings.Contains(l, "junction") && !strings.Contains(l, "mem") {
+					hottest("GPU host", t.TempC)
+					hottest(sessions.Hottest, t.TempC)
+				}
 			}
 		}
 	}
@@ -209,7 +228,13 @@ func (e *Engine) recordLocked(now time.Time, fans []FanStatus, vms map[string]VM
 	}
 	keys := historyKeys(e.cfg.Fans)
 	for _, f := range fans {
-		readings[keys[f.ID]] = sessions.Fan{Pct: f.TargetPWM, RPM: f.RPM}
+		fixed := false
+		for _, c := range e.cfg.Fans {
+			if c.ID == f.ID {
+				fixed = c.Kind == calib.KindPump || c.Mode == "manual"
+			}
+		}
+		readings[keys[f.ID]] = sessions.Fan{Pct: f.TargetPWM, RPM: f.RPM, Fixed: fixed}
 	}
 	e.sessions.Add(now, temps, readings, machines, spots)
 }

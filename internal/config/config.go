@@ -290,9 +290,11 @@ type FanConfig struct {
 	ManualPWM  int    `json:"manual_pwm"`
 	Enabled    bool   `json:"enabled"`
 
-	Kind        string        `json:"kind,omitempty"`        // "fan" (default), "cpu" or "pump"
-	RPMTable    []calib.Point `json:"rpm_table,omitempty"`   // measured duty -> speed
-	Calibration string        `json:"calibration,omitempty"` // one line result of the last run
+	Kind string `json:"kind,omitempty"` // "fan" (default), "cpu" or "pump"
+	// LearnedFloor is a minimum duty learned from stalls while driven.
+	LearnedFloor int           `json:"learned_floor,omitempty"`
+	RPMTable     []calib.Point `json:"rpm_table,omitempty"`   // measured duty -> speed
+	Calibration  string        `json:"calibration,omitempty"` // one line result of the last run
 }
 
 type SensorRef struct {

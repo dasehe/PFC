@@ -54,7 +54,12 @@ func (s *Server) sessionRoutes() {
 			return
 		}
 		if st := store(w); st != nil {
-			x, err := st.Start(time.Now(), body.Name, s.eng.Config().Preset, body.Learn && s.eng.Config().Mode != config.ModeBIOS)
+			cfg := s.eng.Config()
+			behaviour, learn := cfg.Preset, body.Learn
+			if cfg.Mode == config.ModeBIOS { // the motherboard decides
+				behaviour, learn = "", false
+			}
+			x, err := st.Start(time.Now(), body.Name, behaviour, learn)
 			if err != nil {
 				fail(w, err)
 				return

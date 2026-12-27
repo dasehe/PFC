@@ -49,7 +49,7 @@ if [[ "$UNINSTALL" == "true" ]]; then
   [[ -x "$BIN_PATH" ]] && "$BIN_PATH" -restore 2>/dev/null || true
   if [[ "$PURGE" == "true" ]]; then
     [[ -x "$BIN_PATH" ]] && "$BIN_PATH" -unprovision 2>/dev/null || true
-    rm -rf /etc/pfc /run/pfc
+    rm -rf /etc/pfc /run/pfc /var/lib/pfc
   fi
   rm -f "$SVC_PATH" "$BIN_PATH" "${BIN_PATH}.bak" /usr/local/bin/pfc-server-run
   if [[ $INIT == systemd ]]; then systemctl daemon-reload; fi

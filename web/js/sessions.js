@@ -121,14 +121,23 @@ function drawSessions(main, other, replay) {
   }
 }
 
+// The curve a new one is modelled on: one that reads processor and cards, not
+// a pump's or a single card's.
+function systemCurve(fans) {
+  return cfg.curves.find(c => c.id === `${status.preset}-system`)
+    || fans.map(f => cfg.curves.find(c => c.id === f.curve_id)).find(c => c?.sources.some(s => s.source === 'gpus'))
+    || cfg.curves.find(c => c.sources.some(s => s.source === 'gpus')) || cfg.curves[0];
+}
+
 // One click: a Custom curve named after the game, followed by every fan but
 // the pumps, saved and in use.
 function useProposal(name, list) {
   const p = list.find(x => x.goal === goal);
   if (dirty) return toast('Save or discard your changes first', true);
-  const base = cfg.curves.find(c => c.id === cfg.fans[0]?.curve_id) || cfg.curves[0];
-  if (!p || !base) return toast('Run the All-in-one setup first', true);
   const fans = cfg.fans.filter(f => f.kind !== 'pump' && f.mode !== 'manual' && !['nouveau', 'amdgpu'].includes(f.driver));
+  if (!fans.length) return toast('There is no fan this curve could drive', true);
+  const base = systemCurve(fans);
+  if (!p || !base) return toast('Run the All-in-one setup first', true);
   if (!confirm(`Use a curve called "${name}" on ${fans.map(f => f.name).join(', ')}? The behaviour changes to Custom.`)) return;
   const next = structuredClone(cfg);
   let mine = next.curves.find(c => !c.profile && c.name === name);
@@ -154,7 +163,6 @@ $('goalSwitch').addEventListener('click', e => {
 for (const el of ['compareWith', 'replayCurve']) {
   $(el).addEventListener('change', () => attempt(async () => {
     if (shownSession) await showSession(shownSession);
-    if (shownGame) await showGame(shownGame);
   }));
 }
 setInterval(() => { if ($('tab-sessions').classList.contains('active') && !document.hidden) loadSessions().catch(() => {}); }, 3000);

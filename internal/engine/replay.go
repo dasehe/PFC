@@ -4,6 +4,8 @@
 package engine
 
 import (
+	"strings"
+
 	"github.com/dasehe/pfc/internal/config"
 	"github.com/dasehe/pfc/internal/sessions"
 )
@@ -15,7 +17,7 @@ func Replay(curve config.CurveConfig, samples []sessions.Sample) []int {
 	st := &fanRuntimeState{}
 	var last int64
 	for _, s := range samples {
-		t, ok := s.Temps[sessions.Hottest]
+		t, ok := replayTemp(curve, s.Temps)
 		if !ok {
 			out = append(out, 0)
 			continue
@@ -28,4 +30,39 @@ func Replay(curve config.CurveConfig, samples []sessions.Sample) []int {
 		out = append(out, evalCurveWithSmoothing(curve, st.smooth(t, curve.ResponseS, dt), st, dt))
 	}
 	return out
+}
+
+// replayTemp is what a curve would have read from a recording, which keeps the
+// processor, each card and the hottest of them.
+func replayTemp(curve config.CurveConfig, temps map[string]float64) (float64, bool) {
+	cpu, cards := false, false
+	for _, src := range curve.Sources {
+		switch {
+		case src.Source == "host" && (strings.HasPrefix(src.SensorID, "k10temp") || strings.HasPrefix(src.SensorID, "coretemp") || strings.HasPrefix(src.SensorID, "zenpower")):
+			cpu = true
+		case src.Source == config.SourceGuestGPUs || strings.HasPrefix(src.Source, "vm:"):
+			cards = true
+		}
+	}
+	var values []float64
+	if v, ok := temps["CPU"]; ok && cpu {
+		values = append(values, v)
+	}
+	for name, v := range temps {
+		if cards && strings.HasPrefix(name, "GPU ") {
+			values = append(values, v)
+		}
+	}
+	if len(values) == 0 {
+		v, ok := temps[sessions.Hottest]
+		return v, ok
+	}
+	sum, top := 0.0, values[0]
+	for _, v := range values {
+		sum, top = sum+v, max(top, v)
+	}
+	if curve.CombineMode == "avg" {
+		return sum / float64(len(values)), true
+	}
+	return top, true
 }

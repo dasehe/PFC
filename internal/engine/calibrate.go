@@ -132,7 +132,7 @@ func (e *Engine) runCalibrate(ctx context.Context, cancel context.CancelCauseFun
 			continue
 		}
 		f.StopPWM, f.StartPWM, f.MinRPM, f.MaxRPM = res.StopPWM, res.StartPWM, res.MinRPM, res.MaxRPM
-		f.EffMinPWM, f.EffMaxPWM = effMin, effMax
+		f.EffMinPWM, f.EffMaxPWM, f.LearnedFloor = effMin, effMax, 0
 		f.RPMTable, f.Calibration = res.Table, res.Summary()
 		if calib.NeverStops(res.Kind) {
 			f.EffMinPWM, f.EffMaxPWM = 0, 100
