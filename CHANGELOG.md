@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.21.4-dev
+
+- A device that disappears (a card passed to a virtual machine, a driver that stopped) says so, and a long message no longer widens the page on a phone.
+
 ## 0.21.3-dev
 
 - A reading taken while a fan was still coasting below its stop point no longer stays in its measured curve.

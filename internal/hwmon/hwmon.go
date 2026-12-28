@@ -195,7 +195,7 @@ func (m *Manager) findHwmonDir(driver, devPath string) (string, error) {
 			return dir, nil
 		}
 	}
-	return "", fmt.Errorf("hwmon device not found: driver=%s path=%s", driver, devPath)
+	return "", fmt.Errorf("the %s device is not there: passed to a virtual machine, or its driver stopped (%s)", driver, devPath)
 }
 
 func buildFanChannel(dir, driver, devPath string, pwmCh, fanCh int, hasFan bool) FanChannel {

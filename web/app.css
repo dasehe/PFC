@@ -64,7 +64,7 @@ main { max-width: 1180px; margin: 0 auto; padding: 4px 20px 90px; }
 .list > div { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 0; border-bottom: 1px solid var(--line); }
 .list > div:last-child { border-bottom: 0; }
 .muted { color: var(--muted); font-size: 13px; }
-.error { color: var(--bad); font-size: 13px; }
+.error { color: var(--bad); font-size: 13px; overflow-wrap: anywhere; }
 .break { word-break: break-all; }
 .big { font-size: 24px; font-weight: 650; }
 .bar { height: 6px; background: var(--field); border-radius: 4px; overflow: hidden; margin: 8px 0; }
