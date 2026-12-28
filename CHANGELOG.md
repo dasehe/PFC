@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.23.1-dev
+
+- Proposals predict temperatures only from recordings where PFC tried fan speeds: with fans following a curve, heat drives the speed, not the other way round.
+
 ## 0.23.0-dev
 
 - Agents report how busy the processor and the graphics card are and the card's power; the host measures its own processor. Shown on the card, in History and in session reports, and used to tell which minutes of a recording were under load.

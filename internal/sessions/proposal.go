@@ -125,6 +125,11 @@ type cooling struct {
 func learn(recordings []Session, busyLevel float64) cooling {
 	var busy []reading
 	for _, s := range recordings {
+		// Only speeds PFC chose itself: a curve speeds the fans up because it
+		// got hot, which would read as more air making it hotter.
+		if !s.Learn {
+			continue
+		}
 		for _, r := range readings(s) {
 			// Idle minutes say little about the fans under load. The level
 			// is taken from the busy end: a recording may start mid game.
@@ -211,7 +216,7 @@ func Propose(recordings []Session) []Proposal {
 			}
 			lean := (busy - p.TargetC) * 2.5
 			power = min(100, max(30, used+lean))
-			p.Note = "The fans did not vary enough to predict temperatures. Record with \"try fan speeds\" ticked for a measured answer."
+			p.Note = "Temperatures cannot be predicted from this: the fans only followed their curve. Record with \"try fan speeds\" ticked for a measured answer."
 			if busy < 55 {
 				p.Note = "The machine was hardly loaded in this recording, so this is only a starting point. Record while you play."
 			}

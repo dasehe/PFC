@@ -123,7 +123,7 @@ func TestAGameIsJudgedOnAllItsRecordings(t *testing.T) {
 
 // A machine under a steady load where every 10 % of fan takes 3 degrees off.
 func TestLearnsFromTheSpeedsTriedAndAimsAtTheGoal(t *testing.T) {
-	x := Session{Name: "Game"}
+	x := Session{Name: "Game", Learn: true}
 	at := int64(1_700_000_000)
 	add := func(seconds int, temp float64, pct int) {
 		for range seconds / 2 {
@@ -151,7 +151,7 @@ func TestLearnsFromTheSpeedsTriedAndAimsAtTheGoal(t *testing.T) {
 		}
 	}
 	// Without variation nothing is predicted.
-	y := Session{Samples: x.Samples[:200]}
+	y := Session{Learn: true, Samples: x.Samples[:200]}
 	if p := Propose([]Session{y}); len(p) != 3 || p[0].PredictedC != 0 || p[0].PowerPct > p[2].PowerPct {
 		t.Fatalf("%+v", p)
 	}
@@ -176,7 +176,7 @@ func TestLearningStepsStartAfterAWarmUp(t *testing.T) {
 // Recorded from the middle of a game: there is no idle part, and more air
 // hardly helps.
 func TestLearnsWhenTheRecordingStartsUnderLoad(t *testing.T) {
-	x := Session{Name: "Game"}
+	x := Session{Name: "Game", Learn: true}
 	at := int64(1_700_000_000)
 	for _, step := range [][2]float64{{40, 62}, {45, 62}, {80, 59.6}, {60, 60.8}, {95, 58.7}} {
 		for range 90 {
@@ -307,5 +307,27 @@ func TestLoadIsReportedAndBehaviourChangesAreSplit(t *testing.T) {
 	}
 	if len(got) != 3 || got["balanced"] < 190 || got["quiet"] < 150 || got[""] < 30 {
 		t.Fatalf("%+v", g.Trials)
+	}
+}
+
+// Seen in a real game: the curve drove the fans up as it got hotter, and that
+// was read as fans that cool nothing.
+func TestAFollowedCurveTeachesNothing(t *testing.T) {
+	x := Session{Name: "Game"}
+	at := int64(1_700_000_000)
+	for i := range 40 {
+		temp, pct := 68.0, 45
+		if i%8 >= 4 {
+			temp, pct = 76, 75
+		}
+		for range 30 {
+			x.Samples = append(x.Samples, Sample{T: at, Temps: map[string]float64{Hottest: temp}, Fans: map[string]Fan{"Rear": {Pct: pct}}})
+			at += 2
+		}
+	}
+	for _, p := range Propose([]Session{x}) {
+		if p.PredictedC != 0 || !strings.Contains(p.Note, "followed their curve") {
+			t.Fatalf("%+v", p)
+		}
 	}
 }
