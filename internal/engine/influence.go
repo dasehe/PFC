@@ -15,7 +15,7 @@ import (
 	"github.com/dasehe/pfc/internal/config"
 )
 
-// Which fan helps which temperature: under a steady load each fan in turn goes
+// Thermal Impact Analysis which temperature: under a steady load each fan in turn goes
 // to full power while the rest hold a middle one. Comparing with the readings
 // just before and after cancels the slow drift of a warming machine.
 
@@ -240,4 +240,12 @@ func (e *Engine) runInfluence(ctx context.Context, fans []config.FanConfig, load
 		slices.Sort(effects[i].Helps)
 	}
 	x.Effects, x.Noise = effects, noise
+	if x.Error == "" { // remembered for the profiles of games
+		helps := map[string][]string{}
+		for _, fx := range effects {
+			helps[fx.ID] = append([]string{}, fx.Helps...)
+		}
+		e.cfg.Helps = helps
+		_ = config.Save(e.cfgPath, e.cfg)
+	}
 }

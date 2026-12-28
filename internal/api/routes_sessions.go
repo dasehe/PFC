@@ -123,6 +123,83 @@ func (s *Server) sessionRoutes() {
 		}
 	})))
 
+	// A cooling profile proposed for a game, from one recording or all of them.
+	s.mux.Handle("GET /api/v1/profiles/plan", s.auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		st := store(w)
+		if st == nil {
+			return
+		}
+		var recordings []sessions.Session
+		name := r.URL.Query().Get("game")
+		if id := r.URL.Query().Get("session"); id != "" {
+			x, err := st.Get(id)
+			if err != nil {
+				fail(w, err)
+				return
+			}
+			recordings, name = []sessions.Session{x}, x.Name
+		} else {
+			recordings = st.Recordings(name)
+		}
+		if len(recordings) == 0 {
+			fail(w, sessions.ErrNotFound)
+			return
+		}
+		plan, err := s.eng.PlanProfile(name, r.URL.Query().Get("goal"), recordings)
+		if err != nil {
+			writeError(w, errStatus(err), err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, plan)
+	})))
+
+	s.mux.Handle("POST /api/v1/profiles", s.requireAdmin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Name   string                          `json:"name"`
+			Fans   map[string]config.FanAssignment `json:"fans"`
+			Curves []config.CurveConfig            `json:"curves"`
+			Apply  bool                            `json:"apply"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		p, err := s.eng.SaveProfile(body.Name, body.Fans, body.Curves)
+		if err == nil && (body.Apply || body.Fans == nil) {
+			err = s.eng.ApplyProfile(p.ID)
+		}
+		if err != nil {
+			writeError(w, errStatus(err), err.Error())
+			return
+		}
+		s.eng.Step(time.Now())
+		writeJSON(w, http.StatusOK, p)
+	})))
+
+	// "mine" goes back to the Custom setup made by hand.
+	s.mux.Handle("POST /api/v1/profiles/{id}/apply", s.requireAdmin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var err error
+		if id := r.PathValue("id"); id == "mine" {
+			err = s.eng.LeaveProfile()
+		} else {
+			err = s.eng.ApplyProfile(id)
+		}
+		if err != nil {
+			writeError(w, errStatus(err), err.Error())
+			return
+		}
+		s.eng.Step(time.Now())
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	})))
+
+	s.mux.Handle("DELETE /api/v1/profiles/{id}", s.requireAdmin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := s.eng.DeleteProfile(r.PathValue("id")); err != nil {
+			writeError(w, errStatus(err), err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	})))
+
 	s.mux.Handle("GET /api/v1/games", s.auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if st := store(w); st != nil {
 			writeJSON(w, http.StatusOK, map[string]any{"games": st.Games()})

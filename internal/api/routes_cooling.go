@@ -206,6 +206,10 @@ func (s *Server) coolingRoutes() {
 		writeJSON(w, http.StatusOK, s.eng.InfluenceStatus())
 	})))
 
+	s.mux.Handle("GET /api/v1/airflow", s.auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]any{"options": s.eng.AirflowOptions()})
+	})))
+
 	s.mux.Handle("POST /api/v1/fans/identify", s.requireAdmin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Driver     string `json:"driver"`

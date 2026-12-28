@@ -70,6 +70,14 @@ func Sanitize(c *Config) {
 
 // Validate rejects values that would make cooling unsafe or meaningless.
 func Validate(c *Config) error {
+	switch c.AirflowGoal {
+	case "", "dust", "balanced", "cooling":
+	default:
+		return fmt.Errorf("%w: unknown airflow goal %q", ErrInvalid, c.AirflowGoal)
+	}
+	if c.IntakeLimit < 0 || c.IntakeLimit > 100 {
+		return fmt.Errorf("%w: intake limit must be 0..100", ErrInvalid)
+	}
 	bad := func(format string, args ...any) error {
 		return fmt.Errorf("%w: %s", ErrInvalid, fmt.Sprintf(format, args...))
 	}
@@ -86,6 +94,17 @@ func Validate(c *Config) error {
 		}
 		if f.Kind != "" && f.Kind != "fan" && f.Kind != "pump" && f.Kind != "cpu" {
 			return bad("fan %q: unknown kind %q", f.ID, f.Kind)
+		}
+		switch f.Position {
+		case "", "front", "bottom", "side", "top", "rear":
+		default:
+			return bad("fan %q: unknown position %q", f.ID, f.Position)
+		}
+		if f.Airflow != "" && f.Airflow != "intake" && f.Airflow != "exhaust" {
+			return bad("fan %q: airflow must be intake or exhaust", f.ID)
+		}
+		if f.FanCount < 0 || f.FanCount > 12 {
+			return bad("fan %q: between 1 and 12 fans per connector", f.ID)
 		}
 		if f.MaxPWM > 0 && f.MinPWM > f.MaxPWM {
 			return bad("fan %q: min_pwm is above max_pwm", f.ID)

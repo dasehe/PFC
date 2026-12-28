@@ -334,9 +334,42 @@ async function pollInfluence() {
   const names = [...new Set((x.effects || []).flatMap(e => Object.keys(e.change)))].sort();
   const useless = (x.effects || []).filter(e => !e.helps).map(e => e.name);
   $('influence').innerHTML = html`${x.error ? html`<p class="warnText">${x.error}</p>` : ''}
-    ${x.effects ? html`<table class="plain"><thead><tr><td>Fan at full power</td>${names.map(n => html`<td>${n}</td>`)}</tr></thead><tbody>${x.effects.map(e => html`<tr><td>${e.name}${e.helps ? ' ✓' : ''}</td>${names.map(n => html`<td>${e.change[n] > 0 ? '+' : ''}${e.change[n]} °C</td>`)}</tr>`)}</tbody></table>
+    ${x.effects ? html`<table class="plain"><thead><tr><td>Impact at full power</td>${names.map(n => html`<td>${n}</td>`)}</tr></thead><tbody>${x.effects.map(e => html`<tr><td>${e.name}${e.helps ? ' ✓' : ''}</td>${names.map(n => html`<td>${e.change[n] > 0 ? '+' : ''}${e.change[n]} °C</td>`)}</tr>`)}</tbody></table>
     <p class="muted">Below 0 means it cools. Temperatures move by themselves about ${names.map(n => `${x.noise?.[n] ?? 0} °C (${n})`).join(', ')}; smaller differences are not told apart, and ✓ marks the fans that did help.</p>
     ${useless.length ? html`<p><b>No measurable help from ${useless.join(', ')}: they can stay slow and quiet.</b></p>` : ''}` : ''}`;
+}
+
+// ---- case airflow: a drawing of the case and what each choice would do
+const goalText = {
+  '': ['Leave it alone', 'Fans follow their curves only.'],
+  dust: ['Less dust', 'A little more air in than out, so dust stays at the filtered intakes.'],
+  balanced: ['Balanced flow', 'As much air in as out.'],
+  cooling: ['Better thermal flow', 'As much in as out, and case fans never below 45 % so air keeps crossing the case. Louder.'],
+};
+
+function caseDiagram() {
+  const at = { front: [262, 45], bottom: [105, 168], side: [105, 100], top: [105, 12], rear: [-60, 45] };
+  const seen = {};
+  const marks = cfg.fans.filter(f => at[f.position] && f.airflow).map(f => {
+    const n = (seen[f.position] = (seen[f.position] || 0) + 1) - 1;
+    let [x, y] = at[f.position];
+    if (['front', 'rear'].includes(f.position)) y += n * 36;
+    else x += n * 62;
+    const into = f.airflow === 'intake';
+    const arrow = { front: into ? '←' : '→', rear: into ? '→' : '←', top: into ? '↓' : '↑', bottom: into ? '↑' : '↓', side: into ? '⊙' : '⊗' }[f.position];
+    return html`<g><text x="${x}" y="${y}" font-size="16" style="fill:${into ? 'var(--accent)' : 'var(--hot)'}">${arrow}${(f.fan_count || 1) > 1 ? ` ×${f.fan_count}` : ''}</text><text x="${x}" y="${y + 14}">${f.name.slice(0, ['front', 'rear'].includes(f.position) ? 22 : 12)}</text></g>`;
+  });
+  if (!marks.length) return '<p class="muted">Give each fan a position in its Settings (Overview) to draw the case.</p>';
+  return String(html`<svg class="chart casebox" viewBox="-65 0 455 200"><rect x="55" y="28" width="195" height="125" rx="8" fill="none" stroke="var(--line)" stroke-width="2"/><text x="135" y="95">case</text><text x="262" y="20">front</text><text x="-60" y="20">rear</text>${marks}</svg><div class="legend muted"><span class="speed">● Air in</span><span class="temp">● Air out</span></div>`);
+}
+
+async function renderAirflow() {
+  $('caseDiagram').innerHTML = caseDiagram();
+  const { options } = await api('/api/v1/airflow');
+  const word = { positive: 'positive', neutral: 'neutral', negative: 'negative' };
+  $('airflowChoices').innerHTML = options.length ? html`${options.map(o => html`<label class="row choice"><input type="radio" name="airflowGoal" value="${o.goal}" ${(cfg.airflow_goal || '') === o.goal ? 'checked' : ''} />
+    <span><b>${goalText[o.goal][0]}</b> <span class="muted">${goalText[o.goal][1]}</span><br><span class="muted">Now it would be: ${word[o.balance]} pressure · in ${o.in}, out ${o.out} RPM · intakes at ${o.intake_pct} %${o.short ? ' (not enough even at their limit)' : ''}</span></span></label>`)}`
+    : '<p class="muted">Say which way each fan blows to compare the choices.</p>';
 }
 
 function renderCooling() {
@@ -345,6 +378,8 @@ function renderCooling() {
   const group = (label, list) => list.length ? html`<optgroup label="${label}">${list.map(c => option(c.id, c.name, curveId))}</optgroup>` : '';
   $('curveSelect').innerHTML = [group('Custom (yours)', cfg.curves.filter(c => !c.profile)), group('Made by the setup (read only)', cfg.curves.filter(c => c.profile))].join('');
   $('critical').value = cfg.critical_temp_c;
+  renderAirflow();
+  $('intakeLimit').value = cfg.intake_limit || 70;
   showDriverWarning();
   renderCurveChart();
   renderCurveForm();
@@ -488,12 +523,19 @@ actions.newCurve = () => {
 actions.deleteCurve = () => {
   if (curve()?.profile) return toast('This curve belongs to a behaviour; the setup keeps it', true);
   if (cfg.fans.some(f => f.curve_id === curveId)) return toast('A fan uses this curve', true);
+  if ((cfg.cooling_profiles || []).some(p => Object.values(p.fans).some(a => a.curve_id === curveId))) return toast('A saved profile uses this curve', true);
   if (!confirm(`Delete the curve ${curve()?.name}?`)) return;
   cfg.curves = cfg.curves.filter(c => c.id !== curveId);
   renderCooling();
   markDirty();
 };
 $('critical').addEventListener('change', e => { cfg.critical_temp_c = +e.target.value; markDirty(); });
+$('airflowChoices').addEventListener('change', e => {
+  if (e.target.name !== 'airflowGoal') return;
+  cfg.airflow_goal = e.target.value;
+  markDirty();
+});
+$('intakeLimit').addEventListener('change', e => { cfg.intake_limit = +e.target.value; markDirty(); });
 
 // ---- virtual machines
 function renderVMs() {

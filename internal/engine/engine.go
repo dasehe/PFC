@@ -114,11 +114,13 @@ type GPUFanDirective struct {
 
 // StatusSnapshot is returned by GET /api/v1/status.
 type StatusSnapshot struct {
-	Mode      config.Mode            `json:"mode"`
-	Preset    string                 `json:"preset"`
-	FailSafe  bool                   `json:"fail_safe"`
-	Identify  *IdentifyState         `json:"identify,omitempty"`
-	Calibrate *CalibrateState        `json:"calibrate,omitempty"`
+	Mode      config.Mode     `json:"mode"`
+	Preset    string          `json:"preset"`
+	FailSafe  bool            `json:"fail_safe"`
+	Identify  *IdentifyState  `json:"identify,omitempty"`
+	Calibrate *CalibrateState `json:"calibrate,omitempty"`
+	// Airflow is the estimated case balance, when fans say which way they blow.
+	Airflow   *Airflow               `json:"airflow,omitempty"`
 	Temps     []hwmon.TempSensor     `json:"temps"`
 	Fans      []FanStatus            `json:"fans"`
 	VMs       map[string]VMTelemetry `json:"vms"`
@@ -290,6 +292,12 @@ func (e *Engine) UpdateConfig(next *config.Config) error {
 	next.Server = e.cfg.Server
 	next.Alerts = e.cfg.Alerts
 	next.FirstSetup, next.Knees = e.cfg.FirstSetup, e.cfg.Knees
+	next.Profiles, next.ActiveProfile, next.Helps = e.cfg.Profiles, e.cfg.ActiveProfile, e.cfg.Helps
+	// Editing a profile must not forget the setup made by hand, kept aside.
+	if e.cfg.ActiveProfile != "" && e.cfg.Preset == "custom" {
+		next.Custom = e.cfg.Custom
+	}
+	followActiveProfile(next)
 	keepMeasurements(next.Fans, e.cfg.Fans)
 	e.renameInHistoryLocked(next.Fans)
 	for i := range next.VMs {
@@ -622,6 +630,16 @@ func (e *Engine) Step(now time.Time) {
 		}
 	}
 
+	// What the intakes must do to keep up with what is leaving right now.
+	air, short := 0, false
+	goal, steer := airflowGoals[e.cfg.AirflowGoal]
+	if steer && !failSafe {
+		measured := map[string]int{}
+		for _, f := range e.cfg.Fans {
+			measured[f.ID] = rpmByFanID[fmt.Sprintf("%s:%s:%d", f.Driver, f.DevicePath, f.PWMChannel)]
+		}
+		air, short = intakeFloor(e.cfg.Fans, measured, goal.ratio, e.cfg.IntakeLimit)
+	}
 	statuses := make([]FanStatus, 0, len(e.cfg.Fans))
 	for _, fan := range e.cfg.Fans {
 		fs := FanStatus{
@@ -692,7 +710,7 @@ func (e *Engine) Step(now time.Time) {
 		label := "Load test"
 		if x := e.influence; x != nil && x.Active {
 			if p, ok := x.powers[fan.ID]; ok {
-				test, testing, label = p, true, "Which fan helps"
+				test, testing, label = p, true, "Impact analysis"
 			}
 		}
 		if !testing && fan.Mode != "manual" && fan.Kind != calib.KindPump {
@@ -732,7 +750,18 @@ func (e *Engine) Step(now time.Time) {
 		fs.TargetPWM = targetPWM
 		hwPWM := targetPWM
 		if !failSafe {
-			hwPWM = e.spinGuard(fan, hardwarePWM(fan, targetPWM), &fs, now)
+			raw := hardwarePWM(fan, targetPWM)
+			if steer && chassisFan(fan) && fan.Mode != "manual" && goal.minimum > raw && (fan.MaxPWM <= 0 || goal.minimum <= fan.MaxPWM) {
+				raw, fs.TargetPWM = goal.minimum, max(fs.TargetPWM, goal.minimum)
+			}
+			if fan.Airflow == airflowIntake && len(fan.RPMTable) > 0 && fan.Mode != "manual" && air > raw {
+				if fan.MaxPWM <= 0 || air <= fan.MaxPWM {
+					raw = air
+					fs.TargetPWM = max(fs.TargetPWM, air)
+					fs.SourceLabel += " · case pressure"
+				}
+			}
+			hwPWM = e.spinGuard(fan, raw, &fs, now)
 		}
 		if err := e.hw.SetPWMPercent(fan.Driver, fan.DevicePath, fan.PWMChannel, hwPWM); err != nil {
 			fs.LastError = err.Error()
@@ -788,12 +817,21 @@ func (e *Engine) Step(now time.Time) {
 		calCopy = &c
 	}
 
+	speeds := map[string]int{}
+	for _, f := range statuses {
+		speeds[f.ID] = f.RPM
+	}
+	balance := airflowOf(e.cfg.Fans, speeds)
+	if balance != nil {
+		balance.Short = short
+	}
 	e.lastStatus = StatusSnapshot{
 		Mode:      e.cfg.Mode,
 		Preset:    e.cfg.Preset,
 		FailSafe:  failSafe,
 		Identify:  idCopy,
 		Calibrate: calCopy,
+		Airflow:   balance,
 		Temps:     e.lastSnap.Temps,
 		Fans:      statuses,
 		VMs:       activeVMs,

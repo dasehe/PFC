@@ -46,6 +46,11 @@
     <div class="group admin">
       <button data-act="editCurves" id="editCurves" hidden>Edit curves</button>
     </div>
+    <div class="group lockable" id="profileGroup" hidden>
+      <span class="label" data-help="Named setups of Custom, one per game or program: each fan and pump does its own thing. Sessions can build one for you.">Profile</span>
+      <select id="coolingProfile"></select>
+      <button class="ghost admin" data-act="deleteProfile" id="deleteProfile" title="Delete this profile">×</button>
+    </div>
     <span id="recBadge" class="rec" hidden></span>
     <span id="health" class="badge">Connecting…</span>
     <p class="muted group" id="presetLine"><span id="presetHelp"></span> <button class="link admin lockable" data-act="calibrateProfile" id="calibrateProfile" hidden></button></p>
@@ -158,14 +163,22 @@
           <div id="diagnosis" class="muted"></div>
         </div>
         <div class="card">
-          <h2 data-help="Under a steady load, each fan in turn goes to full power while the others hold 50 % (the pump 60 %). The difference in temperature says which ones are worth speeding up. About 4 minutes per fan.">Which fan helps?</h2>
-          <div class="row wrap"><button data-act="influence" id="influenceBtn">Find out</button>
+          <h2 data-help="More air in than out keeps dust to the filtered intakes. Say in each fan's Settings where it is; PFC draws the case, simulates each choice and estimates the balance from the speeds (there is no pressure sensor).">Case airflow</h2>
+          <div id="caseDiagram"></div>
+          <div id="airflowChoices"></div>
+          <label class="field">Most power for the intake fans (%)<input type="number" id="intakeLimit" min="20" max="100" /></label>
+        </div>
+        <div class="card">
+          <h2 data-help="Measures how much each fan actually contributes to cooling. Under a steady load every fan in turn goes to full power while the others hold 50 % (the pump 60 %), and the change in each temperature is recorded. About 4 minutes per fan.">Thermal Impact Analysis</h2>
+          <p class="muted">Find out where fan speed really lowers temperatures, and where it only adds noise.</p>
+          <div class="row wrap"><button data-act="influence" id="influenceBtn">Run analysis</button>
             <label class="row muted"><input type="checkbox" id="influenceLoad" checked /> Load the processor (untick if you will run a game meanwhile)</label></div>
           <div id="influence"></div>
         </div>
         <div class="card">
           <h2 data-help="Use switches to a behaviour now. Calibrate measures the fans again and adapts that behaviour to how this machine behaves.">Profiles</h2>
           <div id="profiles" class="list"></div>
+          <div class="row admin"><button data-act="saveProfile">Save the current setup as a profile…</button></div>
         </div>
         <div class="card">
           <h2 data-help="Motherboard connectors PFC can drive that are not in your fan list. Test spins one for a few seconds so you can see which fan it is; Add puts it in the list.">Fan connectors not in use</h2>

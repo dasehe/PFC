@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.24.0-dev
+
+- **Case airflow**: give each fan a position (front, bottom, side, top, rear), fans per connector and whether it blows through a radiator. PFC draws the case, estimates the pressure, simulates each choice (less dust, balanced flow, better thermal flow or leave it) and applies the one you pick.
+- "Which fan helps?" is now **Thermal Impact Analysis**.
+- **Cooling profiles** inside Custom: named setups where every fan and pump does its own thing. A recorded game gets one proposed (pump fixed, radiator following the processor, case fans following processor and card, quiet ones where Thermal Impact Analysis found no effect), shown fan by fan before saving. Pick them from the Overview; your hand made setup stays as "My own setup".
+
 ## 0.23.1-dev
 
 - Proposals predict temperatures only from recordings where PFC tried fan speeds: with fans following a curve, heat drives the speed, not the other way round.

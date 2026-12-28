@@ -54,6 +54,10 @@ main { max-width: 1180px; margin: 0 auto; padding: 4px 20px 90px; }
 .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 14px; }
 .tile { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
 .tile b { display: block; font-size: 30px; font-weight: 650; }
+.warnTile { border-color: var(--warn); }
+.casebox { max-width: 560px; }
+label.choice { align-items: flex-start; }
+.tile > span.muted { font-size: 11px; display: block; }
 .tileHead { display: flex; justify-content: space-between; align-items: flex-start; gap: 4px; }
 .tileHead .admin { white-space: nowrap; margin: -6px -8px 0 0; }
 .tileHead button { padding: 2px 5px; color: var(--muted); }
@@ -142,6 +146,6 @@ body.viewer .admin { display: none !important; }
 /* A recording in progress: what would change it is dimmed; charts, values and
    the other tabs keep working. */
 body.recording #modeSwitch, body.recording #presetSwitch, body.recording #calibrateProfile, body.recording #editCurves,
-body.recording .lockable, body.recording #fans details, body.recording [id^="find-"], body.recording #gpuSection .pair,
+body.recording .lockable, body.recording #profileGroup, body.recording #fans details, body.recording [id^="find-"], body.recording #gpuSection .pair,
 body.recording [data-act=useSession], body.recording [data-act=useGame], body.recording [data-act=sessionCurve] { opacity: .45; cursor: not-allowed; }
 body.recording .lockable *, body.recording #fans details *:not(summary):not(svg) { cursor: not-allowed; }

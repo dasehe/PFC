@@ -63,7 +63,16 @@ type Config struct {
 	FirstSetup bool `json:"first_setup,omitempty"`
 	// Knees is, per behaviour, the temperature where fans start speeding up on
 	// this machine, taken from its resting temperature.
-	Knees       map[string]float64 `json:"knees,omitempty"`
+	Knees map[string]float64 `json:"knees,omitempty"`
+	// Profiles are named Custom setups; ActiveProfile is the one in use.
+	Profiles      []CoolingProfile `json:"cooling_profiles,omitempty"`
+	ActiveProfile string           `json:"cooling_profile,omitempty"`
+	// Helps is, per fan, the temperatures Thermal Impact Analysis saw it lower.
+	Helps map[string][]string `json:"helps,omitempty"`
+	// AirflowGoal is what the case airflow should favour: "" (leave it),
+	// "dust", "balanced" or "cooling". IntakeLimit caps the intakes (0: 70).
+	AirflowGoal string             `json:"airflow_goal,omitempty"`
+	IntakeLimit int                `json:"intake_limit,omitempty"`
 	Fans        []FanConfig        `json:"fans"`
 	VMs         []VMConfig         `json:"vms,omitempty"`
 	GPUControls []GPUControlConfig `json:"gpu_controls,omitempty"`
@@ -292,9 +301,16 @@ type FanConfig struct {
 
 	Kind string `json:"kind,omitempty"` // "fan" (default), "cpu" or "pump"
 	// LearnedFloor is a minimum duty learned from stalls while driven.
-	LearnedFloor int           `json:"learned_floor,omitempty"`
-	RPMTable     []calib.Point `json:"rpm_table,omitempty"`   // measured duty -> speed
-	Calibration  string        `json:"calibration,omitempty"` // one line result of the last run
+	LearnedFloor int `json:"learned_floor,omitempty"`
+	// Position is where in the case it sits (front, bottom, side, top, rear).
+	Position string `json:"position,omitempty"`
+	// Airflow is "intake", "exhaust" or empty; FanCount the fans on the header
+	// and Radiator whether they blow through one.
+	Airflow     string        `json:"airflow,omitempty"`
+	FanCount    int           `json:"fan_count,omitempty"`
+	Radiator    bool          `json:"radiator,omitempty"`
+	RPMTable    []calib.Point `json:"rpm_table,omitempty"`   // measured duty -> speed
+	Calibration string        `json:"calibration,omitempty"` // one line result of the last run
 }
 
 type SensorRef struct {
@@ -305,6 +321,13 @@ type SensorRef struct {
 type CurvePoint struct {
 	TempC float64 `json:"temp_c"`
 	PWM   int     `json:"pwm"`
+}
+
+// CoolingProfile is what every fan does, under a name.
+type CoolingProfile struct {
+	ID   string                   `json:"id"`
+	Name string                   `json:"name"`
+	Fans map[string]FanAssignment `json:"fans"`
 }
 
 type CurveConfig struct {

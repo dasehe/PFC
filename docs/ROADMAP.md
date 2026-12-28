@@ -18,7 +18,7 @@ In this order:
 - [ ] Own temperature targets per goal.
 - [x] Replay a new curve over a recorded session to see when the fans would have sped up.
 - [x] Judge all the recordings of a game together and advise the behaviour that suits it.
-- [x] Which fan helps which temperature: vary them one at a time during a load.
+- [x] Thermal Impact Analysis which temperature: vary them one at a time during a load.
 
 - [x] The guest agent reports processor and GPU use and power draw, so load is known and not only temperature.
 

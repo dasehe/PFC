@@ -17,6 +17,22 @@ function drawCalibration(box) {
 
 const kindName = k => (k === 'pump' ? 'AIO pump' : k === 'cpu' ? 'CPU cooler' : 'Fan');
 
+// Where a fan can be in a case, and which way it usually blows there.
+const positions = {
+  front: { name: 'Front', way: 'intake' }, bottom: { name: 'Bottom', way: 'intake' }, side: { name: 'Side', way: 'intake' },
+  top: { name: 'Top', way: 'exhaust' }, rear: { name: 'Rear', way: 'exhaust' },
+};
+
+// Estimated case pressure, shown with the temperatures.
+function pressureTile() {
+  const a = status.airflow;
+  if (!a) return '';
+  const word = { positive: 'Positive', neutral: 'Neutral', negative: 'Negative' }[a.balance];
+  const note = a.balance === 'negative' ? (cfg.airflow_goal ? (a.short ? 'intakes at their limit' : 'raising the intakes') : 'dust is drawn in') : a.balance === 'neutral' ? 'about even' : 'dust stays at the filters';
+  return html`<div class="tile ${a.balance === 'negative' ? 'warnTile' : ''}"><div class="tileHead"><span class="muted">Case pressure (estimate)</span></div>
+    <b>${word}</b><span class="muted">in ${a.in} · out ${a.out} RPM · ${note}</span></div>`;
+}
+
 function fanCard(f, i) {
   const label = (text, help) => html`<label data-help="${help}">${text}</label>`;
   const field = (text, help, key, value = f[key] ?? 0) =>
@@ -45,6 +61,10 @@ function fanCard(f, i) {
         ${field('Stops below %', 'Measured: under this power a spinning fan stops. 0 means it never stops.', 'stop_pwm')}
         ${field('Slowest up to %', 'Measured: below this power it does not spin any slower. 0 % of a curve starts here.', 'eff_min_pwm')}
         ${field('Full speed from %', 'Measured: more power than this makes it no faster. 100 % of a curve ends here.', 'eff_max_pwm', f.eff_max_pwm || 100)}
+        ${label('Position', 'Where in the case it is. It sets which way it usually blows.')}<select data-fan="${i}" data-key="position">${option('', 'Not said', f.position || '')}${Object.entries(positions).map(([v, p]) => option(v, p.name, f.position))}</select>
+        ${label('Airflow', 'Into the case or out of it. Change it if yours is mounted the other way.')}<select data-fan="${i}" data-key="airflow">${option('', 'Not said', f.airflow || '')}${option('intake', 'Intake (into the case)', f.airflow)}${option('exhaust', 'Exhaust (out of the case)', f.airflow)}</select>
+        ${f.kind === 'pump' ? '' : html`${label('Fans on this connector', 'Three fans on one header move three times the air.')}<input data-fan="${i}" data-key="fan_count" type="number" min="1" max="12" value="${f.fan_count || 1}" />
+        ${label('On a radiator', 'Fans blowing through a radiator move less air.')}<input type="checkbox" data-fan="${i}" data-key="radiator" ${f.radiator ? 'checked' : ''} />`}
         ${label('Enabled', 'Off: PFC leaves this fan to the motherboard.')}<input type="checkbox" data-fan="${i}" data-key="enabled" ${f.enabled ? 'checked' : ''} />
       </div>
       <div class="row wrap">
@@ -64,6 +84,36 @@ const behaviours = {
 };
 
 const title = name => (name ? name[0].toUpperCase() + name.slice(1) : '');
+
+// The named setups of Custom: games and programs, or saved by hand.
+function renderCoolingProfiles() {
+  const list = cfg.cooling_profiles || [], show = list.length > 0 && (pendingPreset || status.preset) === 'custom' && status.mode !== 'bios';
+  $('profileGroup').hidden = !show;
+  const markup = String(html`${option('mine', 'My own setup', cfg.cooling_profile || 'mine')}${list.map(p => option(p.id, p.name, cfg.cooling_profile || 'mine'))}`);
+  const select = $('coolingProfile');
+  if (select.dataset.shown !== markup && document.activeElement !== select) [select.innerHTML, select.dataset.shown] = [markup, markup];
+  $('deleteProfile').hidden = !cfg.cooling_profile;
+}
+
+$('coolingProfile').addEventListener('change', e => {
+  if (locked()) return;
+  if (dirty || pendingPreset) return toast('Save or discard your changes first', true);
+  attempt(async () => { await api(`/api/v1/profiles/${e.target.value}/apply`, {}); await load(); }, 'Profile in use');
+});
+actions.saveProfile = () => {
+  if (dirty || pendingPreset) return toast('Save or discard your changes first', true);
+  const name = prompt('Save what each fan does now as a profile. Name:');
+  if (!name?.trim()) return;
+  attempt(async () => { await api('/api/v1/profiles', { name }); await load(); }, 'Profile saved');
+};
+actions.deleteProfile = () => {
+  const p = (cfg.cooling_profiles || []).find(x => x.id === cfg.cooling_profile);
+  if (!p || !confirm(`Delete the profile "${p.name}"? The fans keep what they do now.`)) return;
+  attempt(async () => {
+    await request(`/api/v1/profiles/${p.id}`, { method: 'DELETE' }).then(r => { if (!r.ok) throw new Error('Could not delete'); });
+    await load();
+  });
+};
 
 function renderProfiles() {
   const box = $('profiles');
@@ -122,6 +172,8 @@ $('liveRanges').addEventListener('click', e => {
 $('fans').addEventListener('toggle', e => e.target.querySelectorAll?.('[data-cal]').forEach(drawCalibration), true);
 
 function renderOverview() {
+  // Keep open what is open now: the toggle event may not have arrived yet.
+  $('fans').querySelectorAll('[data-fan-details]').forEach(d => (d.open ? openFans.add(d.dataset.fanDetails) : openFans.delete(d.dataset.fanDetails)));
   $('fans').innerHTML = cfg.fans.length ? html`${cfg.fans.map(fanCard)}` : '<p class="muted">No fans configured.</p>';
   $('liveRanges').hidden = !cfg.fans.length;
   drawFanCharts();
@@ -176,6 +228,7 @@ function updateLive() {
   calibrate.hidden = status.mode === 'bios' || !cfg.fans.length;
   calibrate.textContent = chosen === 'custom' ? 'Measure fans' : `Calibrate ${title(chosen)}`;
   renderProfiles();
+  renderCoolingProfiles();
   if (pendingPreset) $('presetHelp').textContent += ' Press Save to apply.';
   $('editCurves').hidden = (pendingPreset || status.preset) !== 'custom' || status.mode === 'bios' || !cfg.fans.length;
 
@@ -249,7 +302,7 @@ function renderTiles() {
     <div class="tileHead"><span class="muted">${r.name}</span><span class="admin">
       <button class="ghost" data-act="rename" data-key="${r.key}" data-name="${r.name}" title="Rename" aria-label="Rename ${r.name}">✎</button>
       <button class="ghost" data-act="pin" data-key="${r.key}" title="Remove from top" aria-label="Remove ${r.name} from top">×</button></span></div>
-    <b>${r.temp.toFixed(0)} °C</b></div>`).join('');
+    <b>${r.temp.toFixed(0)} °C</b></div>`).join('') + pressureTile();
 }
 
 function renderSensors() {
@@ -306,6 +359,11 @@ $('fans').addEventListener('change', e => {
   if (fan === undefined) return;
   const f = cfg.fans[+fan];
   f[key] = e.target.type === 'checkbox' ? e.target.checked : e.target.type === 'number' ? +e.target.value : e.target.value;
+  if (key === 'position') {
+    f.airflow = positions[f.position]?.way || '';
+    renderOverview();
+    updateLive();
+  }
   if (key === 'kind') {
     Object.assign(f, { rpm_table: [], calibration: '', start_pwm: 0, stop_pwm: 0, eff_min_pwm: 0, eff_max_pwm: 100 });
     if (f.kind === 'pump' || f.kind === 'cpu') f.min_pwm = Math.max(f.min_pwm || 0, 35);

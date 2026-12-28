@@ -13,12 +13,22 @@ const targets = () => `cpu=${goalTemp[goal]}&gpu=${goalTemp[goal]}`;
 
 const spotWarnings = r => (r.spots || []).filter(s => s.warning).map(s => html`<p class="warnText">⚠ ${s.warning}</p>`);
 
+// The proposal for a game is a whole profile: each fan and pump its own way.
+let plan = null;
+
 function proposalBox(list, button) {
   const p = (list || []).find(x => x.goal === goal);
   if (!p) return html`<p class="muted">Record at least a few minutes to get a proposal.</p>`;
-  return html`<p><b>Proposal: fans around ${p.power_pct} %${p.predicted_c ? `, about ${p.predicted_c} °C` : ''}</b> <span class="muted">(goal ${p.target_c} °C)</span></p>
-    <p class="muted">${p.points.map(x => `${x.temp_c}° → ${x.pwm} %`).join(', ')}. ${p.note}</p>
-    <div class="row admin"><button class="primary lockable" data-act="${button}">Use it for this game</button></div>`;
+  return html`<p class="muted">${p.predicted_c ? `Measured: fans around ${p.power_pct} % should hold about ${p.predicted_c} °C. ` : ''}${p.note}</p>
+    <div class="row admin"><button class="primary lockable" data-act="${button}">Show the cooling profile for this game</button></div>
+    <div class="planBox"></div>`;
+}
+
+async function showPlan(box, query) {
+  plan = await api(`/api/v1/profiles/plan?${query}&goal=${goal}`);
+  box.innerHTML = html`<h3>Profile "${plan.name}" (${{ quiet: 'quieter', balanced: 'balanced', performance: 'coolest' }[goal]})</h3>
+    <table class="plain"><tbody>${plan.plan.map(f => html`<tr><td><b>${f.name}</b></td><td>${f.does}</td></tr>`)}</tbody></table>
+    <div class="row admin"><button class="primary lockable" data-act="usePlan">Save and use this profile</button></div>`;
 }
 
 async function loadSessions() {
@@ -126,34 +136,14 @@ function drawSessions(main, other, replay) {
   }
 }
 
-// The curve a new one is modelled on: one that reads processor and cards, not
-// a pump's or a single card's.
-function systemCurve(fans) {
-  return cfg.curves.find(c => c.id === `${status.preset}-system`)
-    || fans.map(f => cfg.curves.find(c => c.id === f.curve_id)).find(c => c?.sources.some(s => s.source === 'gpus'))
-    || cfg.curves.find(c => c.sources.some(s => s.source === 'gpus')) || cfg.curves[0];
-}
-
-// One click: a Custom curve named after the game, followed by every fan but
-// the pumps, saved and in use.
-function useProposal(name, list) {
-  const p = list.find(x => x.goal === goal);
+actions.useSession = b => attempt(() => showPlan($('proposal').querySelector('.planBox'), `session=${shownSession}`));
+actions.useGame = b => attempt(() => showPlan($('gameReport').querySelector('.planBox'), `game=${encodeURIComponent(gameReport.name)}`));
+actions.usePlan = () => attempt(async () => {
   if (dirty) return toast('Save or discard your changes first', true);
-  const fans = cfg.fans.filter(f => f.kind !== 'pump' && f.mode !== 'manual' && !['nouveau', 'amdgpu'].includes(f.driver));
-  if (!fans.length) return toast('There is no fan this curve could drive', true);
-  const base = systemCurve(fans);
-  if (!p || !base) return toast('Run the All-in-one setup first', true);
-  if (!confirm(`Use a curve called "${name}" on ${fans.map(f => f.name).join(', ')}? The behaviour changes to Custom.`)) return;
-  const next = structuredClone(cfg);
-  let mine = next.curves.find(c => !c.profile && c.name === name);
-  if (mine) mine.points = p.points;
-  else next.curves.push(mine = { ...structuredClone(base), id: 'curve-' + Date.now().toString(36), name, profile: undefined, points: p.points });
-  mine.combine_mode = 'max';
-  next.fans.filter(f => fans.some(x => x.id === f.id)).forEach(f => { f.curve_id = mine.id; });
-  attempt(async () => { await api('/api/v1/config', next, 'PUT'); await load(); }, `"${name}" is now in use`);
-}
-actions.useSession = () => useProposal(shownReport.session.name, shownReport.report.proposals);
-actions.useGame = () => useProposal(gameReport.name, gameReport.report.proposals);
+  await api('/api/v1/profiles', { name: plan.name, fans: plan.fans, curves: plan.curves, apply: true });
+  await load();
+}, 'Profile saved and in use');
+
 $('goalSwitch').addEventListener('click', e => {
   if (!e.target.dataset.goal) return;
   goal = e.target.dataset.goal;
