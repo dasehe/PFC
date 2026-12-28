@@ -7,7 +7,7 @@
 - [ ] Apply DLLM integration (see INTEGRATION.md).
 - [ ] Optional IPMI backend for server boards.
 - [ ] Translations (the interface is in English).
-- [ ] First automatic setup: stop no connector until the user says which one is the pump.
+- [x] First automatic setup: stop no connector until the user says which one is the pump.
 
 ## Tuning under real load (games, virtual machines)
 In this order:
@@ -18,7 +18,7 @@ In this order:
 - [ ] Own temperature targets per goal.
 - [x] Replay a new curve over a recorded session to see when the fans would have sped up.
 - [x] Judge all the recordings of a game together and advise the behaviour that suits it.
-- [ ] Which fan helps which temperature: vary them one at a time during a load.
+- [x] Which fan helps which temperature: vary them one at a time during a load.
 
 The guest agent would also report GPU use and power draw, so load is known and not only temperature.
 

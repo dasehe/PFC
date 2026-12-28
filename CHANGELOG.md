@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.22.0-dev
+
+- **Which fan helps?** (Settings): under load, each fan in turn goes to full power and the change in every temperature is measured, so you know which ones are worth speeding up (`/api/v1/influence`).
+- The first automatic setup no longer stops any fan, since nobody has said which one is the pump; ordinary fans keep 30 % as minimum until All-in-one measures them fully.
+- An agent update is asked of each machine once: a newer agent installed later is no longer pulled back.
+- Saving a change made while a behaviour is in use asks before replacing your saved Custom setup.
+
 ## 0.21.4-dev
 
 - A device that disappears (a card passed to a virtual machine, a driver that stopped) says so, and a long message no longer widens the page on a phone.

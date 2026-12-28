@@ -6,6 +6,8 @@ package engine
 import (
 	"context"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -220,5 +222,31 @@ func TestDeclaredConnectorsSetTheKind(t *testing.T) {
 		if f := eng.Config().Fans[0]; f.Kind != step.kind || f.MinPWM != step.min || len(f.RPMTable) == 0 {
 			t.Fatalf("%+v: kind %q min %d table %d", step.o, f.Kind, f.MinPWM, len(f.RPMTable))
 		}
+	}
+}
+
+// Nobody has said which connector is the pump yet: none may stop.
+func TestFirstSetupStopsNoFan(t *testing.T) {
+	r := newRig(t)
+	r.write("name", "coretemp")
+	cfg := config.DefaultConfig()
+	cfg.Mode, cfg.FirstSetup, cfg.Fans, cfg.Curves = config.ModeBIOS, true, nil, nil
+	eng := New(cfg, filepath.Join(r.base, "config.json"), hwmon.NewManager(r.base))
+	lowest := 255
+	eng.calSleep = func(context.Context, time.Duration) {
+		if v, err := strconv.Atoi(r.read("pwm1")); err == nil {
+			lowest = min(lowest, v)
+		}
+	}
+	eng.StartFirstSetup()
+	for range 500 {
+		if st := eng.AutoSetupStatus(); st != nil && st.Done {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	f := eng.Config().Fans[0]
+	if lowest < 76 || f.Kind != calib.KindFan || f.MinPWM != 30 || f.StopPWM != 0 || !strings.Contains(f.Calibration, "without stopping") {
+		t.Fatalf("lowest %d, %+v", lowest, f)
 	}
 }

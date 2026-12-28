@@ -103,7 +103,7 @@ func (s *Server) updateRoutes() {
 				}
 				asset := updater.AssetName("pfc-agent", vm.OS, arch)
 				if rel, err := updater.CheckAsset(updater.DefaultRepo, body.Channel, asset); err == nil {
-					s.agentTargets[vm.OS+"/"+arch] = rel
+					s.agentTargets[vm.VMName] = rel
 					updatedAgents[vm.VMName] = rel.TagName
 				}
 			}

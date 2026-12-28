@@ -58,6 +58,9 @@ type AutoSetupOptions struct {
 	Declared bool     `json:"declared"`
 	Pumps    []string `json:"pumps"`
 	CPUFans  []string `json:"cpu_fans"`
+	// Gentle measures without stopping any fan: nobody has said yet which
+	// one is a pump.
+	Gentle bool `json:"-"`
 }
 
 // StartFirstSetup runs the complete setup once on a new installation.
@@ -65,7 +68,7 @@ func (e *Engine) StartFirstSetup() {
 	if !e.Config().FirstSetup {
 		return
 	}
-	_ = e.StartAutoSetup(AutoSetupOptions{Calibrate: true, Recalibrate: true, ResetLimits: true, Preset: "balanced"})
+	_ = e.StartAutoSetup(AutoSetupOptions{Calibrate: true, Recalibrate: true, ResetLimits: true, Preset: "balanced", Gentle: true})
 }
 
 func (e *Engine) AutoSetupStatus() *AutoSetupState {
@@ -120,7 +123,7 @@ func (e *Engine) StartAutoSetup(o AutoSetupOptions) error {
 	if e.calibrate != nil && e.calibrate.Active {
 		return fmt.Errorf("a calibration is running")
 	}
-	if e.loadTest != nil && e.loadTest.Active {
+	if (e.loadTest != nil && e.loadTest.Active) || (e.influence != nil && e.influence.Active) {
 		return fmt.Errorf("a load test is running")
 	}
 	e.autoSetup = &AutoSetupState{Active: true, Step: "diagnosing", ProgressPct: 2, Log: []string{}}
@@ -207,7 +210,7 @@ func (e *Engine) runAutoSetup(o AutoSetupOptions) {
 			}
 			pct := 40 + 50*i/len(todo)
 			e.setAutoSetup("calibrating", pct, fmt.Sprintf("Calibrating %s (%d of %d), a few minutes each", id, i+1, len(todo)))
-			if err := e.StartCalibrate(id); err != nil {
+			if err := e.startCalibrate(id, o.Gentle); err != nil {
 				e.setAutoSetup("calibrating", pct, fmt.Sprintf("Skipped %s: %v", id, err))
 				e.addResult(id, false, "Not measured: "+err.Error())
 				continue
@@ -228,6 +231,9 @@ func (e *Engine) runAutoSetup(o AutoSetupOptions) {
 					e.setAutoSetup("calibrating", e.AutoSetupStatus().ProgressPct, id+": "+result)
 					if cal.Error == "" && o.ResetLimits {
 						e.resetLimits(id)
+					}
+					if cal.Error == "" && o.Gentle {
+						e.keepAboveMeasured(id)
 					}
 					e.addResult(id, cal.Error == "", result)
 					break
@@ -322,6 +328,19 @@ func (e *Engine) declare(o AutoSetupOptions) {
 		f.MinPWM = 0
 		if calib.NeverStops(kind) {
 			f.MinPWM, f.ManualPWM = calib.PumpDefaultMin, max(f.ManualPWM, calib.PumpDefaultMin)
+		}
+	}
+	_ = config.Save(e.cfgPath, e.cfg)
+}
+
+// keepAboveMeasured gives an ordinary fan measured without stopping it the
+// lowest duty that was tried as its minimum.
+func (e *Engine) keepAboveMeasured(id string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for i := range e.cfg.Fans {
+		if f := &e.cfg.Fans[i]; f.ID == id && !calib.NeverStops(f.Kind) {
+			f.MinPWM = max(f.MinPWM, calib.PumpFloor)
 		}
 	}
 	_ = config.Save(e.cfgPath, e.cfg)

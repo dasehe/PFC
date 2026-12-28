@@ -193,6 +193,7 @@ async function resumeWizard() {
   if (!isAdmin()) return;
   if ((await api('/api/v1/autosetup/status')).active) watchWizard();
   if ((await api('/api/v1/loadtest')).active) watchLoadTest();
+  watchInfluence();
 }
 
 actions.diagnose = () => attempt(async () => {
@@ -300,6 +301,42 @@ async function pollLoadTest() {
   markDirty();
   $('loadTest').hidden = false;
   $('loadTest').innerHTML = html`<p>Rest ${t.rest_c.toFixed(0)} °C, under load ${t.medium_c.toFixed(0)} °C, at full speed ${t.full_c.toFixed(0)} °C. The new points are on the chart: check them and press <b>Save</b>.</p>${t.note ? html`<p class="warnText">${t.note}</p>` : ''}`;
+}
+
+// ---- which fan helps which temperature
+let influenceTimer = null;
+
+actions.influence = () => {
+  if (dirty) return toast('Save or discard your changes first', true);
+  const load = $('influenceLoad').checked;
+  if (!confirm(`This takes about ${3 + cfg.fans.length * 4} minutes and changes the fan speeds.${load ? ' Every processor core will be busy, which slows down your virtual machines.' : ' Run your game or program now and keep it running.'} Continue?`)) return;
+  attempt(async () => { await api('/api/v1/influence', { cpu_load: load }); watchInfluence(); });
+};
+actions.stopInfluence = () => attempt(() => api('/api/v1/influence', { stop: true }));
+
+function watchInfluence() {
+  clearInterval(influenceTimer);
+  influenceTimer = setInterval(() => pollInfluence().catch(() => {}), 2000);
+  pollInfluence().catch(() => {});
+}
+
+async function pollInfluence() {
+  const x = await api('/api/v1/influence');
+  $('influenceBtn').disabled = x.active;
+  loadBusy = x.active;
+  const temps = t => Object.entries(t || {}).map(([n, v]) => `${n} ${v.toFixed(1)} °C`).join(' · ');
+  if (x.active) {
+    $('influence').innerHTML = html`<div class="row between"><span>${x.stage}: <b>${temps(x.temps)}</b></span><button data-act="stopInfluence" class="danger">Stop</button></div><div class="bar"><i style="width:${x.progress_pct || 0}%"></i></div>`;
+    return;
+  }
+  clearInterval(influenceTimer);
+  if (!x.done) return;
+  const names = [...new Set((x.effects || []).flatMap(e => Object.keys(e.change)))].sort();
+  const useless = (x.effects || []).filter(e => !e.helps).map(e => e.name);
+  $('influence').innerHTML = html`${x.error ? html`<p class="warnText">${x.error}</p>` : ''}
+    ${x.effects ? html`<table class="plain"><thead><tr><td>Fan at full power</td>${names.map(n => html`<td>${n}</td>`)}</tr></thead><tbody>${x.effects.map(e => html`<tr><td>${e.name}${e.helps ? ' ✓' : ''}</td>${names.map(n => html`<td>${e.change[n] > 0 ? '+' : ''}${e.change[n]} °C</td>`)}</tr>`)}</tbody></table>
+    <p class="muted">Below 0 means it cools. Temperatures move by themselves about ${names.map(n => `${x.noise?.[n] ?? 0} °C (${n})`).join(', ')}; smaller differences are not told apart, and ✓ marks the fans that did help.</p>
+    ${useless.length ? html`<p><b>No measurable help from ${useless.join(', ')}: they can stay slow and quiet.</b></p>` : ''}` : ''}`;
 }
 
 function renderCooling() {

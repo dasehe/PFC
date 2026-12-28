@@ -155,6 +155,12 @@
           <div id="diagnosis" class="muted"></div>
         </div>
         <div class="card">
+          <h2 data-help="Under a steady load, each fan in turn goes to full power while the others hold 50 % (the pump 60 %). The difference in temperature says which ones are worth speeding up. About 4 minutes per fan.">Which fan helps?</h2>
+          <div class="row wrap"><button data-act="influence" id="influenceBtn">Find out</button>
+            <label class="row muted"><input type="checkbox" id="influenceLoad" checked /> Load the processor (untick if you will run a game meanwhile)</label></div>
+          <div id="influence"></div>
+        </div>
+        <div class="card">
           <h2 data-help="Use switches to a behaviour now. Calibrate measures the fans again and adapts that behaviour to how this machine behaves.">Profiles</h2>
           <div id="profiles" class="list"></div>
         </div>

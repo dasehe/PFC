@@ -15,7 +15,7 @@ import (
 func (e *Engine) FactoryReset() error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if (e.autoSetup != nil && e.autoSetup.Active) || (e.calibrate != nil && e.calibrate.Active) || (e.loadTest != nil && e.loadTest.Active) {
+	if (e.autoSetup != nil && e.autoSetup.Active) || (e.calibrate != nil && e.calibrate.Active) || (e.loadTest != nil && e.loadTest.Active) || (e.influence != nil && e.influence.Active) {
 		return fmt.Errorf("%w: stop the running setup or calibration first", config.ErrInvalid)
 	}
 	next := config.DefaultConfig()
@@ -31,6 +31,7 @@ func (e *Engine) FactoryReset() error {
 	e.cfg = next
 	e.fanState = map[string]*fanRuntimeState{}
 	e.vms = map[string]VMTelemetry{}
+	e.influence = nil
 	e.identify, e.autoSetup, e.calibrate, e.loadTest, e.relief, e.floors = nil, nil, nil, nil, false, nil
 	if e.alerts != nil {
 		e.alerts.Reset()

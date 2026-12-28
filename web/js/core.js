@@ -163,6 +163,10 @@ const forget = () => { pointer = null; $('chartTip').hidden = true; document.que
 document.documentElement.addEventListener('mouseleave', forget);
 addEventListener('scroll', forget, { passive: true });
 
+// What decides how fans react: a change here leaves the behaviour in use.
+let loadedRegulation = '';
+const regulation = () => JSON.stringify([cfg.fans.map(f => [f.id, f.mode || 'curve', f.curve_id, f.manual_pwm]), cfg.curves]);
+
 async function load() {
   [cfg, hw, status] = await Promise.all([api('/api/v1/config'), api('/api/v1/hardware'), api('/api/v1/status')]);
   cfg.fans ||= [];
@@ -170,6 +174,7 @@ async function load() {
   cfg.ui_prefs ||= {};
   cfg.ui_prefs.hidden_sensors ||= [];
   cfg.ui_prefs.sensor_aliases ||= {};
+  loadedRegulation = regulation();
   dirty = false;
   pendingPreset = null;
   $('saveBar').hidden = true;
@@ -256,6 +261,9 @@ actions.logout = async () => {
 };
 actions.discard = () => attempt(load);
 actions.save = () => attempt(async () => {
+  // Editing while a behaviour is in use makes this the new Custom setup.
+  const replaces = dirty && status.preset !== 'custom' && Object.keys(cfg.custom || {}).length && regulation() !== loadedRegulation;
+  if (replaces && !confirm('You have a Custom setup saved. This change starts a new one from what is on screen, and the saved one (which curve each fan followed) is replaced. Your curves stay. Continue?')) return;
   if (dirty) await api('/api/v1/config', cfg, 'PUT');
   // After the edits: the behaviour chosen explicitly has the last word.
   if (pendingPreset) await api('/api/v1/preset', { name: pendingPreset });

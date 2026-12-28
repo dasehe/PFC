@@ -37,7 +37,7 @@ Quiet, Balanced and Performance each have read only curves (one for fans, one fo
 1. **BIOS mode**: restore and write nothing.
 2. A sensor at or above the critical temperature: every fan at 100 %. GPU hotspot, junction and memory sensors count 15 °C lower.
 3. **Find it**: the chosen fan at full power, the others quiet (pumps and CPU coolers keep turning; on a warm machine nothing is stopped).
-4. A **load test** or a **learning** session sets the power of its fans; learning gives way to 100 % near the critical temperature.
+4. A **load test**, **Which fan helps** or a **learning** session sets the power of its fans; learning gives way to 100 % near the critical temperature.
 5. Otherwise the fan's curve (hottest or average of its sources, smoothed over the response time, with hysteresis and ramps) or its fixed speed.
 6. No live sensor: give the fan back to the BIOS, or full speed if the BIOS mode is a fixed duty.
 7. Spin guard: floor above the measured stop point, kick start, a higher floor after a stall, stalled fan detection; never below 35 % for a fan never measured.

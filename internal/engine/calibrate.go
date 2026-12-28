@@ -27,7 +27,10 @@ func (e *Engine) cancelCalibrateLocked(cause error) {
 }
 
 // StartCalibrate measures one fan or pump in the background.
-func (e *Engine) StartCalibrate(fanID string) error {
+func (e *Engine) StartCalibrate(fanID string) error { return e.startCalibrate(fanID, false) }
+
+// startCalibrate with gentle never takes the fan below the floor of a pump.
+func (e *Engine) startCalibrate(fanID string, gentle bool) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	var fan *config.FanConfig
@@ -43,7 +46,7 @@ func (e *Engine) StartCalibrate(fanID string) error {
 		return fmt.Errorf("fan %q not found", fanID)
 	case e.calibrate != nil && e.calibrate.Active:
 		return fmt.Errorf("calibration already running")
-	case e.loadTest != nil && e.loadTest.Active:
+	case e.loadTest != nil && e.loadTest.Active, e.influence != nil && e.influence.Active:
 		return fmt.Errorf("a load test is running")
 	case e.cfg.Mode == config.ModeBIOS:
 		return fmt.Errorf("the motherboard controls the fans in BIOS mode: switch to Automatic first")
@@ -54,11 +57,11 @@ func (e *Engine) StartCalibrate(fanID string) error {
 	e.calCancel = cancel
 	e.identify = nil
 	e.calibrate = &CalibrateState{Active: true, FanID: fanID, Kind: fan.Kind, Phase: "max", CurrentPWM: 100}
-	go e.runCalibrate(ctx, cancel, *fan)
+	go e.runCalibrate(ctx, cancel, *fan, gentle)
 	return nil
 }
 
-func (e *Engine) runCalibrate(ctx context.Context, cancel context.CancelCauseFunc, fan config.FanConfig) {
+func (e *Engine) runCalibrate(ctx context.Context, cancel context.CancelCauseFunc, fan config.FanConfig, gentle bool) {
 	defer cancel(nil)
 	rpm := func() int {
 		snap, err := e.hw.Discover()
@@ -81,6 +84,11 @@ func (e *Engine) runCalibrate(ctx context.Context, cancel context.CancelCauseFun
 			}
 		}
 	}
+	careful := gentle && !calib.NeverStops(fan.Kind)
+	kind := fan.Kind
+	if careful {
+		kind = calib.KindPump
+	}
 	res, err := calib.Run(ctx, calib.Fan{
 		Read:  rpm,
 		Sleep: sleep,
@@ -98,7 +106,7 @@ func (e *Engine) runCalibrate(ctx context.Context, cancel context.CancelCauseFun
 			defer e.mu.Unlock()
 			e.calibrate.Phase, e.calibrate.Progress, e.calibrate.CurrentPWM, e.calibrate.CurrentRPM = phase, pct, duty, speed
 		},
-	}, fan.Kind)
+	}, kind)
 
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -119,6 +127,11 @@ func (e *Engine) runCalibrate(ctx context.Context, cancel context.CancelCauseFun
 		}
 		return
 	}
+	summary := res.Summary()
+	if careful {
+		res.Kind = calib.KindFan
+		summary = fmt.Sprintf("%d-%d RPM, measured down to %d%% without stopping it: run All-in-one for the rest", res.MinRPM, res.MaxRPM, calib.PumpFloor)
+	}
 	effMin, effMax := res.EffMin, res.EffMax
 	if effMin < 5 {
 		effMin = 0
@@ -133,7 +146,7 @@ func (e *Engine) runCalibrate(ctx context.Context, cancel context.CancelCauseFun
 		}
 		f.StopPWM, f.StartPWM, f.MinRPM, f.MaxRPM = res.StopPWM, res.StartPWM, res.MinRPM, res.MaxRPM
 		f.EffMinPWM, f.EffMaxPWM, f.LearnedFloor = effMin, effMax, 0
-		f.RPMTable, f.Calibration = res.Table, res.Summary()
+		f.RPMTable, f.Calibration = res.Table, summary
 		if calib.NeverStops(res.Kind) {
 			f.EffMinPWM, f.EffMaxPWM = 0, 100
 			if f.MinPWM < calib.PumpFloor {

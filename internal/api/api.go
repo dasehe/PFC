@@ -348,3 +348,23 @@ func (s *Server) pruneLocked(now time.Time) {
 		}
 	}
 }
+
+// agentUpdate is the release a machine was asked to move to and has not yet.
+// Once it reports it, the request is over: a newer agent installed by hand
+// later is not pulled back.
+func (s *Server) agentUpdate(vm, osName, arch, version string) *updater.ReleaseInfo {
+	s.agentMu.Lock()
+	defer s.agentMu.Unlock()
+	t := s.agentTargets[vm]
+	switch {
+	case t == nil || t.TagName == "" || !strings.HasSuffix(t.AssetName, updater.AssetName("pfc-agent", osName, arch)):
+		return nil
+	case t.TagName != version:
+		return t
+	}
+	delete(s.agentTargets, vm)
+	if b, err := json.MarshalIndent(s.agentTargets, "", "  "); err == nil {
+		_ = os.WriteFile(s.agentTargetsFile(), b, 0o600)
+	}
+	return nil
+}

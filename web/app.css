@@ -83,6 +83,9 @@ main { max-width: 1180px; margin: 0 auto; padding: 4px 20px 90px; }
 fieldset { border: 1px solid var(--line); border-radius: 8px; margin: 8px 0; display: flex; gap: 16px; }
 #aio .card { max-width: 460px; max-height: 92vh; overflow: auto; }
 #sessionStats, #gameReport { overflow-x: auto; }
+table.plain { border-collapse: collapse; width: 100%; font-size: 13px; }
+table.plain td { padding: 6px 8px; border-bottom: 1px solid var(--line); }
+#influence { overflow-x: auto; }
 #gameReport table, #sessionStats table { border-collapse: collapse; width: 100%; font-size: 13px; }
 #gameReport td, #sessionStats td { padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
 .chart text { fill: var(--muted); font-size: 11px; }

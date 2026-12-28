@@ -184,6 +184,28 @@ func (s *Server) coolingRoutes() {
 		writeJSON(w, http.StatusOK, s.eng.LoadTestStatus())
 	})))
 
+	s.mux.Handle("GET /api/v1/influence", s.requireAdmin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, s.eng.InfluenceStatus())
+	})))
+
+	s.mux.Handle("POST /api/v1/influence", s.requireAdmin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			CPULoad bool `json:"cpu_load"`
+			Stop    bool `json:"stop"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if body.Stop {
+			s.eng.StopInfluence()
+		} else if err := s.eng.StartInfluence(body.CPULoad); err != nil {
+			writeError(w, errStatus(err), err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, s.eng.InfluenceStatus())
+	})))
+
 	s.mux.Handle("POST /api/v1/fans/identify", s.requireAdmin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			Driver     string `json:"driver"`
@@ -294,10 +316,7 @@ func (s *Server) coolingRoutes() {
 		if arch == "" {
 			arch = "amd64"
 		}
-		s.agentMu.RLock()
-		target := s.agentTargets[body.OS+"/"+arch]
-		s.agentMu.RUnlock()
-		if target != nil && target.TagName != "" && target.TagName != body.Version {
+		if target := s.agentUpdate(body.VMName, body.OS, arch, body.Version); target != nil {
 			resp["update"] = target
 		}
 		writeJSON(w, http.StatusOK, resp)

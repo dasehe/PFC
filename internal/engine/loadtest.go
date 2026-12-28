@@ -82,7 +82,7 @@ func (e *Engine) StartLoadTest(curve config.CurveConfig, fans []string) error {
 	switch {
 	case e.closed || e.cfg.Mode == config.ModeBIOS:
 		return fmt.Errorf("%w: switch to Automatic first", config.ErrInvalid)
-	case e.loadTest != nil && e.loadTest.Active, e.calibrate != nil && e.calibrate.Active, e.autoSetup != nil && e.autoSetup.Active:
+	case e.measuringLocked():
 		return fmt.Errorf("%w: wait for the running test or setup to finish", config.ErrInvalid)
 	case !slices.ContainsFunc(e.cfg.Fans, func(f config.FanConfig) bool { return f.Enabled && slices.Contains(fans, f.ID) }):
 		return fmt.Errorf("%w: tick which fans follow this curve first", config.ErrInvalid)

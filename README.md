@@ -20,6 +20,7 @@ The host runs on its own at all times. While a virtual machine reports, its temp
 - **Behaviours**: Quiet, Balanced and Performance, each with its own curves, and **Custom** for yours. **Calibrate** adapts one to the machine.
 - **Curves** follow the hottest or the average of the sensors you tick; the editor shows what the curve reads right now. **Auto-tune with CPU load** proposes its points.
 - **Find it** runs one fan at full speed for a few seconds to locate it in the case.
+- **Which fan helps?** tries each fan at full power under load and measures what every temperature does, so you know which ones are worth speeding up.
 
 ### Learns from real use
 - **Sessions**: record a game or a program and get a report: peaks, time over your goal, what each fan did, and each card's hotspot, flagged when it looks like a cooling problem.

@@ -42,6 +42,7 @@ Polling every 2-5 seconds is fine. To be told instead of asking, set the webhook
 | `DELETE /api/v1/sessions/{id}` (0.21) | |
 | `POST /api/v1/sessions/{id}/replay` (0.21) | `{"curve": {...}}`: what a curve would have asked for (read only tokens may call it) |
 | `POST /api/v1/loadtest` (0.20) | `{"curve": {...}, "fans": ["id"]}` or `{"stop": true}`; `GET` for progress |
+| `POST /api/v1/influence` (0.22) | `{"cpu_load": true}` or `{"stop": true}`; `GET` for progress and results |
 | `POST /api/v1/factory-reset` | `{"confirm": "RESET"}`: back to a new installation |
 
 In `summary` and the configuration, a fan's `kind` is `fan`, `cpu` (0.19) or `pump`.
