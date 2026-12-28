@@ -286,6 +286,7 @@ func (s *Server) coolingRoutes() {
 			TTLSeconds int                 `json:"ttl_seconds"`
 			Sensors    []engine.VMSensor   `json:"sensors"`
 			GPUs       []telemetry.GPUInfo `json:"gpus"`
+			CPUPct     *int                `json:"cpu_pct"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
@@ -307,6 +308,7 @@ func (s *Server) coolingRoutes() {
 		}
 		ttl := time.Duration(body.TTLSeconds) * time.Second
 		s.eng.IngestTelemetry(body.VMName, body.OS, body.Arch, body.Version, ttl, body.Sensors, body.GPUs, time.Now())
+		s.eng.IngestLoad(body.VMName, body.CPUPct)
 
 		resp := map[string]any{"status": "accepted"}
 		if gt := s.eng.GPUTargetsForVM(body.VMName); len(gt) > 0 {

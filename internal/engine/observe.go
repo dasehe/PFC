@@ -73,7 +73,9 @@ func (e *Engine) History() *history.Store { return e.history }
 
 // observe runs at the end of every tick, with e.mu held.
 func (e *Engine) observe(now time.Time, fans []FanStatus, failSafe bool, maxTemp float64, vms map[string]VMTelemetry) {
-	if e.sessions != nil {
+	e.hostLoad = e.hostCPU.Percent()
+	// Measurements drive the fans and load the machine on purpose: not a session.
+	if e.sessions != nil && !e.measuringLocked() && e.identify == nil {
 		e.recordLocked(now, fans, vms)
 	}
 	if e.alerts != nil {
@@ -141,6 +143,18 @@ func (e *Engine) observe(now time.Time, fans []FanStatus, failSafe bool, maxTemp
 			}
 		}
 		e.history.Add(now, temps, rpm, fanTemps)
+		load := map[string]float64{}
+		if e.hostLoad != nil {
+			load["CPU"] = float64(*e.hostLoad)
+		}
+		for name, vm := range vms {
+			for _, g := range vm.GPUs {
+				if g.LoadPct != nil {
+					load["GPU "+name] = max(load["GPU "+name], float64(*g.LoadPct))
+				}
+			}
+		}
+		e.history.AddLoad(now, load)
 	}
 }
 
@@ -236,5 +250,31 @@ func (e *Engine) recordLocked(now time.Time, fans []FanStatus, vms map[string]VM
 		}
 		readings[keys[f.ID]] = sessions.Fan{Pct: f.TargetPWM, RPM: f.RPM, Fixed: fixed}
 	}
-	e.sessions.Add(now, temps, readings, machines, spots)
+	load, power := map[string]float64{}, map[string]float64{}
+	if e.hostLoad != nil {
+		load["CPU"] = float64(*e.hostLoad)
+	}
+	for name, vm := range vms {
+		if vm.CPUPct != nil {
+			load["VM "+name] = float64(*vm.CPUPct)
+		}
+		for _, g := range vm.GPUs {
+			key := "GPU " + name
+			if g.LoadPct != nil {
+				load[key] = max(load[key], float64(*g.LoadPct))
+			}
+			if g.PowerW > 0 {
+				power[key] += g.PowerW
+			}
+		}
+	}
+	behaviour := e.cfg.Preset
+	if e.cfg.Mode == config.ModeBIOS {
+		behaviour = ""
+		for k, f := range readings {
+			f.Fixed = true // the motherboard's doing: nothing to learn from
+			readings[k] = f
+		}
+	}
+	e.sessions.Add(now, temps, readings, machines, sessions.Extra{Spots: spots, Load: load, Power: power, Behaviour: behaviour})
 }

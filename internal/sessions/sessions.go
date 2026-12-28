@@ -40,6 +40,33 @@ type Sample struct {
 	Fans  map[string]Fan     `json:"fans,omitempty"`
 	// Spots is the hottest point of each graphics card that reports it.
 	Spots map[string]float64 `json:"spots,omitempty"`
+	// Load (percent) and Power (watts): "CPU" is the host, "GPU x" a card and
+	// "VM x" the processor inside a guest.
+	Load  map[string]float64 `json:"load,omitempty"`
+	Power map[string]float64 `json:"power,omitempty"`
+	// Mode is the behaviour at this moment, empty when it is the session's.
+	Mode string `json:"mode,omitempty"`
+}
+
+// BIOS marks the moments the motherboard was in control.
+const BIOS = "bios"
+
+// Extra is what a moment may carry besides temperatures and fans.
+type Extra struct {
+	Spots, Load, Power map[string]float64
+	// Behaviour in use right now, empty under BIOS.
+	Behaviour string
+}
+
+// behaviourAt names the behaviour of a moment of x, empty for BIOS.
+func behaviourAt(x Session, p Sample) string {
+	switch p.Mode {
+	case "":
+		return x.Behaviour
+	case BIOS:
+		return ""
+	}
+	return p.Mode
 }
 
 // Session is one recording.
@@ -97,7 +124,7 @@ func (s *Store) Start(now time.Time, name, behaviour string, learn bool) (Sessio
 }
 
 // Add records a moment of the running session, if there is one.
-func (s *Store) Add(now time.Time, temps map[string]float64, fans map[string]Fan, machines []string, spots ...map[string]float64) {
+func (s *Store) Add(now time.Time, temps map[string]float64, fans map[string]Fan, machines []string, more ...Extra) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	a := s.active
@@ -106,8 +133,14 @@ func (s *Store) Add(now time.Time, temps map[string]float64, fans map[string]Fan
 	}
 	s.lastIn = now
 	x := Sample{T: now.Unix(), Temps: temps, Fans: fans}
-	if len(spots) > 0 && len(spots[0]) > 0 {
-		x.Spots = spots[0]
+	for _, m := range more {
+		x.Spots, x.Load, x.Power = m.Spots, m.Load, m.Power
+		if m.Behaviour != a.Behaviour {
+			x.Mode = m.Behaviour
+			if x.Mode == "" {
+				x.Mode = BIOS
+			}
+		}
 	}
 	a.Samples = append(a.Samples, x)
 	a.End = now.Unix()
@@ -122,6 +155,16 @@ func (s *Store) Add(now time.Time, temps map[string]float64, fans map[string]Fan
 		_ = s.write(*a)
 		s.saved = now
 	}
+}
+
+// Recording is the name of the running session, empty if none.
+func (s *Store) Recording() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.active == nil {
+		return ""
+	}
+	return s.active.Name
 }
 
 // Stop ends the running session.

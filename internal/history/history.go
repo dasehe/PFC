@@ -31,6 +31,8 @@ type Sample struct {
 	RPM   map[string]float64 `json:"rpm,omitempty"`
 	// FanTemps is, by fan name, the temperature that fan was following.
 	FanTemps map[string]float64 `json:"fan_temps,omitempty"`
+	// Load is how busy the processor and the cards were, in percent.
+	Load map[string]float64 `json:"load,omitempty"`
 }
 
 // Store holds the samples in memory and saves them to disk now and then.
@@ -164,6 +166,20 @@ func (s *Store) Rename(names map[string]string) {
 	for _, series := range [][]Sample{s.Fine, s.Long, s.recent} {
 		for i := range series {
 			series[i].RPM, series[i].FanTemps = move(series[i].RPM), move(series[i].FanTemps)
+		}
+	}
+}
+
+// AddLoad completes the samples just added at now with the load.
+func (s *Store) AddLoad(now time.Time, load map[string]float64) {
+	if len(load) == 0 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, series := range [][]Sample{s.Fine, s.Long, s.recent} {
+		if n := len(series); n > 0 && series[n-1].T == now.Unix() {
+			series[n-1].Load = load
 		}
 	}
 }

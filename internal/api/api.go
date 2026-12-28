@@ -240,8 +240,35 @@ func (s *Server) requireAdmin(next http.Handler) http.Handler {
 			writeError(w, http.StatusForbidden, "admin permission required")
 			return
 		}
+		if name := s.recordingName(); name != "" && changesCooling(r) {
+			writeError(w, http.StatusConflict, fmt.Sprintf("%q is being recorded: stop the session before changing anything", name))
+			return
+		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// recordingName is the session being recorded, empty if none.
+func (s *Server) recordingName() string {
+	if st := s.eng.Sessions(); st != nil {
+		return st.Recording()
+	}
+	return ""
+}
+
+// changesCooling reports whether a request would alter what a recording is
+// measuring: everything that writes, except the recording itself, accounts and
+// notifications.
+func changesCooling(r *http.Request) bool {
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		return false
+	}
+	for _, free := range []string{"/api/v1/sessions", "/api/v1/auth/", "/api/v1/alerts", "/api/v1/backup/inspect"} {
+		if strings.HasPrefix(r.URL.Path, free) {
+			return false
+		}
+	}
+	return true
 }
 
 func bearer(r *http.Request) string {

@@ -18,7 +18,7 @@ function proposalBox(list, button) {
   if (!p) return html`<p class="muted">Record at least a few minutes to get a proposal.</p>`;
   return html`<p><b>Proposal: fans around ${p.power_pct} %${p.predicted_c ? `, about ${p.predicted_c} °C` : ''}</b> <span class="muted">(goal ${p.target_c} °C)</span></p>
     <p class="muted">${p.points.map(x => `${x.temp_c}° → ${x.pwm} %`).join(', ')}. ${p.note}</p>
-    <div class="row admin"><button class="primary" data-act="${button}">Use it for this game</button></div>`;
+    <div class="row admin"><button class="primary lockable" data-act="${button}">Use it for this game</button></div>`;
 }
 
 async function loadSessions() {
@@ -59,9 +59,11 @@ async function showGame(name) {
 actions.record = () => attempt(async () => {
   await api('/api/v1/sessions', { name: $('sessionName').value, learn: $('learnOn').checked });
   await loadSessions();
+  await checkRecording();
 });
 actions.stopRecord = () => attempt(async () => {
   const done = await api('/api/v1/sessions/stop', {});
+  await checkRecording();
   await loadSessions();
   await showSession(done.id);
 });
@@ -97,9 +99,12 @@ async function showSession(id) {
   const find = (list, name) => list.find(x => x.name === name);
   const temp = x => (x ? `${x.max} °C max · ${x.avg} avg · ${x.above_pct} % over ${x.target}°` : '—');
   const fan = x => (x ? `${x.avg_pct} % avg · ${x.max_pct} % max · ${x.avg_rpm} RPM · ${x.swings} swings/10 min` : '—');
+  const use = (x, unit) => (x ? `${x.avg} ${unit} avg · ${x.max} ${unit} max` : '—');
   const spot = x => (x ? `${x.max} °C max · ${x.gap}° over the GPU usually, ${x.max_gap}° at most` : '—');
   $('sessionStats').innerHTML = html`<table><thead>${row('', s.name, other?.session.name)}</thead><tbody>
     ${r.temps.map(t => row(t.name, temp(t), temp(other && find(other.report.temps, t.name))))}
+    ${(r.loads || []).map(x => row(`${x.name} load`, use(x, '%'), use(other && find(other.report.loads || [], x.name), '%')))}
+    ${(r.powers || []).map(x => row(`${x.name} power`, use(x, 'W'), use(other && find(other.report.powers || [], x.name), 'W')))}
     ${(r.spots || []).map(x => row(`${x.name} hotspot`, spot(x), spot(other && find(other.report.spots || [], x.name))))}
     ${r.fans.map(f => row(f.name, fan(f), fan(other && find(other.report.fans, f.name))))}</tbody></table>`;
 }

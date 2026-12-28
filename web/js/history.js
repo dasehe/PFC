@@ -20,6 +20,7 @@ async function loadHistory() {
   const { samples } = await api('/api/v1/history?range=' + $('histRange').value);
   lineChart($('histTemps'), samples, 'temps', ' °C');
   lineChart($('histRPM'), samples, 'rpm', ' RPM');
+  lineChart($('histLoad'), samples, 'load', ' %');
 }
 $('histRange').addEventListener('change', () => attempt(loadHistory));
 

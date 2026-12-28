@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.23.0-dev
+
+- Agents report how busy the processor and the graphics card are and the card's power; the host measures its own processor. Shown on the card, in History and in session reports, and used to tell which minutes of a recording were under load.
+- While a session is being recorded nothing that affects the cooling can be changed (behaviour, mode, settings, calibrations, tests, updates): the page says so and the server refuses it until you stop. A recording also knows the behaviour of each moment. Moments under BIOS or while PFC measures something are not used to learn.
+
 ## 0.22.0-dev
 
 - **Which fan helps?** (Settings): under load, each fan in turn goes to full power and the change in every temperature is measured, so you know which ones are worth speeding up (`/api/v1/influence`).

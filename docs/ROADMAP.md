@@ -20,7 +20,7 @@ In this order:
 - [x] Judge all the recordings of a game together and advise the behaviour that suits it.
 - [x] Which fan helps which temperature: vary them one at a time during a load.
 
-The guest agent would also report GPU use and power draw, so load is known and not only temperature.
+- [x] The guest agent reports processor and GPU use and power draw, so load is known and not only temperature.
 
 ## Ideas for later
 - [ ] Behaviour per virtual machine: switch to Performance when the gaming VM starts and back when it stops.

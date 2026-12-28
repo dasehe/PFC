@@ -51,7 +51,7 @@ func CollectAll() ([]SensorReading, []GPUInfo) {
 		}
 	}
 
-	if cmdOut, err := exec.Command("nvidia-smi", "--query-gpu=name,temperature.gpu,fan.speed", "--format=csv,noheader,nounits").Output(); err == nil {
+	if cmdOut, err := exec.Command("nvidia-smi", "--query-gpu=name,temperature.gpu,fan.speed,utilization.gpu,power.draw", "--format=csv,noheader,nounits").Output(); err == nil {
 		for i, line := range strings.Split(strings.TrimSpace(string(cmdOut)), "\n") {
 			parts := strings.Split(line, ",")
 			if len(parts) < 2 {
@@ -79,11 +79,25 @@ func CollectAll() ([]SensorReading, []GPUInfo) {
 				TempEdgeC: temp,
 				FanPct:    fanPct,
 			})
+			if len(parts) >= 4 {
+				last := &gpus[len(gpus)-1]
+				last.LoadPct, last.PowerW = smiLoad(parts[3:])
+			}
 		}
 	}
 	for i := range gpus {
 		if f, ok := hwmonFan(strings.TrimRight(gpus[i].ID, "0123456789")); ok {
 			gpus[i].FanRPM, gpus[i].FanPct = f.RPM, f.PWM*100/255
+		}
+		if gpus[i].LoadPct == nil && strings.HasPrefix(gpus[i].ID, "amdgpu") {
+			if cards, _ := pathGlob("/sys/class/drm/card*/device"); len(cards) > 0 {
+				for _, c := range cards {
+					if load, w := amdLoad(c); load != nil {
+						gpus[i].LoadPct, gpus[i].PowerW = load, w
+						break
+					}
+				}
+			}
 		}
 		gpus[i].setControl(describeFanControl(gpus[i].ID))
 	}

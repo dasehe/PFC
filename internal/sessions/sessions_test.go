@@ -271,3 +271,41 @@ func TestFansThatCoolNothingAreKeptLow(t *testing.T) {
 		t.Fatalf("learning steps counted as swings: %+v", r.Fans)
 	}
 }
+
+func TestLoadIsReportedAndBehaviourChangesAreSplit(t *testing.T) {
+	s := Open(filepath.Join(t.TempDir(), "s"))
+	t0 := time.Unix(1_700_000_000, 0)
+	if _, err := s.Start(t0, "Game", "balanced", false); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 200 {
+		e := Extra{Behaviour: "balanced", Load: map[string]float64{"CPU": 20, "GPU vDSH": 90}, Power: map[string]float64{"GPU vDSH": 150}}
+		if i >= 100 {
+			e.Behaviour = "quiet"
+		}
+		if i >= 180 {
+			e.Behaviour = ""
+		}
+		s.Add(t0.Add(time.Duration(i)*step), map[string]float64{Hottest: 60}, map[string]Fan{"Rear": {Pct: 30}}, nil, e)
+	}
+	done, _ := s.Stop()
+	x, err := s.Get(done.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := Analyse(x, Targets{CPU: 72, GPU: 72})
+	if len(r.Loads) != 2 || r.Loads[1].Name != "GPU vDSH" || r.Loads[1].Avg != 90 || r.Powers[0].Max != 150 {
+		t.Fatalf("%+v %+v", r.Loads, r.Powers)
+	}
+	if !strings.Contains(strings.Join(r.Advice, " "), "Balanced, Quiet, BIOS") {
+		t.Fatalf("%v", r.Advice)
+	}
+	g := Judge([]Session{x}, Targets{CPU: 72, GPU: 72})
+	got := map[string]int{}
+	for _, tr := range g.Trials {
+		got[tr.Behaviour] = int(tr.Seconds)
+	}
+	if len(got) != 3 || got["balanced"] < 190 || got["quiet"] < 150 || got[""] < 30 {
+		t.Fatalf("%+v", g.Trials)
+	}
+}

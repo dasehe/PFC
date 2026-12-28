@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strings"
 )
 
 // Goals are what the user can ask a game's cooling for, with the temperature
@@ -31,7 +32,7 @@ type Proposal struct {
 	Note       string  `json:"note"`
 }
 
-type reading struct{ power, temp float64 }
+type reading struct{ power, temp, load float64 } // load -1: unknown
 
 // movedPower averages the fans cooling can actually steer.
 func movedPower(x Sample) (float64, bool) {
@@ -47,18 +48,38 @@ func movedPower(x Sample) (float64, bool) {
 	return float64(sum) / float64(n), true
 }
 
+// busyLoad is how hard the processor or a card must work for a minute to say
+// something about the fans under load.
+const busyLoad = 40.0
+
+// busiest is the highest load of the processor or any card at a moment.
+func busiest(x Sample) (float64, bool) {
+	top, ok := 0.0, false
+	for name, v := range x.Load {
+		if name == "CPU" || strings.HasPrefix(name, "GPU ") {
+			top, ok = max(top, v), true
+		}
+	}
+	return top, ok
+}
+
 // readings are one minute averages of fan power and hottest temperature,
 // leaving out the minute after the fans changed speed (still settling).
 func readings(s Session) []reading {
 	var all []reading
-	var temp, power float64
+	var temp, power, load float64
+	loaded := 0
 	var n int
 	var from int64
 	flush := func() {
 		if n >= window/int(step.Seconds())/2 {
-			all = append(all, reading{power / float64(n), temp / float64(n)})
+			r := reading{power / float64(n), temp / float64(n), -1}
+			if loaded > 0 {
+				r.load = load / float64(loaded)
+			}
+			all = append(all, r)
 		}
-		temp, power, n = 0, 0, 0
+		temp, power, n, load, loaded = 0, 0, 0, 0, 0
 	}
 	for _, x := range s.Samples {
 		t, ok := x.Temps[Hottest]
@@ -73,6 +94,9 @@ func readings(s Session) []reading {
 			continue
 		}
 		temp, power, n = temp+t, power+p, n+1
+		if l, ok := busiest(x); ok {
+			load, loaded = load+l, loaded+1
+		}
 		if x.T-from >= window-int64(step.Seconds()) {
 			flush()
 		}
@@ -104,7 +128,8 @@ func learn(recordings []Session, busyLevel float64) cooling {
 		for _, r := range readings(s) {
 			// Idle minutes say little about the fans under load. The level
 			// is taken from the busy end: a recording may start mid game.
-			if r.temp >= max(45, busyLevel-20) {
+			// Known load says it outright; without it, the temperature does.
+			if r.load >= busyLoad || (r.load < 0 && r.temp >= max(45, busyLevel-20)) {
 				busy = append(busy, r)
 			}
 		}

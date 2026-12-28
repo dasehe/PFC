@@ -167,6 +167,32 @@ addEventListener('scroll', forget, { passive: true });
 let loadedRegulation = '';
 const regulation = () => JSON.stringify([cfg.fans.map(f => [f.id, f.mode || 'curve', f.curve_id, f.manual_pwm]), cfg.curves]);
 
+// While a session is recorded nothing that affects the cooling can change:
+// the server refuses it and the page says why.
+let recording = '';
+function locked() {
+  if (recording) toast(`"${recording}" is being recorded: stop the session before changing anything`, true);
+  return Boolean(recording);
+}
+async function checkRecording() {
+  const active = (await api('/api/v1/sessions')).sessions.find(s => s.active);
+  recording = active?.name || '';
+  document.body.classList.toggle('recording', Boolean(active));
+  $('recBadge').hidden = !active;
+  $('recBadge').textContent = active ? `● Recording ${active.name}` : '';
+  $('lockBanner').hidden = !active || !isAdmin();
+  $('lockText').textContent = active ? `"${active.name}" is being recorded: changes are locked until you stop it.` : '';
+}
+// Clicks on a locked control explain themselves instead of doing nothing.
+document.addEventListener('click', e => {
+  if (recording && e.target.closest('.lockable, #modeSwitch, #presetSwitch')) {
+    e.stopPropagation();
+    e.preventDefault();
+    locked();
+  }
+}, true);
+setInterval(() => { if (cfg && $('login').hidden && !document.hidden) checkRecording().catch(() => {}); }, 4000);
+
 async function load() {
   [cfg, hw, status] = await Promise.all([api('/api/v1/config'), api('/api/v1/hardware'), api('/api/v1/status')]);
   cfg.fans ||= [];
@@ -201,6 +227,7 @@ async function connect() {
     applyRole();
     await load();
     resumeWizard().catch(() => {});
+    checkRecording().catch(() => {});
     if (isAdmin()) checkUpdate().catch(() => {}); // offline is fine
   } catch (e) {
     $('health').textContent = 'No connection';
@@ -279,6 +306,7 @@ document.addEventListener('click', e => {
   if (sub) return showSub(sub.dataset.sub);
   const mode = e.target.closest('#modeSwitch button');
   if (mode && mode.dataset.mode !== cfg.mode) {
+    if (locked()) return;
     return attempt(async () => { await api('/api/v1/mode', { mode: mode.dataset.mode }); await load(); });
   }
   const preset = e.target.closest('#presetSwitch button');
@@ -286,6 +314,7 @@ document.addEventListener('click', e => {
     const name = preset.dataset.preset === status.preset ? null : preset.dataset.preset;
     if (name === pendingPreset) return;
     if (dirty) return toast('Save or discard your changes first', true);
+    if (locked()) return;
     pendingPreset = name;
     $('saveBar').hidden = !name;
     updateLive();

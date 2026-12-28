@@ -40,7 +40,7 @@ func CollectAll() ([]SensorReading, []GPUInfo) {
 
 	// 2. NVIDIA GPU telemetry via nvidia-smi (PATH or default NVSMI install dir).
 	if nvCmd := findNvidiaSMI(); nvCmd != "" {
-		if cmdOut, err := hiddenCmd(nvCmd, "--query-gpu=name,temperature.gpu,fan.speed", "--format=csv,noheader,nounits").Output(); err == nil {
+		if cmdOut, err := hiddenCmd(nvCmd, "--query-gpu=name,temperature.gpu,fan.speed,utilization.gpu,power.draw", "--format=csv,noheader,nounits").Output(); err == nil {
 			for i, line := range strings.Split(strings.TrimSpace(string(cmdOut)), "\n") {
 				parts := strings.Split(line, ",")
 				if len(parts) < 2 {
@@ -68,6 +68,10 @@ func CollectAll() ([]SensorReading, []GPUInfo) {
 					TempEdgeC: temp,
 					FanPct:    fanPct,
 				})
+				if len(parts) >= 4 {
+					last := &gpus[len(gpus)-1]
+					last.LoadPct, last.PowerW = smiLoad(parts[3:])
+				}
 			}
 		}
 	}

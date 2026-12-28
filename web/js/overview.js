@@ -27,10 +27,10 @@ function fanCard(f, i) {
     <div class="bar"><i id="bar-${i}"></i></div>
     <div class="muted" id="src-${i}"></div>
     <div class="error" id="err-${i}"></div>
-    <div class="row admin"><button data-act="findFan" data-i="${i}" id="find-${i}" title="This fan runs at full speed for 15 seconds while the others stop (a pump stays at its minimum)">Find it: full speed 15 s</button></div>
+    <div class="row admin"><button class="lockable" data-act="findFan" data-i="${i}" id="find-${i}" title="This fan runs at full speed for 15 seconds while the others stop (a pump stays at its minimum)">Find it: full speed 15 s</button></div>
     <div id="live-${i}" class="plot"></div>
     <div class="muted">${f.calibration || 'Not calibrated yet'}</div>
-    <details class="admin" data-fan-details="${f.id}" ${openFans.has(f.id) ? 'open' : ''}>
+    <details class="admin lockable" data-fan-details="${f.id}" ${openFans.has(f.id) ? 'open' : ''}>
       <summary>Settings</summary>
       ${f.rpm_table?.length > 1 ? html`<div class="muted">Measured speed (RPM) at each power</div><div data-cal="${i}"></div>` : ''}
       <div class="pair">
@@ -207,7 +207,8 @@ function updateLive() {
   }
   gpus.forEach((g, i) => {
     $('gtemp-' + i).textContent = `${g.temp_edge_c.toFixed(0)} °C`;
-    $('gfan-' + i).textContent = g.fan_rpm ? `${g.fan_rpm} RPM · ${g.fan_pct} %` : g.fan_pct ? `fan ${g.fan_pct} %` : 'fan stopped';
+    const work = (g.load_pct !== undefined ? `load ${g.load_pct} % · ` : '') + (g.power_w ? `${Math.round(g.power_w)} W · ` : '');
+    $('gfan-' + i).textContent = work + (g.fan_rpm ? `${g.fan_rpm} RPM · ${g.fan_pct} %` : g.fan_pct ? `fan ${g.fan_pct} %` : 'fan stopped');
   });
 
   if ($('sensorBox').open) renderSensors();

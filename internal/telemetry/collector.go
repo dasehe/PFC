@@ -30,6 +30,9 @@ type GPUInfo struct {
 	// Agents older than v0.14 send neither.
 	FanControl *bool  `json:"fan_control,omitempty"`
 	Note       string `json:"note,omitempty"`
+	// LoadPct is how busy the card is (nil: unknown) and PowerW what it draws.
+	LoadPct *int    `json:"load_pct,omitempty"`
+	PowerW  float64 `json:"power_w,omitempty"`
 }
 
 // AgentConfig holds local VM agent settings.

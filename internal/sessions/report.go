@@ -61,6 +61,9 @@ type Report struct {
 	Curve []Point `json:"curve,omitempty"`
 	// Spots describes the hottest point of each graphics card.
 	Spots []SpotStats `json:"spots,omitempty"`
+	// Loads and Powers summarise how hard the machine worked.
+	Loads  []UseStats `json:"loads,omitempty"`
+	Powers []UseStats `json:"powers,omitempty"`
 	// Proposals has the curve suggested for each goal.
 	Proposals []Proposal `json:"proposals,omitempty"`
 }
@@ -150,6 +153,11 @@ func Analyse(s Session, t Targets) Report {
 	}
 	advise(&r, s, t)
 	r.Spots = spotStats(s.Samples)
+	r.Loads = useStats(s.Samples, func(x Sample) map[string]float64 { return x.Load })
+	r.Powers = useStats(s.Samples, func(x Sample) map[string]float64 { return x.Power })
+	if used := behaviours(s); len(used) > 1 {
+		r.Advice = append(r.Advice, "The behaviour changed during this recording ("+strings.Join(used, ", ")+"): each part is judged with its own.")
+	}
 	r.Proposals = Propose([]Session{s})
 	return r
 }
@@ -283,5 +291,39 @@ func spotStats(samples []Sample) []SpotStats {
 		out = append(out, s)
 	}
 	slices.SortFunc(out, func(a, b SpotStats) int { return strings.Compare(a.Name, b.Name) })
+	return out
+}
+
+// UseStats is the average and peak of one load or power reading.
+type UseStats struct {
+	Name string  `json:"name"`
+	Avg  float64 `json:"avg"`
+	Max  float64 `json:"max"`
+}
+
+func useStats(samples []Sample, of func(Sample) map[string]float64) []UseStats {
+	sum, top, n := map[string]float64{}, map[string]float64{}, map[string]int{}
+	for _, x := range samples {
+		for k, v := range of(x) {
+			sum[k], n[k], top[k] = sum[k]+v, n[k]+1, max(top[k], v)
+		}
+	}
+	var out []UseStats
+	for k := range sum {
+		out = append(out, UseStats{Name: k, Avg: round1(sum[k] / float64(n[k])), Max: round1(top[k])})
+	}
+	slices.SortFunc(out, func(a, b UseStats) int { return strings.Compare(a.Name, b.Name) })
+	return out
+}
+
+// behaviours lists, in order of appearance, what was in use during x.
+func behaviours(x Session) []string {
+	var out []string
+	for _, p := range x.Samples {
+		name := titles[behaviourAt(x, p)]
+		if !slices.Contains(out, name) {
+			out = append(out, name)
+		}
+	}
 	return out
 }

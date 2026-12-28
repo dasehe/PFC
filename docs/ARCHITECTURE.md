@@ -46,7 +46,7 @@ The server restores the BIOS modes on exit; `systemd` runs `pfc-server -restore`
 
 ## Learning from sessions
 
-A session stores temperatures (processor, each guest GPU and their hottest), GPU hotspots and every fan's power and speed every 2 s, up to 6 h, in `/var/lib/pfc/sessions/`. With learning on, after 3 minutes the fans are held at 45, 80, 60 and 95 % in 3 minute steps. One minute averages under load are fitted to *temperature = a + b · power*; the proposal for a goal (80, 72 or 65 °C) is the power that line needs. Without enough variation in power nothing is predicted.
+A session stores temperatures (processor, each guest GPU and their hottest), GPU hotspots, processor and card load, card power and every fan's power and speed every 2 s, up to 6 h, in `/var/lib/pfc/sessions/`. With learning on, after 3 minutes the fans are held at 45, 80, 60 and 95 % in 3 minute steps. One minute averages under load are fitted to *temperature = a + b · power*; the proposal for a goal (80, 72 or 65 °C) is the power that line needs. Without enough variation in power nothing is predicted.
 
 ## Guests
 

@@ -118,12 +118,14 @@ func main() {
 		client.Transport = &http.Transport{TLSClientConfig: tlsutil.PinnedConfig(cfg.Fingerprint)}
 	}
 	var lastGPUs []telemetry.GPUInfo
+	var cpu telemetry.CPUMeter
 	send := func() (*updater.ReleaseInfo, map[string]telemetry.GPUDirective, error) {
 		if !cfg.Enabled {
 			return nil, nil, nil
 		}
 		sensors, gpus := telemetry.CollectAll()
 		lastGPUs = gpus
+		cpuPct := cpu.Percent()
 		payload := map[string]any{
 			"vm_name":     cfg.VMName,
 			"os":          runtime.GOOS,
@@ -132,6 +134,7 @@ func main() {
 			"ttl_seconds": cfg.TTLSeconds,
 			"sensors":     sensors,
 			"gpus":        gpus,
+			"cpu_pct":     cpuPct,
 		}
 		body, _ := json.Marshal(payload)
 		url := strings.TrimRight(cfg.ServerURL, "/") + "/api/v1/telemetry"

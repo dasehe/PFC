@@ -35,6 +35,8 @@ nav button.active { color: var(--text); border-bottom-color: var(--accent); }
 .segmented.compact button { padding: 3px 9px; font-size: 12px; }
 .small { font-size: 11px; }
 .badge { margin-left: auto; padding: 4px 10px; border-radius: 99px; border: 1px solid var(--line); font-size: 12px; }
+.rec { margin-left: auto; color: var(--bad); font-size: 12px; font-weight: 600; }
+.rec:not([hidden]) + .badge { margin-left: 0; }
 .badge.ok { color: var(--ok); border-color: var(--ok); }
 .badge.warn { color: var(--warn); border-color: var(--warn); }
 .badge.bad { color: #fff; background: var(--bad); border-color: var(--bad); }
@@ -136,3 +138,10 @@ body.viewer .admin { display: none !important; }
   #presetSwitch button { flex: 1; padding: 6px 4px; }
   main { padding-left: 12px; padding-right: 12px; }
 }
+
+/* A recording in progress: what would change it is dimmed; charts, values and
+   the other tabs keep working. */
+body.recording #modeSwitch, body.recording #presetSwitch, body.recording #calibrateProfile, body.recording #editCurves,
+body.recording .lockable, body.recording #fans details, body.recording [id^="find-"], body.recording #gpuSection .pair,
+body.recording [data-act=useSession], body.recording [data-act=useGame], body.recording [data-act=sessionCurve] { opacity: .45; cursor: not-allowed; }
+body.recording .lockable *, body.recording #fans details *:not(summary):not(svg) { cursor: not-allowed; }

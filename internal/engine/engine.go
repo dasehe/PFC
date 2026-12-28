@@ -37,6 +37,7 @@ type VMTelemetry struct {
 	Version   string              `json:"version,omitempty"`
 	Sensors   []VMSensor          `json:"sensors"`
 	GPUs      []telemetry.GPUInfo `json:"gpus,omitempty"`
+	CPUPct    *int                `json:"cpu_pct,omitempty"` // processor load inside the guest
 	UpdatedAt time.Time           `json:"updated_at"`
 	ExpiresAt time.Time           `json:"expires_at"`
 }
@@ -156,6 +157,8 @@ type Engine struct {
 	calibrate  *CalibrateState
 	autoSetup  *AutoSetupState
 	loadTest   *LoadTest
+	hostCPU    telemetry.CPUMeter
+	hostLoad   *int // processor load of the host at the last tick
 	influence  *Influence
 	sessions   *sessions.Store
 	relief     bool                  // learning paused: the machine got hot
@@ -233,6 +236,17 @@ func (e *Engine) IngestTelemetry(vmName, osName, arch, version string, ttl time.
 		GPUs:      gpus,
 		UpdatedAt: now,
 		ExpiresAt: now.Add(ttl),
+	}
+}
+
+// IngestLoad adds the processor load of the report just ingested.
+func (e *Engine) IngestLoad(vm string, cpu *int) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if x, ok := e.vms[config.CleanName(vm)]; ok && cpu != nil {
+		v := min(max(*cpu, 0), 100)
+		x.CPUPct = &v
+		e.vms[x.VMName] = x
 	}
 }
 

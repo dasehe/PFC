@@ -23,7 +23,7 @@ An administrator creates a token in **Settings -> Access -> API tokens**. Send i
 |---|---|
 | `GET /api/v1/summary` | `mode` (`bios` or `auto`), `preset`, `fail_safe`, `temps[] {name, temp_c}`, `fans[] {id, name, kind, rpm, pwm_pct, error}`, `alerts[]`, `updated_at` |
 | `GET /api/v1/alerts` | `events[] {time, key, message, resolved}`, `active[]` |
-| `GET /api/v1/history?range=10s\|30s\|1m\|5m\|10m\|30m\|1h\|6h\|24h\|7d` | `samples[] {t, temps{}, rpm{}, fan_temps{}}` |
+| `GET /api/v1/history?range=10s\|30s\|1m\|5m\|10m\|30m\|1h\|6h\|24h\|7d` | `samples[] {t, temps{}, rpm{}, fan_temps{}, load{}}` |
 | `GET /api/v1/sessions` (0.21) | `sessions[] {id, name, behaviour, machines, start, end, active, learn}` |
 | `GET /api/v1/sessions/{id}?cpu=&gpu=` (0.21) | `session` with `samples[]`, and `report {seconds, temps[], fans[], spots[], advice[], behaviour, proposals[]}` |
 | `GET /api/v1/games` (0.21) | `games[] {name, sessions, seconds}` |
@@ -32,6 +32,8 @@ An administrator creates a token in **Settings -> Access -> API tokens**. Send i
 Polling every 2-5 seconds is fine. To be told instead of asking, set the webhook address in **Settings -> Notifications**.
 
 ## 4. Change (administrator token)
+
+While a session is being recorded (0.23), requests that would affect the cooling are refused with `409`; stop the session first.
 
 | Request | Body |
 |---|---|

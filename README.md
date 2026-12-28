@@ -25,6 +25,7 @@ The host runs on its own at all times. While a virtual machine reports, its temp
 ### Learns from real use
 - **Sessions**: record a game or a program and get a report: peaks, time over your goal, what each fan did, and each card's hotspot, flagged when it looks like a cooling problem.
 - Say whether you want it **quieter, balanced or coolest** and apply a curve for that game in one click. Several recordings of the same game are judged together.
+- While recording, everything that affects the cooling is locked, and the agents' processor, graphics card and power readings are stored with it.
 - Optionally PFC **tries several fan speeds while you play**, to learn how your temperatures respond and predict the result.
 - Compare two recordings, or see **what another curve would have done** over one.
 

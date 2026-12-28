@@ -57,6 +57,8 @@ const (
 	adlPMLogFanRPM      = 14
 	adlPMLogFanPct      = 15
 	adlPMLogTempHotspot = 27
+	adlPMLogGfxActivity = 19
+	adlPMLogASICPower   = 23 // watts
 )
 
 // collectAMDGPUTemps reads GPU temperatures and fan telemetry via atiadlxx.dll (AMD Adrenalin).
@@ -113,6 +115,13 @@ func collectAMDGPUTemps() ([]SensorReading, []GPUInfo) {
 					}
 					if fPct := pm.Sensors[adlPMLogFanPct]; fPct.Supported != 0 && fPct.Value >= 0 {
 						gpu.FanPct = int(fPct.Value)
+					}
+					if a := pm.Sensors[adlPMLogGfxActivity]; a.Supported != 0 && a.Value >= 0 && a.Value <= 100 {
+						v := int(a.Value)
+						gpu.LoadPct = &v
+					}
+					if w := pm.Sensors[adlPMLogASICPower]; w.Supported != 0 && w.Value > 0 && w.Value < 1000 {
+						gpu.PowerW = float64(w.Value)
 					}
 					gpus = append(gpus, gpu)
 					return out, gpus

@@ -105,15 +105,22 @@ func Judge(recordings []Session, t Targets) GameReport {
 		for _, f := range Analyse(x, t).Fans {
 			swings[f.Name] += f.Swings * float64(length)
 		}
-		tr := trials[x.Behaviour]
-		if tr == nil {
-			tr = &sum{trial: Trial{Behaviour: x.Behaviour}}
-			trials[x.Behaviour] = tr
-		}
-		tr.trial.Sessions++
-		tr.trial.Seconds += length
-		for _, p := range x.Samples {
+		// Each moment counts for the behaviour in use then.
+		counted := map[string]bool{}
+		for i, p := range x.Samples {
+			name := behaviourAt(x, p)
+			tr := trials[name]
+			if tr == nil {
+				tr = &sum{trial: Trial{Behaviour: name}}
+				trials[name] = tr
+			}
+			if !counted[name] {
+				tr.trial.Sessions, counted[name] = tr.trial.Sessions+1, true
+			}
 			tr.samples++
+			if i > 0 {
+				tr.trial.Seconds += min(p.T-x.Samples[i-1].T, int64(2*step.Seconds()))
+			}
 			over := false
 			for n, v := range p.Temps {
 				over = over || v > targetOf(n, t)
