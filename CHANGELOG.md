@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.21.2-dev
+
+- When the fans were tried at several speeds and cooled nothing, the proposal keeps them low and says so (it used to claim they had not varied, and raise them).
+- The speed changes made while learning are no longer reported as fans hunting.
+
 ## 0.21.1-dev
 
 Fixes from a code review:

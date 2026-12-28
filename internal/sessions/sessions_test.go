@@ -249,3 +249,25 @@ func TestRenameAndPrune(t *testing.T) {
 		t.Fatalf("%v %+v", err, x.Samples)
 	}
 }
+
+// Seen with a card that has its own fan: the case fans went from 45 to 95 %
+// and the temperature did not move.
+func TestFansThatCoolNothingAreKeptLow(t *testing.T) {
+	x := Session{Name: "Game", Learn: true}
+	at := int64(1_700_000_000)
+	for _, step := range [][2]float64{{45, 66}, {80, 66.4}, {60, 65.8}, {95, 66.2}} {
+		for range 90 {
+			x.Samples = append(x.Samples, Sample{T: at, Temps: map[string]float64{Hottest: step[1]}, Fans: map[string]Fan{"Rear": {Pct: int(step[0])}}})
+			at += 2
+		}
+	}
+	x.Start, x.End = x.Samples[0].T, at
+	for _, p := range Propose([]Session{x}) {
+		if p.PowerPct > 45 || p.PredictedC == 0 || !strings.Contains(p.Note, "no measurable difference") {
+			t.Fatalf("%+v", p)
+		}
+	}
+	if r := Analyse(x, Targets{CPU: 72, GPU: 72}); r.Fans[0].Swings != 0 {
+		t.Fatalf("learning steps counted as swings: %+v", r.Fans)
+	}
+}

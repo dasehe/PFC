@@ -93,6 +93,9 @@ type cooling struct {
 	lowest      float64 // fan power range seen
 	highest     float64
 	ok          bool
+	// noEffect: the power varied enough and the temperature did not follow.
+	noEffect bool
+	mean     float64 // temperature under load
 }
 
 func learn(recordings []Session, busyLevel float64) cooling {
@@ -116,13 +119,15 @@ func learn(recordings []Session, busyLevel float64) cooling {
 		c.lowest, c.highest = min(c.lowest, r.power), max(c.highest, r.power)
 	}
 	n := float64(len(busy))
+	c.mean = sy / n
 	d := n*sxx - sx*sx
 	if c.highest-c.lowest < minSpread || d == 0 {
 		return c
 	}
 	c.slope = (n*sxy - sx*sy) / d
 	c.base = (sy - c.slope*sx) / n
-	c.ok = c.slope < -0.02 // more air must cool, or the load changed instead
+	c.ok = c.slope < -0.02 // more air must cool
+	c.noEffect = !c.ok
 	return c
 }
 
@@ -164,6 +169,14 @@ func Propose(recordings []Session) []Proposal {
 			}
 			if power < c.lowest-10 || power > c.highest+10 {
 				p.Note += " That speed is outside what was tried, so take it as an estimate."
+			}
+		} else if c.noEffect {
+			// Tried, and running the fans harder cooled nothing: keep them low.
+			power = max(25, min(c.lowest, 40))
+			p.PredictedC = round1(c.mean)
+			p.Note = "The fans were tried at different speeds and made no measurable difference to this temperature (a card with its own fan, or a load that kept changing), so they are kept low."
+			if c.mean > p.TargetC+2 {
+				p.Note += " It stays above the goal: look at the cooling of whatever is hot."
 			}
 		} else {
 			// Nothing to predict with: start from what was used and lean by goal.

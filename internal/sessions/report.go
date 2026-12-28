@@ -141,7 +141,9 @@ func Analyse(s Session, t Targets) Report {
 			}
 		}
 		f.AvgPct, f.AvgRPM = sumP/len(v), sumR/len(v)
-		if r.Seconds >= 120 { // a rate from a few seconds means nothing
+		// A rate from a few seconds means nothing, and while learning the
+		// changes are PFC's own.
+		if r.Seconds >= 120 && !s.Learn {
 			f.Swings = round1(float64(swings) * 600 / float64(r.Seconds))
 		}
 		r.Fans = append(r.Fans, f)
