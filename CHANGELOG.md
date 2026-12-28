@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.21.3-dev
+
+- A reading taken while a fan was still coasting below its stop point no longer stays in its measured curve.
+
 ## 0.21.2-dev
 
 - When the fans were tried at several speeds and cooled nothing, the proposal keeps them low and says so (it used to claim they had not varied, and raise them).

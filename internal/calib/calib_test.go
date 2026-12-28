@@ -226,3 +226,26 @@ func TestPumpThatStallsAboveTheFloorIsKeptAboveIt(t *testing.T) {
 		t.Fatalf("rpm %d, %+v", s.rpm, r)
 	}
 }
+
+// Seen on an it8689: at 17 %, under its stop point, the fan was still coasting
+// at 635 RPM when read again.
+func TestNothingSpinsBelowTheStopPoint(t *testing.T) {
+	s := &sim{stop: 18, start: 22, sat: 100, max: 1300}
+	f := s.fan()
+	coasting := f.Read
+	f.Read = func() int {
+		if s.duty == 17 {
+			return 635
+		}
+		return coasting()
+	}
+	r, err := Run(context.Background(), f, KindFan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range r.Table {
+		if p.PWM < r.StopPWM && p.RPM != 0 {
+			t.Fatalf("%d %% reads %d below the stop point %d: %+v", p.PWM, p.RPM, r.StopPWM, r.Table)
+		}
+	}
+}

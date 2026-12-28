@@ -487,6 +487,15 @@ func Run(ctx context.Context, fan Fan, kind string) (Result, error) {
 		}
 		table[d] = got
 	}
+	// Below the stop point the fan stands still by definition. A reading taken
+	// there while it was still coasting would draw a curve that goes down.
+	if res.CanStop {
+		for d := range table {
+			if d < res.StopPWM {
+				table[d] = 0
+			}
+		}
+	}
 	res.Table = clean(table, &res.NoisyTach)
 	res.ErrorPct = math.Round(res.ErrorPct*10) / 10
 	r.pct = 100
