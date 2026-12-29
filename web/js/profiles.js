@@ -51,8 +51,8 @@ function sensorChoices(curve, attr) {
   const hidden = new Set(cfg.ui_prefs.hidden_sensors);
   const all = [
     ...status.temps.filter(t => !hidden.has(t.id) || has('host', t.id)).map(t => ['host', t.id, alias('host:' + t.id, t.label)]),
-    ['gpus', '', 'Every virtual machine GPU'],
-    ...Object.values(status.vms || {}).flatMap(vm => (vm.sensors || []).map(s => ['vm:' + vm.vm_name, s.id, `${s.label || s.id} (${vm.vm_name})`])),
+    ['gpus', '', anyGPU()],
+    ...vmSensors(has),
   ];
   return all.map(([source, sensor, label]) => html`<label class="row"><input type="checkbox" ${attr} data-source="${source}" data-sensor="${sensor}" ${has(source, sensor) ? 'checked' : ''}/> ${label}</label>`);
 }

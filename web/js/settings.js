@@ -391,6 +391,18 @@ function renderCurveChart() {
     <button class="ghost danger" data-act="removePoint" data-i="${i}" title="Remove point ${number(i)}">×</button></div>`).join('');
 }
 
+// "gpus": the card of whichever machine is running.
+const anyGPU = () => html`<span data-help="The temperature of the graphics card in whichever virtual machine is running (the hottest, if several). Tick this for fans that must cool the card. Other readings of a card, such as its hotspot, are listed apart.">Graphics card (whichever VM has it)</span>`;
+
+// The readings of the machines. With a single machine its own card would say
+// the same as the line above, so it is only listed if already ticked.
+function vmSensors(ticked) {
+  const machines = new Set([...(cfg.vms || []).map(v => v.name), ...Object.keys(status.vms || {})]);
+  return Object.values(status.vms || {}).flatMap(vm => (vm.sensors || [])
+    .filter(s => machines.size > 1 || s.id !== 'gpu_edge' || ticked('vm:' + vm.vm_name, s.id))
+    .map(s => ['vm:' + vm.vm_name, s.id, `${s.label || s.id} (${vm.vm_name})`]));
+}
+
 function renderCurveForm() {
   const c = curve();
   if (!c) return ($('curveForm').innerHTML = '');
@@ -399,8 +411,8 @@ function renderCurveForm() {
   const hidden = new Set(cfg.ui_prefs.hidden_sensors);
   const sources = [
     ...status.temps.filter(t => !hidden.has(t.id) || has('host', t.id)).map(t => box('host', t.id, html`${alias('host:' + t.id, t.label)} <span class="muted">${t.driver}</span>`)),
-    box('gpus', '', 'Every virtual machine GPU'),
-    ...Object.values(status.vms || {}).flatMap(vm => (vm.sensors || []).map(s => box('vm:' + vm.vm_name, s.id, html`${s.label || s.id} <span class="muted">${vm.vm_name}</span>`))),
+    box('gpus', '', anyGPU()),
+    ...vmSensors(has).map(([source, sensor, label]) => box(source, sensor, label)),
   ];
   const num = (label, key, help) => html`<label data-help="${help}">${label}</label><input type="number" step="any" min="0" data-curve="${key}" value="${c[key] || 0}" />`;
   const followers = cfg.fans.filter(f => f.curve_id === c.id && f.mode !== 'manual').map(f => f.name);

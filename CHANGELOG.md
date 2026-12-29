@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.26.3-dev
+
+- The sensor "Every virtual machine GPU" is now "Graphics card (whichever VM has it)", with an explanation, and a single machine's card is no longer offered twice.
+
 ## 0.26.2-dev
 
 - Curves PFC makes by itself (suggested groups, game profiles, new groups) react faster.
