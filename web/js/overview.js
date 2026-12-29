@@ -169,7 +169,7 @@ function drawFanCharts() {
 }
 
 async function loadFanCharts() {
-  if (!cfg?.fans.length || !$('login').hidden || document.hidden || !$('tab-overview').classList.contains('active')) return;
+  if (!cfg || !status || !cfg.fans.length && !gpuList().length || !$('login').hidden || document.hidden || !$('tab-overview').classList.contains('active')) return;
   liveSamples = (await api('/api/v1/history?range=' + liveRange)).samples;
   drawFanCharts();
 }
@@ -226,7 +226,7 @@ function renderGPUs(gpus) {
           ${c.mode === 'curve' ? html`<label>Curve</label><select data-gpu="${i}" data-key="curve_id">${option('own', 'Its own', own(g, c) ? 'own' : '')}${cfg.curves.filter(x => !x.id.startsWith('gpu-') && (!x.profile && !x.id.startsWith('cp-') || x.id === c.curve_id)).map(x => option(x.id, x.name, c.curve_id))}</select>` : ''}
         </div>${c.mode === 'curve' && own(g, c) ? ownCurve(g, i, own(g, c)) : ''}`;
     return html`<div class="card"><div class="row between"><h2>${g.name}</h2><span class="tag">${g.vm}</span></div>
-      <div class="row between"><span class="big" id="gtemp-${i}"></span><span class="muted" id="gfan-${i}"></span></div>${control}</div>`;
+      <div class="row between"><span class="big" id="gtemp-${i}"></span><span class="muted" id="gfan-${i}"></span></div><div id="glive-${i}" class="plot"></div>${control}</div>`;
   }).join('');
   $('gpus').querySelectorAll('input, select').forEach(el => { el.disabled = cfg.mode === 'bios'; });
 }
@@ -278,7 +278,7 @@ function updateLive() {
     $('err-' + i).textContent = f.last_error || '';
   });
 
-  $('gpuSection').hidden = !gpus.length;
+  $('gpuSection').hidden = !gpus.length || fanView === 'curves';
   const keys = gpus.map(g => g.key + g.fan_control).join();
   if (keys !== gpuKeys) {
     gpuKeys = keys;

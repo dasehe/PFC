@@ -21,6 +21,8 @@ async function loadHistory() {
   lineChart($('histTemps'), samples, 'temps', ' °C');
   lineChart($('histRPM'), samples, 'rpm', ' RPM');
   lineChart($('histLoad'), samples, 'load', ' %');
+  $('histCardBox').hidden = !samples.some(s => s.card_fan);
+  if (!$('histCardBox').hidden) lineChart($('histCards'), samples, 'card_fan', ' %');
 }
 $('histRange').addEventListener('change', () => attempt(loadHistory));
 

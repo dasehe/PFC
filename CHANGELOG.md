@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.26.4-dev
+
+- Virtual machine graphics cards now appear in the Curves view with their curve or fixed speed, have a live chart in the Cards view, and their fan is kept in History.
+
 ## 0.26.3-dev
 
 - The sensor "Every virtual machine GPU" is now "Graphics card (whichever VM has it)", with an explanation, and a single machine's card is no longer offered twice.

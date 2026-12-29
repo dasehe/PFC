@@ -39,21 +39,50 @@ function actionCurve(points, temp, duty) {
 }
 
 function sensorNames(curve) {
-  return curve.sources.map(s => s.source === 'gpus' ? 'graphics cards' : s.source === 'host' ? alias('host:' + s.sensor_id, status.temps.find(t => t.id === s.sensor_id)?.label || s.sensor_id) : s.source.slice(3)).join(curve.combine_mode === 'avg' ? ' + ' : ', ');
+  return curve.sources.map(s => s.source === 'gpus' ? 'graphics cards' : s.source === 'host' ? alias('host:' + s.sensor_id, status.temps.find(t => t.id === s.sensor_id)?.label || s.sensor_id) : `${status.vms?.[s.source.slice(3)]?.sensors?.find(x => x.id === s.sensor_id)?.label || s.sensor_id} (${s.source.slice(3)})`).join(curve.combine_mode === 'avg' ? ' + ' : ', ');
+}
+
+// The temperature a curve is reading now, from what the page knows.
+function curveReading(curve) {
+  const values = curve.sources.flatMap(s => s.source === 'gpus' ? gpuList().map(g => g.temp_edge_c)
+    : s.source === 'host' ? status.temps.filter(t => t.id === s.sensor_id).map(t => t.temp_c)
+      : (status.vms?.[s.source.slice(3)]?.sensors || []).filter(x => x.id === s.sensor_id).map(x => x.temp_c)).filter(v => v > 0);
+  if (!values.length) return 0;
+  return curve.combine_mode === 'avg' ? values.reduce((a, b) => a + b, 0) / values.length : Math.max(...values);
+}
+
+// The cards of the virtual machines, with the same two pictures.
+function cardCurves(cards) {
+  cards.forEach((g, i) => {
+    const c = (cfg.gpu_controls || []).find(x => x.id === g.key) || { mode: 'auto' };
+    const drive = g.fan_control === false || status.mode === 'bios' ? 'auto' : c.mode;
+    const curve = drive === 'curve' && cfg.curves.find(x => x.id === c.curve_id);
+    const temp = curve ? curveReading(curve) : g.temp_edge_c;
+    $(`gnow-${i}`).textContent = `${Math.round(g.temp_edge_c)} °C · fan ${g.fan_pct} %${g.fan_rpm ? ` · ${g.fan_rpm} RPM` : ''}`;
+    paint($(`gcurve-${i}`), curve ? actionCurve(curve.points, temp, g.fan_pct)
+      : drive === 'fixed' ? actionCurve([{ temp_c: 20, pwm: c.fixed_pwm }], 0, 0)
+        : html`<p class="muted">${g.fan_control === false ? `Fan control not available: ${g.note || 'not supported'}.` : status.mode === 'bios' ? 'The motherboard is in control: the driver manages the card.' : 'The card driver controls this fan.'}</p>`);
+    $(`gsrc-${i}`).textContent = curve ? `Follows: ${sensorNames(curve)}` : drive === 'fixed' ? `Fixed at ${c.fixed_pwm} %` : '';
+  });
 }
 
 function renderCurvesView() {
-  const on = fanView === 'curves' && cfg.fans.length > 0;
+  const cards = gpuList();
+  const on = fanView === 'curves' && (cfg.fans.length > 0 || cards.length > 0);
+  $('gpuSection').hidden = on || !cards.length;
   $('fans').hidden = on;
   $('curvesView').hidden = !on;
   document.querySelectorAll('#fanViews button').forEach(b => b.classList.toggle('active', b.dataset.view === fanView));
-  $('fanViews').hidden = !cfg.fans.length;
+  $('fanViews').hidden = !cfg.fans.length && !cards.length;
   if (!on) return;
   const groups = curveGroups();
   // The frame changes only with the groups; what moves is filled in below.
   paint($('curvesView'), html`${groups.map((g, k) => html`<div class="card curveCard">
     <div class="row between wrap"><h2>${g.name}</h2><span class="muted" id="cnow-${k}"></span></div>
-    <div class="curveRow"><div><div id="ccurve-${k}"></div><div class="muted small" id="csrc-${k}"></div></div><div class="plot" id="ctime-${k}"></div></div></div>`)}`);
+    <div class="curveRow"><div><div id="ccurve-${k}"></div><div class="muted small" id="csrc-${k}"></div></div><div class="plot" id="ctime-${k}"></div></div></div>`)}
+    ${cards.length ? html`<h2 class="section">Virtual machine GPUs</h2>` : ''}${cards.map((g, i) => html`<div class="card curveCard">
+    <div class="row between wrap"><h2>${g.name} <span class="tag">${g.vm}</span></h2><span class="muted" id="gnow-${i}"></span></div>
+    <div class="curveRow"><div><div id="gcurve-${i}"></div><div class="muted small" id="gsrc-${i}"></div></div><div class="plot" id="gtime-${i}"></div></div></div>`)}`);
   groups.forEach((g, k) => {
     const live = g.fans.map(f => status.fans.find(s => s.id === f.id)).filter(Boolean);
     const temp = live[0]?.source_temp_c || 0, duty = live[0]?.target_pwm || 0;
@@ -64,10 +93,30 @@ function renderCurvesView() {
       : g.mode === 'manual' ? actionCurve([{ temp_c: 20, pwm: g.manual }], 0, 0) : html`<p class="muted">No curve.</p>`);
     $(`csrc-${k}`).textContent = bios ? '' : curve ? `Follows: ${sensorNames(curve)}` : g.mode === 'manual' ? `Fixed at ${g.manual} %` : '';
   });
+  cardCurves(cards);
   drawGroupCharts();
 }
 
+// Temperature, fan and load of each card over time, in its card of either view.
+function drawCardCharts() {
+  const span = liveSeconds[liveRange], end = liveSamples.at(-1)?.t || 0, recent = liveSamples.filter(s => s.t >= end - span);
+  const range = $('liveRanges').querySelector('.active')?.textContent || '';
+  gpuList().forEach((g, i) => {
+    const key = `GPU ${g.vm}`, series = field => recent.filter(s => s[field]?.[key] !== undefined).map(s => [s.t, s[field][key]]);
+    for (const box of [$(`glive-${i}`), $(`gtime-${i}`)]) {
+      // What is not on screen is not drawn: it would take a wrong width.
+      if (!box || !box.offsetParent) continue;
+      const temps = series('temps'), fan = series('card_fan'), load = series('load');
+      if (temps.length < 2) { box.innerHTML = '<div class="muted">Collecting data…</div>'; continue; }
+      const legend = html`<div class="legend muted">${fan.length ? html`<span class="speed">● Fan</span>` : ''}${load.length ? html`<span class="line4">● Load</span>` : ''}<span class="temp">● Temperature: <b>${Math.round(temps.at(-1)[1])} °C</b></span></div>`;
+      drawChart(box, [{ name: 'Fan', color: 'var(--accent)', points: fan }, { name: 'Load', color: 'var(--muted)', points: load }, { name: 'Temperature', color: 'var(--hot)', points: temps, right: true, unit: ' °C' }],
+        { extra: String(legend), x0: end - span, x1: end, height: box.id.startsWith('gtime') ? 180 : 96, unit: ' %', max: 100, label: t => new Date(t * 1000).toLocaleTimeString(), when: t => t === end ? 'now' : t === end - span ? `−${range}` : '' });
+    }
+  });
+}
+
 function drawGroupCharts() {
+  drawCardCharts();
   if (fanView !== 'curves') return;
   const span = liveSeconds[liveRange], end = liveSamples.at(-1)?.t || 0, recent = liveSamples.filter(s => s.t >= end - span);
   const keys = new Map(), seen = new Set();

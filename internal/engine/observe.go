@@ -168,18 +168,22 @@ func (e *Engine) observe(now time.Time, fans []FanStatus, failSafe bool, maxTemp
 			}
 		}
 		e.history.Add(now, temps, rpm, fanTemps)
-		load := map[string]float64{}
+		load, cardFan := map[string]float64{}, map[string]float64{}
 		if e.hostLoad != nil {
 			load["CPU"] = float64(*e.hostLoad)
 		}
 		for name, vm := range vms {
 			for _, g := range vm.GPUs {
+				// A card whose fan PFC cannot drive reports none.
+				if g.FanControl == nil || *g.FanControl || g.FanPct > 0 {
+					cardFan["GPU "+name] = max(cardFan["GPU "+name], float64(g.FanPct))
+				}
 				if g.LoadPct != nil {
 					load["GPU "+name] = max(load["GPU "+name], float64(*g.LoadPct))
 				}
 			}
 		}
-		e.history.AddLoad(now, load)
+		e.history.AddLoad(now, load, cardFan)
 	}
 }
 

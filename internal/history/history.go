@@ -33,6 +33,8 @@ type Sample struct {
 	FanTemps map[string]float64 `json:"fan_temps,omitempty"`
 	// Load is how busy the processor and the cards were, in percent.
 	Load map[string]float64 `json:"load,omitempty"`
+	// CardFan is the fan of each graphics card, in percent of its power.
+	CardFan map[string]float64 `json:"card_fan,omitempty"`
 }
 
 // Store holds the samples in memory and saves them to disk now and then.
@@ -170,16 +172,21 @@ func (s *Store) Rename(names map[string]string) {
 	}
 }
 
-// AddLoad completes the samples just added at now with the load.
-func (s *Store) AddLoad(now time.Time, load map[string]float64) {
-	if len(load) == 0 {
+// AddLoad completes the samples just added at now with the load and the card
+// fans.
+func (s *Store) AddLoad(now time.Time, load map[string]float64, cardFan ...map[string]float64) {
+	var fans map[string]float64
+	if len(cardFan) > 0 {
+		fans = cardFan[0]
+	}
+	if len(load) == 0 && len(fans) == 0 {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, series := range [][]Sample{s.Fine, s.Long, s.recent} {
 		if n := len(series); n > 0 && series[n-1].T == now.Unix() {
-			series[n-1].Load = load
+			series[n-1].Load, series[n-1].CardFan = load, fans
 		}
 	}
 }
