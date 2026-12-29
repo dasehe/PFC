@@ -4,6 +4,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -54,6 +55,7 @@ type fanRuntimeState struct {
 	stalls         int
 	hasState       bool
 	smoothC        float64
+	risingS        float64 // how long the reading has been far above smoothC
 	smoothed       bool
 	turningAt      int // duty it was last seen turning at; 0 if not driven
 }
@@ -422,11 +424,30 @@ func (e *Engine) RemoveVM(name string) error {
 	return config.Save(e.cfgPath, e.cfg)
 }
 
-// SetGPUControl updates or creates a GPUControlConfig and persists it.
-func (e *Engine) SetGPUControl(ctrl config.GPUControlConfig) error {
+// SetGPUControl updates or creates a GPUControlConfig and persists it. With a
+// curve given, that becomes the card's own curve and is the one it follows.
+func (e *Engine) SetGPUControl(ctrl config.GPUControlConfig, own *config.CurveConfig) (config.GPUControlConfig, error) {
 	ctrl.ID, ctrl.Name, ctrl.Mode, ctrl.CurveID = config.CleanName(ctrl.ID), config.CleanName(ctrl.Name), config.CleanName(ctrl.Mode), config.CleanName(ctrl.CurveID)
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	if own != nil {
+		c := *own
+		c.ID, c.Name, c.Profile = "gpu-"+ctrl.ID, config.CleanName(ctrl.Name+" (own)"), ""
+		c.Points = slices.Clone(c.Points)
+		slices.SortFunc(c.Points, func(a, b config.CurvePoint) int { return cmp.Compare(a.TempC, b.TempC) })
+		next := *e.cfg
+		next.Curves = slices.Clone(e.cfg.Curves)
+		if i := slices.IndexFunc(next.Curves, func(x config.CurveConfig) bool { return x.ID == c.ID }); i >= 0 {
+			next.Curves[i] = c
+		} else {
+			next.Curves = append(next.Curves, c)
+		}
+		if err := config.Validate(&next); err != nil {
+			return ctrl, err
+		}
+		e.cfg.Curves, ctrl.CurveID, ctrl.Mode = next.Curves, c.ID, "curve"
+		e.fanState = map[string]*fanRuntimeState{}
+	}
 	found := false
 	for i := range e.cfg.GPUControls {
 		if e.cfg.GPUControls[i].ID == ctrl.ID {
@@ -438,7 +459,7 @@ func (e *Engine) SetGPUControl(ctrl config.GPUControlConfig) error {
 	if !found {
 		e.cfg.GPUControls = append(e.cfg.GPUControls, ctrl)
 	}
-	return config.Save(e.cfgPath, e.cfg)
+	return ctrl, config.Save(e.cfgPath, e.cfg)
 }
 
 func (e *Engine) Config() config.Config {
@@ -747,7 +768,7 @@ func (e *Engine) Step(now time.Time) {
 		case hasTemp:
 			fs.SourceLabel = curve.Name
 			st := e.stateFor(fan.ID)
-			targetPWM = clampPWM(evalCurveWithSmoothing(curve, st.smooth(tempC, curve.ResponseS, dt), st, dt), fan.MinPWM, fan.MaxPWM)
+			targetPWM = clampPWM(st.follow(curve, tempC, e.cfg.CriticalTempC, dt), fan.MinPWM, fan.MaxPWM)
 		default:
 			// No curve or no live sensor: never guess a low speed.
 			delete(e.fanState, fan.ID)
@@ -811,7 +832,7 @@ func (e *Engine) Step(now time.Time) {
 						st = &fanRuntimeState{}
 						e.fanState["gpu:"+gc.ID] = st
 					}
-					pwm := evalCurveWithSmoothing(curve, st.smooth(tempC, curve.ResponseS, dt), st, dt)
+					pwm := st.follow(curve, tempC, e.cfg.CriticalTempC, dt)
 					newGPUTargets[gc.ID] = GPUFanDirective{Mode: "manual", PWM: clampPWM(pwm, gc.MinPWM, gc.MaxPWM)}
 				}
 			}

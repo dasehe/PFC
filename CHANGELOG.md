@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.26.2-dev
+
+- Curves PFC makes by itself (suggested groups, game profiles, new groups) react faster.
+- A sudden rise is no longer held back by a calm curve: after a few seconds the averaged temperature stays within 8 °C of the reading, and from 10 °C under the emergency temperature fans follow the reading and speed up at once.
+- Virtual machine graphics cards can have their own curve, edited on their card.
+- Subprofile groups with their own curve now have response time, hysteresis, speed up, slow down and how several sensors combine.
+
 ## 0.26.1-dev
 
 - Overview as **Cards** or **Curves**: for each fan group, its curve with what it does now, and temperature and speed over time.

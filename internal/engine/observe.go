@@ -22,7 +22,32 @@ func (st *fanRuntimeState) smooth(tempC, responseS, dt float64) float64 {
 		return tempC
 	}
 	st.smoothC += (tempC - st.smoothC) * min(1, dt/responseS)
+	// Averaging hides short spikes, not a rise that stays: once the reading has
+	// been far above for a few seconds, the average follows close behind.
+	if tempC-st.smoothC <= maxRiseLagC {
+		st.risingS = 0
+	} else if st.risingS += dt; st.risingS >= riseHoldS {
+		st.smoothC = tempC - maxRiseLagC
+	}
 	return st.smoothC
+}
+
+const (
+	// maxRiseLagC is how far under the reading an averaged temperature may be.
+	maxRiseLagC = 8.0
+	riseHoldS   = 4.0
+	// urgentMarginC below the emergency temperature, curves act on the reading
+	// itself and speed up at once, whatever their response settings say.
+	urgentMarginC = 10.0
+)
+
+// follow is what a curve asks for at this reading.
+func (st *fanRuntimeState) follow(curve config.CurveConfig, tempC, criticalC, dt float64) int {
+	smoothed := st.smooth(tempC, curve.ResponseS, dt)
+	if tempC >= criticalC-urgentMarginC {
+		st.smoothC, smoothed, curve.RampUpPctPerS = tempC, tempC, 0
+	}
+	return evalCurveWithSmoothing(curve, smoothed, st, dt)
 }
 
 // Observe connects the alert manager and the history store.

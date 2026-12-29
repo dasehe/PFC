@@ -65,6 +65,7 @@ main { max-width: 1180px; margin: 0 auto; padding: 4px 20px 90px; }
 .chip { border-radius: 99px; padding: 3px 10px; font-size: 12px; }
 .unassigned { border: 1px dashed var(--warn); border-radius: 8px; padding: 8px 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .spark { width: 100%; height: 56px; }
+.ownCurve { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
 .spark polyline { fill: none; stroke: var(--accent); stroke-width: 2; }
 .spacer { flex: 1; }
 details.more { margin: 8px 0; }

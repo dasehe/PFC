@@ -264,17 +264,22 @@ func (s *Server) coolingRoutes() {
 	})))
 
 	s.mux.Handle("POST /api/v1/gpus/control", s.requireAdmin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var ctrl config.GPUControlConfig
-		if err := json.NewDecoder(r.Body).Decode(&ctrl); err != nil {
+		var body struct {
+			config.GPUControlConfig
+			Curve *config.CurveConfig `json:"curve"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
+		ctrl := body.GPUControlConfig
 		if ctrl.ID == "" {
 			writeError(w, http.StatusBadRequest, "id is required")
 			return
 		}
-		if err := s.eng.SetGPUControl(ctrl); err != nil {
-			writeError(w, http.StatusInternalServerError, err.Error())
+		ctrl, err := s.eng.SetGPUControl(ctrl, body.Curve)
+		if err != nil {
+			writeError(w, errStatus(err), err.Error())
 			return
 		}
 		s.eng.Step(time.Now())

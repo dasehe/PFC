@@ -4,6 +4,7 @@
 // Subprofiles of Custom: the fans in groups, each group with its own curve or
 // speed. A fan is in one group of a subprofile at most.
 let draft = null; // the subprofile being edited
+const openResponse = new Set(); // whose response settings are unfolded
 
 const profileList = () => cfg.cooling_profiles || [];
 const profileFans = () => cfg.fans.filter(f => f.enabled && !['nouveau', 'amdgpu'].includes(f.driver));
@@ -15,11 +16,11 @@ const unassigned = () => profileFans().filter(f => !draft.groups.some(g => g.fan
 const fits = (group, id) => !group.fans.length || isPump(group.fans[0]) === isPump(id);
 
 const newCurveFor = () => ({
-  combine_mode: 'max', sources: [], response_s: 30, hysteresis_c: 3, ramp_up_pct_per_s: 10, ramp_down_pct_per_s: 2,
+  combine_mode: 'max', sources: [], response_s: 8, hysteresis_c: 3, ramp_up_pct_per_s: 15, ramp_down_pct_per_s: 2,
   points: [{ temp_c: 45, pwm: 25 }, { temp_c: 60, pwm: 40 }, { temp_c: 70, pwm: 65 }, { temp_c: 80, pwm: 100 }],
 });
 
-const savedCurves = () => cfg.curves.filter(c => !c.profile && !c.id.startsWith('cp-'));
+const savedCurves = () => cfg.curves.filter(c => !c.profile && !c.id.startsWith('cp-') && !c.id.startsWith('gpu-'));
 const linked = g => !g.curve && savedCurves().find(c => c.id === g.curve_id);
 
 function newGroup(fans = []) {
@@ -44,15 +45,41 @@ function sparkline(points) {
   return html`<svg class="spark" viewBox="0 0 240 64" aria-hidden="true"><polyline points="${line}" /></svg>`;
 }
 
-function sensorChoices(g, i) {
-  const has = (source, sensor) => g.curve.sources.some(s => s.source === source && (s.sensor_id || '') === sensor);
+// attr says whose curve it is, for the change handlers: a group or a card.
+function sensorChoices(curve, attr) {
+  const has = (source, sensor) => curve.sources.some(s => s.source === source && (s.sensor_id || '') === sensor);
   const hidden = new Set(cfg.ui_prefs.hidden_sensors);
   const all = [
     ...status.temps.filter(t => !hidden.has(t.id) || has('host', t.id)).map(t => ['host', t.id, alias('host:' + t.id, t.label)]),
     ['gpus', '', 'Every virtual machine GPU'],
     ...Object.values(status.vms || {}).flatMap(vm => (vm.sensors || []).map(s => ['vm:' + vm.vm_name, s.id, `${s.label || s.id} (${vm.vm_name})`])),
   ];
-  return all.map(([source, sensor, label]) => html`<label class="row"><input type="checkbox" data-g="${i}" data-source="${source}" data-sensor="${sensor}" ${has(source, sensor) ? 'checked' : ''}/> ${label}</label>`);
+  return all.map(([source, sensor, label]) => html`<label class="row"><input type="checkbox" ${attr} data-source="${source}" data-sensor="${sensor}" ${has(source, sensor) ? 'checked' : ''}/> ${label}</label>`);
+}
+
+// The same settings any curve has: how calmly it reacts.
+function responseSettings(curve, attr, key) {
+  const num = (label, name, help) => html`<label data-help="${help}">${label}</label><input type="number" step="any" min="0" ${attr} data-key="${name}" value="${curve[name] || 0}" />`;
+  return html`<details data-response="${key}" ${openResponse.has(key) ? 'open' : ''}><summary>Response and hysteresis</summary><div class="pair">
+    <label data-help="With more than one temperature: follow the hottest one or their average.">Several sensors</label><select ${attr} data-key="combine_mode">${option('max', 'Use the hottest', curve.combine_mode)}${option('avg', 'Use the average', curve.combine_mode)}</select>
+    ${num('Response time (s)', 'response_s', 'Short temperature spikes are averaged over this time. Longer is calmer.')}
+    ${num('Hysteresis (°C)', 'hysteresis_c', 'The temperature must drop this much before the fan slows down, so it does not keep changing.')}
+    ${num('Speed up (% per s)', 'ramp_up_pct_per_s', '0 is immediate')}
+    ${num('Slow down (% per s)', 'ramp_down_pct_per_s', '0 is immediate')}
+  </div></details>`;
+}
+
+// Sets one response setting of a curve from its field.
+function setResponse(curve, key, value) {
+  if (key === 'combine_mode') curve.combine_mode = value;
+  else curve[key] = Math.min(key === 'response_s' ? 120 : 100, Math.max(0, +value || 0));
+}
+const responseKeys = ['combine_mode', 'response_s', 'hysteresis_c', 'ramp_up_pct_per_s', 'ramp_down_pct_per_s'];
+
+function curvePointRows(points, attr, remove) {
+  return points.map((p, k) => html`<div class="point"><input type="number" min="20" max="100" ${attr} data-point="${k}" data-key="temp_c" value="${p.temp_c}" aria-label="Temperature" /><span>°C →</span>
+    <input type="number" min="0" max="100" ${attr} data-point="${k}" data-key="pwm" value="${p.pwm}" aria-label="Power" /><span>%</span>
+    <button type="button" class="ghost danger" data-act="${remove}" ${attr} data-point="${k}" title="Remove point">×</button></div>`);
 }
 
 function groupCard(g, i) {
@@ -68,12 +95,11 @@ function groupCard(g, i) {
     ${curve && savedCurves().length ? html`<label class="row">Curve <select data-g="${i}" data-key="curve_id">${option('', 'Its own', shared ? shared.id : '')}${savedCurves().map(c => option(c.id, c.name, shared ? shared.id : ''))}</select></label>` : ''}
     ${shared ? html`${sparkline(shared.points)}<button type="button" class="link" data-act="openCurve" data-id="${shared.id}">Edit this curve</button>` : ''}
     ${curve && !shared ? html`${sparkline(g.curve.points)}
-      <div class="points">${g.curve.points.map((p, k) => html`<div class="point"><input type="number" min="20" max="100" data-g="${i}" data-point="${k}" data-key="temp_c" value="${p.temp_c}" aria-label="Temperature" /><span>°C →</span>
-        <input type="number" min="0" max="100" data-g="${i}" data-point="${k}" data-key="pwm" value="${p.pwm}" aria-label="Power" /><span>%</span>
-        <button type="button" class="ghost danger" data-act="removeGroupPoint" data-g="${i}" data-point="${k}" title="Remove point">×</button></div>`)}
+      <div class="points">${curvePointRows(g.curve.points, html`data-g="${i}"`, 'removeGroupPoint')}
         <button type="button" class="link" data-act="addGroupPoint" data-g="${i}">+ point</button></div>
       <label class="row"><input type="checkbox" data-g="${i}" data-key="auto_sensors" ${g.auto_sensors ? 'checked' : ''} /> <span data-help="The processor for a CPU cooler or radiator; processor and graphics cards for the rest.">Automatic sensors</span></label>
-      ${g.auto_sensors ? '' : html`<div class="sensorList">${sensorChoices(g, i)}</div>`}` : ''}
+      ${g.auto_sensors ? '' : html`<div class="sensorList">${sensorChoices(g.curve, html`data-g="${i}"`)}</div>`}
+      ${responseSettings(g.curve, html`data-g="${i}"`, `g${i}`)}` : ''}
   </div>`;
 }
 
@@ -98,6 +124,7 @@ function renderSubprofiles() {
 
 async function openDraft(path) {
   draft = await api(path);
+  openResponse.clear();
   draft.name ||= '';
   draft.groups ||= [];
   for (const g of draft.groups) if (g.mode === 'curve' && !linked(g)) g.curve ||= newCurveFor();
@@ -167,6 +194,14 @@ async function saveDraft(apply) {
 actions.saveDraft = () => saveDraft(false);
 actions.useDraft = () => saveDraft(true);
 
+$('profileEditor').addEventListener('toggle', e => {
+  const i = e.target.dataset?.response;
+  if (i !== undefined) e.target.open ? openResponse.add(i) : openResponse.delete(i);
+}, true);
+$('gpus').addEventListener('toggle', e => {
+  const i = e.target.dataset?.response;
+  if (i !== undefined) e.target.open ? openResponse.add(i) : openResponse.delete(i);
+}, true);
 $('profileEditor').addEventListener('input', e => { if (e.target.id === 'draftName') draft.name = e.target.value; });
 $('profileEditor').addEventListener('change', e => {
   const { g, key, point, source, sensor } = e.target.dataset;
@@ -187,6 +222,7 @@ $('profileEditor').addEventListener('change', e => {
   else if (key === 'add') { if (e.target.value) group.fans.push(e.target.value); }
   else if (key === 'manual_pwm') group.manual_pwm = Math.min(100, Math.max(0, Math.round(+e.target.value || 0)));
   else if (key === 'auto_sensors') group.auto_sensors = e.target.checked;
+  else if (responseKeys.includes(key)) setResponse(group.curve, key, e.target.value);
   else if (key === 'mode') {
     group.mode = e.target.value;
     if (group.mode === 'curve' && !group.curve && !linked(group)) Object.assign(group, { curve: newCurveFor(), auto_sensors: true });

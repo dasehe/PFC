@@ -56,9 +56,9 @@ type goalStyle struct {
 }
 
 var styles = map[string]goalStyle{
-	"quiet":       {pump: 45, radiatorLow: 40, radiatorMid: 60, chassis: 35, response: 45, hysteresis: 3, up: 5, down: 2},
-	"balanced":    {pump: 55, radiatorLow: 40, radiatorMid: 65, chassis: 45, response: 30, hysteresis: 3, up: 10, down: 2},
-	"performance": {pump: 75, radiatorLow: 50, radiatorMid: 80, chassis: 65, response: 10, hysteresis: 2, up: 25, down: 3},
+	"quiet":       {pump: 45, radiatorLow: 40, radiatorMid: 60, chassis: 35, response: 15, hysteresis: 3, up: 10, down: 2},
+	"balanced":    {pump: 55, radiatorLow: 40, radiatorMid: 65, chassis: 45, response: 8, hysteresis: 3, up: 15, down: 2},
+	"performance": {pump: 75, radiatorLow: 50, radiatorMid: 80, chassis: 65, response: 3, hysteresis: 2, up: 30, down: 3},
 }
 
 func slug(name string) string {

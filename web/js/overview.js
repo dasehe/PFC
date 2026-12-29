@@ -205,6 +205,16 @@ function gpuList() {
   return Object.values(status.vms || {}).flatMap(vm => (vm.gpus || []).map(g => ({ ...g, vm: vm.vm_name, key: `vm:${vm.vm_name}:${g.id}` })));
 }
 
+// A card's own curve, edited on the card itself.
+const own = (g, c) => c.curve_id === `gpu-${g.key}` && cfg.curves.find(x => x.id === c.curve_id);
+function ownCurve(g, i, curve) {
+  const attr = html`data-gpu="${i}"`;
+  return html`<div class="admin ownCurve">${sparkline(curve.points)}
+    <div class="points">${curvePointRows(curve.points, attr, 'removeGpuPoint')}<button type="button" class="link" data-act="addGpuPoint" ${attr}>+ point</button></div>
+    <details data-response="s${i}" ${openResponse.has(`s${i}`) ? 'open' : ''}><summary>Sensors</summary><div>${sensorChoices(curve, attr)}</div></details>
+    ${responseSettings(curve, attr, `r${i}`)}</div>`;
+}
+
 function renderGPUs(gpus) {
   $('gpus').innerHTML = gpus.map((g, i) => {
     const c = (cfg.gpu_controls || []).find(x => x.id === g.key) || { mode: 'auto', fixed_pwm: 50 };
@@ -213,8 +223,8 @@ function renderGPUs(gpus) {
       : html`<div class="pair admin">
           <label>Fan control</label><select data-gpu="${i}" data-key="mode">${option('auto', 'Driver (automatic)', c.mode)}${option('fixed', 'Fixed speed', c.mode)}${option('curve', 'Follow a curve', c.mode)}</select>
           ${c.mode === 'fixed' ? html`<label>Speed %</label><input type="number" min="0" max="100" data-gpu="${i}" data-key="fixed_pwm" value="${c.fixed_pwm}" />` : ''}
-          ${c.mode === 'curve' ? html`<label>Curve</label><select data-gpu="${i}" data-key="curve_id">${cfg.curves.filter(x => !x.profile || x.id === c.curve_id).map(x => option(x.id, x.name, c.curve_id))}</select>` : ''}
-        </div>`;
+          ${c.mode === 'curve' ? html`<label>Curve</label><select data-gpu="${i}" data-key="curve_id">${option('own', 'Its own', own(g, c) ? 'own' : '')}${cfg.curves.filter(x => !x.id.startsWith('gpu-') && (!x.profile && !x.id.startsWith('cp-') || x.id === c.curve_id)).map(x => option(x.id, x.name, c.curve_id))}</select>` : ''}
+        </div>${c.mode === 'curve' && own(g, c) ? ownCurve(g, i, own(g, c)) : ''}`;
     return html`<div class="card"><div class="row between"><h2>${g.name}</h2><span class="tag">${g.vm}</span></div>
       <div class="row between"><span class="big" id="gtemp-${i}"></span><span class="muted" id="gfan-${i}"></span></div>${control}</div>`;
   }).join('');
@@ -389,16 +399,60 @@ $('fans').addEventListener('change', e => {
   if (key === 'kind' || key === 'mode') renderOverview(), updateLive();
 });
 
-$('gpus').addEventListener('change', e => {
-  const { gpu, key } = e.target.dataset;
-  if (gpu === undefined) return;
-  const g = gpuList()[+gpu];
+// Card settings apply at once, its own curve included.
+function saveGPU(g, change) {
   cfg.gpu_controls ||= [];
   let c = cfg.gpu_controls.find(x => x.id === g.key);
-  if (!c) cfg.gpu_controls.push(c = { id: g.key, name: g.name, mode: 'auto', fixed_pwm: 50, curve_id: cfg.curves[0]?.id || '', min_pwm: 0, max_pwm: 100 });
-  c[key] = e.target.type === 'number' ? +e.target.value : e.target.value;
-  attempt(async () => { await api('/api/v1/gpus/control', c); gpuKeys = ''; updateLive(); }, 'Applied');
+  if (!c) cfg.gpu_controls.push(c = { id: g.key, name: g.name, mode: 'auto', fixed_pwm: 50, curve_id: '', min_pwm: 0, max_pwm: 100 });
+  const curve = change(c);
+  attempt(async () => {
+    const saved = await api('/api/v1/gpus/control', curve ? { ...c, curve } : c);
+    Object.assign(c, saved);
+    if (curve) cfg.curves = (await api('/api/v1/config')).curves;
+    gpuKeys = '';
+    updateLive();
+  }, 'Applied');
+}
+
+const gpuCurve = g => cfg.curves.find(x => x.id === `gpu-${g.key}`);
+const startCurve = (g, from) => ({ ...(from ? structuredClone(from) : newCurveFor()), sources: [{ source: `vm:${g.vm}`, sensor_id: 'gpu_edge' }] });
+
+$('gpus').addEventListener('change', e => {
+  const { gpu, key, point, source, sensor } = e.target.dataset;
+  if (gpu === undefined) return;
+  const g = gpuList()[+gpu], value = e.target.type === 'number' ? +e.target.value : e.target.value;
+  saveGPU(g, c => {
+    // Picking "Its own", or following a curve for the first time.
+    if (key === 'curve_id' && value === 'own') return gpuCurve(g) || startCurve(g, cfg.curves.find(x => x.id === c.curve_id));
+    if (key === 'mode' && value === 'curve' && !c.curve_id) { c.mode = value; return gpuCurve(g) || startCurve(g); }
+    if (source === undefined && point === undefined && !responseKeys.includes(key)) { c[key] = value; return null; }
+    const curve = structuredClone(gpuCurve(g));
+    if (source !== undefined) {
+      curve.sources = curve.sources.filter(s => !(s.source === source && (s.sensor_id || '') === sensor));
+      if (e.target.checked) curve.sources.push({ source, sensor_id: sensor });
+    } else if (point !== undefined) curve.points[+point][key] = Math.min(100, Math.max(key === 'temp_c' ? 20 : 0, Math.round(+e.target.value || 0)));
+    else setResponse(curve, key, e.target.value);
+    return curve;
+  });
 });
+
+actions.addGpuPoint = b => {
+  const g = gpuList()[+b.dataset.gpu];
+  saveGPU(g, () => {
+    const curve = structuredClone(gpuCurve(g)), last = curve.points.at(-1) || { temp_c: 40, pwm: 30 };
+    curve.points.push({ temp_c: Math.min(100, last.temp_c + 5), pwm: Math.min(100, last.pwm) });
+    return curve;
+  });
+};
+actions.removeGpuPoint = b => {
+  const g = gpuList()[+b.dataset.gpu];
+  if (gpuCurve(g).points.length < 2) return toast('A curve needs at least one point', true);
+  saveGPU(g, () => {
+    const curve = structuredClone(gpuCurve(g));
+    curve.points.splice(+b.dataset.point, 1);
+    return curve;
+  });
+};
 
 actions.calibrate = b => {
   const fan = cfg.fans.find(f => f.id === b.dataset.id);
