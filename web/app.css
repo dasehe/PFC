@@ -55,7 +55,40 @@ main { max-width: 1180px; margin: 0 auto; padding: 4px 20px 90px; }
 .tile { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
 .tile b { display: block; font-size: 30px; font-weight: 650; }
 .warnTile { border-color: var(--warn); }
-.casebox { max-width: 560px; }
+.caseLayout { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; }
+.caseLayout > div:first-child { flex: 1 1 420px; max-width: 700px; }
+.casebox { width: 100%; height: auto; display: block; user-select: none; }
+.casebox text { fill: var(--muted); font-size: 12px; text-anchor: middle; }
+.casebox .sides text { font-size: 11px; font-weight: 600; letter-spacing: 2px; }
+.casebox .shell { fill: var(--field); stroke: var(--muted); stroke-width: 3; }
+.casebox .parts rect { fill: var(--line); opacity: .45; }
+.casebox .slot { cursor: pointer; outline: none; }
+.casebox .empty rect, .casebox .empty circle { fill: transparent; stroke: var(--line); stroke-width: 1.5; stroke-dasharray: 5 4; }
+.casebox .empty:hover rect, .casebox .empty:hover circle, .casebox .empty:focus rect, .casebox .empty:focus circle { stroke: var(--accent); }
+.casebox .used { --flow: var(--muted); }
+.in { --flow: var(--accent); }
+.casebox .used.in { --flow: var(--accent); }
+.out, .casebox .used.out { --flow: var(--hot); }
+.casebox .used .body { fill: var(--card); stroke: var(--flow); stroke-width: 2.5; }
+.casebox .used.picked .body, .casebox .used:focus .body { stroke-width: 5; }
+.casebox .badge { fill: var(--flow); }
+.casebox .used text { fill: #fff; font-weight: 700; }
+.casebox .flow line { stroke: var(--flow); stroke-width: 3; stroke-dasharray: 9 5; }
+.casebox .flow path { fill: var(--flow); }
+.casebox .flow.moving line { animation: airflow 1s linear infinite; }
+@keyframes airflow { to { stroke-dashoffset: -14; } }
+@media (prefers-reduced-motion: reduce) { .casebox .flow.moving line { animation: none; } }
+.casebox .fins { fill: url(#finPattern); stroke: var(--muted); }
+.casebox .finLine { stroke: var(--muted); stroke-width: .8; }
+.flowIn { color: var(--accent); }
+.flowOut { color: var(--hot); }
+.fanTray { flex: 1 1 220px; display: flex; flex-direction: column; gap: 6px; }
+.fanChip { display: flex; align-items: center; gap: 10px; text-align: left; cursor: grab; }
+.fanChip i { flex: none; width: 24px; height: 24px; border-radius: 50%; background: var(--flow, var(--muted)); color: #fff; font: 700 12px/24px system-ui; text-align: center; }
+.fanChip span span, .fanChip b { display: block; }
+.fanChip span span { font-size: 11px; }
+.fanChip.picked { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.fanEditor { margin: 10px 0 14px; gap: 14px; }
 label.choice { align-items: flex-start; }
 .tile > span.muted { font-size: 11px; display: block; }
 .tileHead { display: flex; justify-content: space-between; align-items: flex-start; gap: 4px; }

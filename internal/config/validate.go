@@ -96,9 +96,12 @@ func Validate(c *Config) error {
 			return bad("fan %q: unknown kind %q", f.ID, f.Kind)
 		}
 		switch f.Position {
-		case "", "front", "bottom", "side", "top", "rear":
+		case "", "front", "bottom", "side", "top", "rear", "inside":
 		default:
 			return bad("fan %q: unknown position %q", f.ID, f.Position)
+		}
+		if f.Slot < 0 || f.Slot > 7 {
+			return bad("fan %q: unknown place in the case", f.ID)
 		}
 		if f.Airflow != "" && f.Airflow != "intake" && f.Airflow != "exhaust" {
 			return bad("fan %q: airflow must be intake or exhaust", f.ID)

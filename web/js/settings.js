@@ -347,24 +347,8 @@ const goalText = {
   cooling: ['Better thermal flow', 'As much in as out, and case fans never below 45 % so air keeps crossing the case. Louder.'],
 };
 
-function caseDiagram() {
-  const at = { front: [262, 45], bottom: [105, 168], side: [105, 100], top: [105, 12], rear: [-60, 45] };
-  const seen = {};
-  const marks = cfg.fans.filter(f => at[f.position] && f.airflow).map(f => {
-    const n = (seen[f.position] = (seen[f.position] || 0) + 1) - 1;
-    let [x, y] = at[f.position];
-    if (['front', 'rear'].includes(f.position)) y += n * 36;
-    else x += n * 62;
-    const into = f.airflow === 'intake';
-    const arrow = { front: into ? '←' : '→', rear: into ? '→' : '←', top: into ? '↓' : '↑', bottom: into ? '↑' : '↓', side: into ? '⊙' : '⊗' }[f.position];
-    return html`<g><text x="${x}" y="${y}" font-size="16" style="fill:${into ? 'var(--accent)' : 'var(--hot)'}">${arrow}${(f.fan_count || 1) > 1 ? ` ×${f.fan_count}` : ''}</text><text x="${x}" y="${y + 14}">${f.name.slice(0, ['front', 'rear'].includes(f.position) ? 22 : 12)}</text></g>`;
-  });
-  if (!marks.length) return '<p class="muted">Give each fan a position in its Settings (Overview) to draw the case.</p>';
-  return String(html`<svg class="chart casebox" viewBox="-65 0 455 200"><rect x="55" y="28" width="195" height="125" rx="8" fill="none" stroke="var(--line)" stroke-width="2"/><text x="135" y="95">case</text><text x="262" y="20">front</text><text x="-60" y="20">rear</text>${marks}</svg><div class="legend muted"><span class="speed">● Air in</span><span class="temp">● Air out</span></div>`);
-}
-
 async function renderAirflow() {
-  $('caseDiagram').innerHTML = caseDiagram();
+  renderLayout();
   const { options } = await api('/api/v1/airflow');
   const word = { positive: 'positive', neutral: 'neutral', negative: 'negative' };
   $('airflowChoices').innerHTML = options.length ? html`${options.map(o => html`<label class="row choice"><input type="radio" name="airflowGoal" value="${o.goal}" ${(cfg.airflow_goal || '') === o.goal ? 'checked' : ''} />

@@ -302,8 +302,10 @@ type FanConfig struct {
 	Kind string `json:"kind,omitempty"` // "fan" (default), "cpu" or "pump"
 	// LearnedFloor is a minimum duty learned from stalls while driven.
 	LearnedFloor int `json:"learned_floor,omitempty"`
-	// Position is where in the case it sits (front, bottom, side, top, rear).
+	// Position is where in the case it sits (front, bottom, side, top, rear,
+	// inside) and Slot which place there, as drawn.
 	Position string `json:"position,omitempty"`
+	Slot     int    `json:"slot,omitempty"`
 	// Airflow is "intake", "exhaust" or empty; FanCount the fans on the header
 	// and Radiator whether they blow through one.
 	Airflow     string        `json:"airflow,omitempty"`

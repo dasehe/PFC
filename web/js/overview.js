@@ -21,6 +21,7 @@ const kindName = k => (k === 'pump' ? 'AIO pump' : k === 'cpu' ? 'CPU cooler' : 
 const positions = {
   front: { name: 'Front', way: 'intake' }, bottom: { name: 'Bottom', way: 'intake' }, side: { name: 'Side', way: 'intake' },
   top: { name: 'Top', way: 'exhaust' }, rear: { name: 'Rear', way: 'exhaust' },
+  inside: { name: 'Inside (CPU cooler, fan wall)', way: '' },
 };
 
 // Estimated case pressure, shown with the temperatures.
@@ -361,6 +362,7 @@ $('fans').addEventListener('change', e => {
   f[key] = e.target.type === 'checkbox' ? e.target.checked : e.target.type === 'number' ? +e.target.value : e.target.value;
   if (key === 'position') {
     f.airflow = positions[f.position]?.way || '';
+    f.slot = 0;
     renderOverview();
     updateLive();
   }

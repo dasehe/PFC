@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.25.0-dev
+
+- **Case layout editor**: the fans PFC detected are put on a drawing of the case by clicking or dragging (front, top, rear, bottom, side panel or inside), with direction, fans per connector and radiator set there.
+
 ## 0.24.0-dev
 
 - **Case airflow**: give each fan a position (front, bottom, side, top, rear), fans per connector and whether it blows through a radiator. PFC draws the case, estimates the pressure, simulates each choice (less dust, balanced flow, better thermal flow or leave it) and applies the one you pick.
