@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.26.1-dev
+
+- Overview as **Cards** or **Curves**: for each fan group, its curve with what it does now, and temperature and speed over time.
+
 ## 0.26.0-dev
 
 - Overview: each fan group folds. Curves can be made and deleted in Settings, and a group can use one of them. Refreshing no longer scrolls lists back to the top.

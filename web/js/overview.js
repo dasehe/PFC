@@ -146,6 +146,7 @@ const liveSeconds = { '10s': 10, '30s': 30, '1m': 60, '5m': 300 };
 if (!liveSeconds[liveRange]) liveRange = '1m';
 
 function drawFanCharts() {
+  drawGroupCharts();
   document.querySelectorAll('#liveRanges button').forEach(b => b.classList.toggle('active', b.dataset.range === liveRange));
   const seen = new Set();
   cfg.fans.forEach((fan, i) => {
@@ -190,6 +191,7 @@ function renderOverview() {
   $('fans').querySelectorAll('[data-fan-details]').forEach(d => (d.open ? openFans.add(d.dataset.fanDetails) : openFans.delete(d.dataset.fanDetails)));
   $('fans').innerHTML = cfg.fans.length ? fanCards() : '<p class="muted">No fans configured.</p>';
   $('liveRanges').hidden = !cfg.fans.length;
+  renderCurvesView();
   drawFanCharts();
   $('fans').querySelectorAll('details[open] [data-cal]').forEach(drawCalibration);
   $('setupBanner').hidden = cfg.fans.length > 0 || !isAdmin();
@@ -243,6 +245,7 @@ function updateLive() {
   calibrate.textContent = chosen === 'custom' ? 'Measure fans' : `Calibrate ${title(chosen)}`;
   renderProfiles();
   renderCoolingProfiles();
+  renderCurvesView();
   if (pendingPreset) $('presetHelp').textContent += ' Press Save to apply.';
 
   const gpus = gpuList();

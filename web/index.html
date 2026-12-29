@@ -69,11 +69,14 @@
       <div id="temps" class="tiles"></div>
       <div class="row between">
         <h2 class="section">Fans</h2>
+        <span class="spacer"></span>
+        <div class="segmented compact" id="fanViews" title="How the fans are shown"><button data-view="cards">Cards</button><button data-view="curves">Curves</button></div>
         <div class="segmented compact" id="liveRanges" title="Time shown in the fan charts">
           <button data-range="10s">10 s</button><button data-range="30s">30 s</button><button data-range="1m">1 min</button><button data-range="5m">5 min</button>
         </div>
       </div>
       <div id="fans" class="grid"></div>
+      <div id="curvesView" hidden></div>
       <div id="gpuSection" hidden>
         <h2 class="section">Virtual machine GPUs</h2>
         <div id="gpus" class="grid"></div>
@@ -374,6 +377,7 @@
   <script src="js/settings.js"></script>
   <script src="js/layout.js"></script>
   <script src="js/profiles.js"></script>
+  <script src="js/curves.js"></script>
   <script src="js/history.js"></script>
   <script src="js/sessions.js"></script>
   <script src="js/main.js"></script>
