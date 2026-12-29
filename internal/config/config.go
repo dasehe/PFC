@@ -48,7 +48,7 @@ func ParseMode(s Mode) (Mode, bool) {
 }
 
 const (
-	CurrentSchemaVersion = 2
+	CurrentSchemaVersion = 3
 )
 
 // Config holds the full persistent configuration for pfc-server.
@@ -325,11 +325,26 @@ type CurvePoint struct {
 	PWM   int     `json:"pwm"`
 }
 
-// CoolingProfile is what every fan does, under a name.
+// CoolingProfile is a subprofile of Custom: the fans in groups, each group
+// with its own curve or speed. A fan is in one group of a profile at most.
 type CoolingProfile struct {
-	ID   string                   `json:"id"`
-	Name string                   `json:"name"`
-	Fans map[string]FanAssignment `json:"fans"`
+	ID     string     `json:"id"`
+	Name   string     `json:"name"`
+	Groups []FanGroup `json:"groups"`
+	// Fans is how 0.24 and 0.25 stored a profile; Migrate turns it into groups.
+	Fans map[string]FanAssignment `json:"fans,omitempty"`
+}
+
+// FanGroup is fans regulated together.
+type FanGroup struct {
+	ID        string   `json:"id"`
+	Name      string   `json:"name"`
+	Fans      []string `json:"fans"`
+	Mode      string   `json:"mode"` // "curve" or "manual"
+	CurveID   string   `json:"curve_id,omitempty"`
+	ManualPWM int      `json:"manual_pwm,omitempty"`
+	// AutoSensors lets PFC choose what the curve reads from what the fans cool.
+	AutoSensors bool `json:"auto_sensors,omitempty"`
 }
 
 type CurveConfig struct {

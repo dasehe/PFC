@@ -113,6 +113,30 @@ func Validate(c *Config) error {
 			return bad("fan %q: min_pwm is above max_pwm", f.ID)
 		}
 	}
+	pumps := map[string]bool{}
+	for _, f := range c.Fans {
+		pumps[f.ID] = f.Kind == "pump"
+	}
+	for _, p := range c.Profiles {
+		used := map[string]bool{}
+		for _, g := range p.Groups {
+			if g.Mode != "curve" && g.Mode != "manual" {
+				return bad("group %q: follow a curve or hold a speed", g.Name)
+			}
+			if !pct(g.ManualPWM) {
+				return bad("group %q: speed must be 0..100", g.Name)
+			}
+			for i, id := range g.Fans {
+				if used[id] {
+					return bad("profile %q: a fan is in two groups", p.Name)
+				}
+				used[id] = true
+				if pumps[id] != pumps[g.Fans[0]] && i > 0 {
+					return bad("group %q: a pump cannot share a group with fans", g.Name)
+				}
+			}
+		}
+	}
 	for _, cu := range c.Curves {
 		if cu.ResponseS < 0 || cu.ResponseS > 120 {
 			return bad("curve %q: response must be 0..120 s", cu.ID)

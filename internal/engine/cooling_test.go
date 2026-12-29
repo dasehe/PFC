@@ -32,53 +32,110 @@ func TestAGameProfileSetsEachFanItsWay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a := plan.Fans["pump"]; a.Mode != "manual" || a.ManualPWM != 60 {
-		t.Fatalf("pump below its minimum: %+v", a)
+	of := map[string]GroupDraft{}
+	for _, g := range plan.Groups {
+		for _, id := range g.Fans {
+			of[id] = g
+		}
 	}
-	if plan.Fans["rad"].CurveID != "cp-crimson-desert-radiator" || plan.Fans["rear"].CurveID != "cp-crimson-desert-chassis" || plan.Fans["front"].CurveID != "cp-crimson-desert-quiet-chassis" || len(plan.Curves) != 3 || len(plan.Plan) != 4 {
-		t.Fatalf("%+v", plan.Fans)
+	if g := of["pump"]; g.Mode != "manual" || g.ManualPWM != 60 || len(g.Fans) != 1 {
+		t.Fatalf("pump below its minimum or not alone: %+v", g)
 	}
-	for _, c := range plan.Curves {
+	if len(plan.Groups) != 4 || len(plan.Plan) != 4 || of["rad"].Name != "CPU / Radiator" || of["front"].Name != "Chassis (quiet)" {
+		t.Fatalf("%+v", plan.Groups)
+	}
+	for _, g := range plan.Groups {
+		if g.Curve == nil {
+			continue
+		}
+		c := g.Curve
 		for i := 1; i < len(c.Points); i++ {
 			if c.Points[i].TempC <= c.Points[i-1].TempC || c.Points[i].PWM < c.Points[i-1].PWM || c.Points[i].TempC > 83 {
 				t.Fatalf("%s %v", c.Name, c.Points)
 			}
 		}
 	}
-	p, err := eng.SaveProfile(plan.Name, plan.Fans, plan.Curves)
+	p, err := eng.SaveProfile(plan.ProfileDraft)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if again, _ := eng.SaveProfile("crimson desert", plan.Fans, plan.Curves); again.ID != p.ID || len(eng.Config().Profiles) != 1 {
+	if again, _ := eng.SaveProfile(plan.ProfileDraft); again.ID != p.ID || len(eng.Config().Profiles) != 1 {
 		t.Fatal("same game saved twice")
 	}
 	if err := eng.ApplyProfile(p.ID); err != nil {
 		t.Fatal(err)
 	}
 	c := eng.Config()
-	if c.Preset != "custom" || c.ActiveProfile != p.ID || c.Fans[1].Mode != "manual" || c.Fans[0].CurveID != "cp-crimson-desert-radiator" {
+	if c.Preset != "custom" || c.ActiveProfile != p.ID || c.Fans[1].Mode != "manual" || c.Fans[0].CurveID != p.Groups[0].CurveID {
 		t.Fatalf("%+v", c.Fans)
 	}
-	// An edit while it is in use stays in it.
+	// A change through the API stays in the profile.
 	next := eng.Config()
 	next.Fans = append([]config.FanConfig(nil), next.Fans...)
 	next.Fans[1].ManualPWM = 70
 	if err := eng.UpdateConfig(&next); err != nil {
 		t.Fatal(err)
 	}
-	if got := eng.Config().Profiles[0].Fans["pump"].ManualPWM; got != 70 {
-		t.Fatalf("edit not kept in the profile: %d", got)
-	}
-	// Back to the setup made by hand, and to a behaviour and Custom again.
-	if err := eng.LeaveProfile(); err != nil || eng.Config().Fans[0].CurveID != "c" || eng.Config().ActiveProfile != "" {
-		t.Fatalf("hand made setup lost: %v %s", err, eng.Config().Fans[0].CurveID)
+	if got := eng.Config().Profiles[0].Groups[1].ManualPWM; got != 70 {
+		t.Fatalf("edit not kept in the profile: %+v", eng.Config().Profiles[0].Groups)
 	}
 	if err := eng.DeleteProfile(p.ID); err != nil || len(eng.Config().Profiles) != 0 {
 		t.Fatal("not deleted")
 	}
-	for _, cu := range eng.Config().Curves {
-		if cu.ID == "cp-crimson-desert-radiator" {
-			t.Fatal("its curves stayed")
+}
+
+func TestProfilesNeedEveryFanOnceAndPumpsApart(t *testing.T) {
+	r := newRig(t)
+	r.write("name", "coretemp")
+	eng := r.engine(config.FanConfig{MaxPWM: 100}, 40, "host")
+	eng.cfg.Fans = []config.FanConfig{
+		{ID: "rad", Kind: calib.KindCPU, Driver: "coretemp", DevicePath: "hwmon0", PWMChannel: 1, MaxPWM: 100, Enabled: true, CurveID: "c"},
+		{ID: "pump", Kind: calib.KindPump, Driver: "coretemp", DevicePath: "hwmon0", PWMChannel: 2, MaxPWM: 100, Enabled: true, CurveID: "c"},
+		{ID: "a", Position: "front", Driver: "coretemp", DevicePath: "hwmon0", PWMChannel: 3, MaxPWM: 100, Enabled: true, CurveID: "c"},
+		{ID: "b", Position: "front", Driver: "coretemp", DevicePath: "hwmon0", PWMChannel: 4, MaxPWM: 100, Enabled: true, CurveID: "c"},
+	}
+	eng.Step(time.Now())
+	d, err := eng.DraftProfile("suggested")
+	if err != nil || len(d.Groups) != 3 || d.Groups[2].Name != "Front" || len(d.Groups[2].Fans) != 2 {
+		t.Fatalf("%v %+v", err, d.Groups)
+	}
+	d.Name = "Mine"
+	save := func(mut func(*ProfileDraft)) error {
+		x := ProfileDraft{Name: d.Name, Groups: append([]GroupDraft(nil), d.Groups...)}
+		for i := range x.Groups {
+			x.Groups[i].Fans = append([]string(nil), x.Groups[i].Fans...)
 		}
+		mut(&x)
+		_, err := eng.SaveProfile(x)
+		return err
+	}
+	if save(func(x *ProfileDraft) { x.Groups[2].Fans = []string{"a"} }) == nil {
+		t.Fatal("a fan left out was accepted")
+	}
+	if save(func(x *ProfileDraft) { x.Groups[2].Fans = append(x.Groups[2].Fans, "rad") }) == nil {
+		t.Fatal("a fan in two groups was accepted")
+	}
+	if save(func(x *ProfileDraft) {
+		x.Groups[2].Fans = append(x.Groups[2].Fans, "pump")
+		x.Groups = []GroupDraft{x.Groups[0], x.Groups[2]}
+	}) == nil {
+		t.Fatal("a pump with fans was accepted")
+	}
+	if err := save(func(*ProfileDraft) {}); err != nil {
+		t.Fatal(err)
+	}
+	// Custom is that profile after a behaviour.
+	if err := eng.ApplyProfile(eng.Config().Profiles[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.ApplyPreset("quiet"); err != nil {
+		t.Fatal(err)
+	}
+	if err := eng.ApplyPreset("custom"); err != nil {
+		t.Fatal(err)
+	}
+	c := eng.Config()
+	if c.Fans[2].CurveID != c.Profiles[0].Groups[2].CurveID || c.Fans[3].CurveID != c.Fans[2].CurveID {
+		t.Fatalf("%+v", c.Fans)
 	}
 }

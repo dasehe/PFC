@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -293,11 +294,26 @@ func (e *Engine) UpdateConfig(next *config.Config) error {
 	next.Alerts = e.cfg.Alerts
 	next.FirstSetup, next.Knees = e.cfg.FirstSetup, e.cfg.Knees
 	next.Profiles, next.ActiveProfile, next.Helps = e.cfg.Profiles, e.cfg.ActiveProfile, e.cfg.Helps
+	// A curve a subprofile uses cannot go.
+	has := func(curves []config.CurveConfig, id string) bool {
+		return slices.ContainsFunc(curves, func(c config.CurveConfig) bool { return c.ID == id })
+	}
+	for _, p := range e.cfg.Profiles {
+		for _, gr := range p.Groups {
+			if gr.Mode == "curve" && has(e.cfg.Curves, gr.CurveID) && !has(next.Curves, gr.CurveID) {
+				return fmt.Errorf("%w: the subprofile %q uses that curve", config.ErrInvalid, p.Name)
+			}
+		}
+	}
 	// Editing a profile must not forget the setup made by hand, kept aside.
 	if e.cfg.ActiveProfile != "" && e.cfg.Preset == "custom" {
 		next.Custom = e.cfg.Custom
 	}
-	followActiveProfile(next)
+	if e.cfg.Preset == "custom" {
+		followActiveProfile(next)
+	} else if next.Preset == "custom" {
+		next.ActiveProfile = "" // edited out of a behaviour: no profile is it
+	}
 	keepMeasurements(next.Fans, e.cfg.Fans)
 	e.renameInHistoryLocked(next.Fans)
 	for i := range next.VMs {

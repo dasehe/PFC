@@ -4,6 +4,7 @@
 package engine
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"slices"
@@ -16,8 +17,9 @@ import (
 	"github.com/dasehe/pfc/internal/sessions"
 )
 
-// A cooling profile is a named Custom setup: what every fan and pump does, each
-// with its own curve or speed. A game gets one built from its recordings.
+// A cooling profile is a subprofile of Custom: the fans in groups, each group
+// with its own curve or speed. It is made by hand, suggested from what is known
+// about the fans, or built from the recordings of a game.
 
 // FanPlan is what a proposed profile does with one fan, in words.
 type FanPlan struct {
@@ -27,13 +29,24 @@ type FanPlan struct {
 	Does string `json:"does"`
 }
 
-// ProfilePlan is a proposed profile, ready to be saved.
+// GroupDraft is a group with the curve it follows, as edited.
+type GroupDraft struct {
+	config.FanGroup
+	Curve *config.CurveConfig `json:"curve,omitempty"`
+}
+
+// ProfileDraft is a profile being made or edited.
+type ProfileDraft struct {
+	ID     string       `json:"id,omitempty"`
+	Name   string       `json:"name"`
+	Groups []GroupDraft `json:"groups"`
+}
+
+// ProfilePlan is a profile proposed for a game.
 type ProfilePlan struct {
-	Name   string                          `json:"name"`
-	Goal   string                          `json:"goal"`
-	Fans   map[string]config.FanAssignment `json:"fans"`
-	Curves []config.CurveConfig            `json:"curves"`
-	Plan   []FanPlan                       `json:"plan"`
+	ProfileDraft
+	Goal string    `json:"goal"`
+	Plan []FanPlan `json:"plan"`
 }
 
 type goalStyle struct {
@@ -125,13 +138,15 @@ func (e *Engine) PlanProfile(name, goal string, recordings []sessions.Session) (
 		}
 	}
 	id := slug(name)
-	out := ProfilePlan{Name: strings.TrimSpace(name), Goal: goal, Fans: map[string]config.FanAssignment{}, Curves: []config.CurveConfig{}, Plan: []FanPlan{}}
+	out := ProfilePlan{ProfileDraft: ProfileDraft{Name: strings.TrimSpace(name)}, Goal: goal, Plan: []FanPlan{}}
+	fans := map[string]config.FanAssignment{}
+	curves := []config.CurveConfig{}
 	added := map[string]bool{}
 	curve := func(suffix, title string, sources []config.SensorRef, points []config.CurvePoint) string {
 		cid := "cp-" + id + "-" + suffix
 		if !added[cid] {
 			added[cid] = true
-			out.Curves = append(out.Curves, config.CurveConfig{ID: cid, Name: out.Name + " · " + title, CombineMode: "max", Sources: sources, Points: points,
+			curves = append(curves, config.CurveConfig{ID: cid, Name: out.Name + " · " + title, CombineMode: "max", Sources: sources, Points: points,
 				ResponseS: style.response, HysteresisC: style.hysteresis, RampUpPctPerS: style.up, RampDnPctPerS: style.down})
 		}
 		return cid
@@ -144,7 +159,7 @@ func (e *Engine) PlanProfile(name, goal string, recordings []sessions.Session) (
 		return strings.Join(parts, ", ")
 	}
 	for _, f := range e.cfg.Fans {
-		if !f.Enabled || f.Driver == "nouveau" || f.Driver == "amdgpu" {
+		if !f.Enabled || hostCard(f) {
 			continue // a card on the host keeps what it has
 		}
 		label := f.Name
@@ -191,48 +206,232 @@ func (e *Engine) PlanProfile(name, goal string, recordings []sessions.Session) (
 			a = config.FanAssignment{Mode: "curve", CurveID: curve(suffix, title, sources, points)}
 			does = "Follows processor and card: " + describe(points) + why
 		}
-		out.Fans[f.ID] = a
+		fans[f.ID] = a
 		out.Plan = append(out.Plan, FanPlan{ID: f.ID, Name: label, Kind: f.Kind, Does: does})
 	}
-	if len(out.Fans) == 0 {
+	if len(fans) == 0 {
 		return ProfilePlan{}, fmt.Errorf("%w: there is no fan to set", config.ErrInvalid)
+	}
+	names := map[string]string{"radiator": "CPU / Radiator", "chassis": "Chassis", "quiet-chassis": "Chassis (quiet)"}
+	for _, g := range config.GroupByAssignment(e.cfg.Fans, fans) {
+		d := GroupDraft{FanGroup: g}
+		if i := slices.IndexFunc(curves, func(c config.CurveConfig) bool { return c.ID == g.CurveID }); i >= 0 {
+			c := curves[i]
+			d.Curve, d.Name, d.AutoSensors = &c, names[strings.TrimPrefix(c.ID, "cp-"+id+"-")], true
+		}
+		out.Groups = append(out.Groups, d)
 	}
 	return out, nil
 }
 
-// SaveProfile stores a profile (replacing one of the same name) with its
-// curves. Without fans given, it takes what each fan does now.
-func (e *Engine) SaveProfile(name string, fans map[string]config.FanAssignment, curves []config.CurveConfig) (config.CoolingProfile, error) {
-	name = strings.TrimSpace(config.CleanName(name))
+// A saved curve is one of the user's own, apart from any group: groups that use
+// it change with it.
+func savedCurve(c config.CurveConfig) bool { return c.Profile == "" && !strings.HasPrefix(c.ID, "cp-") }
+
+// A card in the host drives its own fan: it takes no part in profiles.
+func hostCard(f config.FanConfig) bool { return f.Driver == "nouveau" || f.Driver == "amdgpu" }
+
+func (e *Engine) cpuSensorLocked() string {
+	id := ""
+	if e.lastSnap != nil {
+		for _, t := range e.lastSnap.Temps {
+			if (t.Driver == "k10temp" || t.Driver == "coretemp" || t.Driver == "zenpower") && (id == "" || t.Channel == 1) {
+				id = t.ID
+			}
+		}
+	}
+	return id
+}
+
+// autoSensorsLocked is what a group listens to: a processor cooler follows the
+// processor; anything else moving air also follows the cards.
+func (e *Engine) autoSensorsLocked(fans []string) []config.SensorRef {
+	cooler := len(fans) > 0
+	for _, f := range e.cfg.Fans {
+		if slices.Contains(fans, f.ID) && f.Kind != calib.KindCPU && !f.Radiator {
+			cooler = false
+		}
+	}
+	var out []config.SensorRef
+	cpu := e.cpuSensorLocked()
+	if cpu != "" {
+		out = append(out, config.SensorRef{Source: "host", SensorID: cpu})
+	}
+	if !cooler || cpu == "" {
+		out = append(out, config.SensorRef{Source: config.SourceGuestGPUs})
+	}
+	return out
+}
+
+// DraftProfile is a starting point: "current" groups what the fans do now,
+// "suggested" groups them by what they are and where they are.
+func (e *Engine) DraftProfile(from string) (ProfileDraft, error) {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	out := ProfileDraft{Groups: []GroupDraft{}}
+	now := map[string]config.FanAssignment{}
+	for _, f := range e.cfg.Fans {
+		if f.Enabled && !hostCard(f) {
+			now[f.ID] = config.FanAssignment{Mode: f.Mode, CurveID: f.CurveID, ManualPWM: f.ManualPWM}
+		}
+	}
+	switch from {
+	case "current":
+		for _, g := range config.GroupByAssignment(e.cfg.Fans, now) {
+			d := GroupDraft{FanGroup: g}
+			if i := slices.IndexFunc(e.cfg.Curves, func(c config.CurveConfig) bool { return c.ID == g.CurveID }); i >= 0 && !savedCurve(e.cfg.Curves[i]) {
+				c := e.cfg.Curves[i]
+				c.Profile, c.Sources, c.Points = "", slices.Clone(c.Sources), slices.Clone(c.Points)
+				d.Curve = &c
+			}
+			out.Groups = append(out.Groups, d)
+		}
+	case "suggested":
+		names := map[string]string{"front": "Front", "rear": "Rear", "top": "Top", "bottom": "Bottom", "side": "Side panel", "inside": "Inside"}
+		for _, f := range e.cfg.Fans {
+			if _, ok := now[f.ID]; !ok {
+				continue
+			}
+			name := names[f.Position]
+			switch {
+			case f.Kind == calib.KindPump:
+				name = "AIO pump"
+			case f.Kind == calib.KindCPU || f.Radiator:
+				name = "CPU / Radiator"
+			case name == "":
+				name = "Chassis"
+			}
+			i := slices.IndexFunc(out.Groups, func(g GroupDraft) bool { return g.Name == name })
+			if i < 0 {
+				g := GroupDraft{FanGroup: config.FanGroup{ID: fmt.Sprintf("g%d", len(out.Groups)+1), Name: name, Mode: "curve", AutoSensors: true}}
+				if f.Kind == calib.KindPump {
+					g.Mode, g.ManualPWM, g.AutoSensors = "manual", max(styles["balanced"].pump, f.MinPWM, calib.PumpFloor), false
+				}
+				out.Groups, i = append(out.Groups, g), len(out.Groups)
+			}
+			out.Groups[i].Fans = append(out.Groups[i].Fans, f.ID)
+		}
+		s := styles["balanced"]
+		for i := range out.Groups {
+			g := &out.Groups[i]
+			if g.Mode != "curve" {
+				continue
+			}
+			points := []config.CurvePoint{{TempC: 45, PWM: 25}, {TempC: 60, PWM: 40}, {TempC: 70, PWM: 65}, {TempC: 80, PWM: 100}}
+			if g.Name == "CPU / Radiator" {
+				points = []config.CurvePoint{{TempC: 45, PWM: 35}, {TempC: 65, PWM: 45}, {TempC: 74, PWM: s.radiatorMid}, {TempC: 82, PWM: 100}}
+			}
+			g.Curve = &config.CurveConfig{CombineMode: "max", Sources: e.autoSensorsLocked(g.Fans), Points: points,
+				ResponseS: s.response, HysteresisC: s.hysteresis, RampUpPctPerS: s.up, RampDnPctPerS: s.down}
+		}
+	default:
+		return out, fmt.Errorf("%w: unknown starting point %q", config.ErrInvalid, from)
+	}
+	return out, nil
+}
+
+// ProfileByID returns a saved profile with its curves, to edit it.
+func (e *Engine) ProfileByID(id string) (ProfileDraft, error) {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	i := slices.IndexFunc(e.cfg.Profiles, func(x config.CoolingProfile) bool { return x.ID == id })
+	if i < 0 {
+		return ProfileDraft{}, fmt.Errorf("%w: no such profile", config.ErrInvalid)
+	}
+	p := e.cfg.Profiles[i]
+	out := ProfileDraft{ID: p.ID, Name: p.Name, Groups: []GroupDraft{}}
+	for _, g := range p.Groups {
+		d := GroupDraft{FanGroup: g}
+		d.Fans = slices.Clone(g.Fans)
+		if k := slices.IndexFunc(e.cfg.Curves, func(c config.CurveConfig) bool { return c.ID == g.CurveID }); k >= 0 && !savedCurve(e.cfg.Curves[k]) {
+			c := e.cfg.Curves[k]
+			d.Curve = &c
+			// Sensors chosen later in the curve editor are kept.
+			d.AutoSensors = d.AutoSensors && slices.Equal(c.Sources, e.autoSensorsLocked(g.Fans))
+		}
+		out.Groups = append(out.Groups, d)
+	}
+	return out, nil
+}
+
+// SaveProfile stores a profile, replacing the one with its ID or name. Every
+// fan must be in one of its groups, and each curve group gets its own curve.
+func (e *Engine) SaveProfile(d ProfileDraft) (config.CoolingProfile, error) {
+	invalid := func(format string, args ...any) (config.CoolingProfile, error) {
+		return config.CoolingProfile{}, fmt.Errorf("%w: "+format, append([]any{config.ErrInvalid}, args...)...)
+	}
+	name := strings.TrimSpace(config.CleanName(d.Name))
 	if name == "" {
-		return config.CoolingProfile{}, fmt.Errorf("%w: the profile needs a name", config.ErrInvalid)
+		return invalid("the profile needs a name")
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	next := *e.cfg
 	next.Curves = slices.Clone(e.cfg.Curves)
-	for _, c := range curves {
-		c.Profile = ""
-		if i := slices.IndexFunc(next.Curves, func(x config.CurveConfig) bool { return x.ID == c.ID }); i >= 0 {
-			if next.Curves[i].Profile != "" {
-				return config.CoolingProfile{}, fmt.Errorf("%w: %q belongs to a behaviour", config.ErrInvalid, c.ID)
-			}
-			next.Curves[i] = c
-		} else {
-			next.Curves = append(next.Curves, c)
-		}
-	}
-	if fans == nil {
-		fans = map[string]config.FanAssignment{}
-		for _, f := range next.Fans {
-			fans[f.ID] = config.FanAssignment{Mode: f.Mode, CurveID: f.CurveID, ManualPWM: f.ManualPWM}
-		}
-	}
-	p := config.CoolingProfile{ID: "p-" + strconv.FormatInt(time.Now().UnixMilli(), 36), Name: name, Fans: fans}
 	next.Profiles = slices.Clone(e.cfg.Profiles)
-	if i := slices.IndexFunc(next.Profiles, func(x config.CoolingProfile) bool { return strings.EqualFold(x.Name, name) }); i >= 0 {
-		p.ID = next.Profiles[i].ID
-		next.Profiles[i] = p
+	named := slices.IndexFunc(next.Profiles, func(x config.CoolingProfile) bool { return strings.EqualFold(x.Name, name) })
+	at := slices.IndexFunc(next.Profiles, func(x config.CoolingProfile) bool { return x.ID == d.ID })
+	switch {
+	case at < 0:
+		at = named
+	case named >= 0 && named != at:
+		return invalid("there is another profile called %q", name)
+	}
+	p := config.CoolingProfile{ID: "p-" + strconv.FormatInt(time.Now().UnixMilli(), 36), Name: name}
+	if at >= 0 {
+		p.ID = next.Profiles[at].ID
+	}
+	grouped := map[string]bool{}
+	for _, g := range d.Groups {
+		if len(g.Fans) == 0 {
+			continue // an empty group regulates nothing
+		}
+		fg := g.FanGroup
+		fg.ID = "g" + strconv.Itoa(len(p.Groups)+1)
+		fg.Name = strings.TrimSpace(config.CleanName(fg.Name))
+		if fg.Name == "" {
+			fg.Name = "Group " + strconv.Itoa(len(p.Groups)+1)
+		}
+		for _, id := range fg.Fans {
+			if !slices.ContainsFunc(next.Fans, func(f config.FanConfig) bool { return f.ID == id }) {
+				return invalid("group %q has a fan that does not exist", fg.Name)
+			}
+			grouped[id] = true
+		}
+		if fg.Mode == "manual" {
+			fg.CurveID, fg.AutoSensors = "", false
+		} else if g.Curve == nil && slices.ContainsFunc(next.Curves, func(x config.CurveConfig) bool { return x.ID == fg.CurveID && savedCurve(x) }) {
+			fg.AutoSensors = false // the saved curve says what it reads
+		} else {
+			if g.Curve == nil || len(g.Curve.Points) == 0 {
+				return invalid("group %q needs a curve", fg.Name)
+			}
+			c := *g.Curve
+			c.ID, c.Name, c.Profile = "cp-"+p.ID+"-"+fg.ID, name+" · "+fg.Name, ""
+			c.Points = slices.Clone(c.Points)
+			slices.SortFunc(c.Points, func(a, b config.CurvePoint) int { return cmp.Compare(a.TempC, b.TempC) })
+			if c.CombineMode == "" {
+				c.CombineMode = "max"
+			}
+			if fg.AutoSensors || len(c.Sources) == 0 {
+				c.Sources, fg.AutoSensors = e.autoSensorsLocked(fg.Fans), true
+			}
+			fg.CurveID = c.ID
+			if i := slices.IndexFunc(next.Curves, func(x config.CurveConfig) bool { return x.ID == c.ID }); i >= 0 {
+				next.Curves[i] = c
+			} else {
+				next.Curves = append(next.Curves, c)
+			}
+		}
+		p.Groups = append(p.Groups, fg)
+	}
+	for _, f := range next.Fans {
+		if f.Enabled && !hostCard(f) && !grouped[f.ID] {
+			return invalid("%q is in no group yet", cmp.Or(f.Name, f.ID))
+		}
+	}
+	if at >= 0 {
+		next.Profiles[at] = p
 	} else {
 		next.Profiles = append(next.Profiles, p)
 	}
@@ -240,11 +439,31 @@ func (e *Engine) SaveProfile(name string, fans map[string]config.FanAssignment, 
 		return config.CoolingProfile{}, err
 	}
 	*e.cfg = next
+	if e.cfg.Preset == "custom" && e.cfg.ActiveProfile == p.ID {
+		e.useProfileLocked(p)
+	}
+	dropUnusedProfileCurves(e.cfg)
 	return p, config.Save(e.cfgPath, e.cfg)
 }
 
-// ApplyProfile puts every fan as the profile says. It is a Custom setup: the
-// hand made one in use before is kept and comes back with ApplyPreset("custom").
+// useProfileLocked puts every fan as its group says.
+func (e *Engine) useProfileLocked(p config.CoolingProfile) {
+	e.cfg.Fans = slices.Clone(e.cfg.Fans)
+	for k := range e.cfg.Fans {
+		f := &e.cfg.Fans[k]
+		for _, g := range p.Groups {
+			if slices.Contains(g.Fans, f.ID) {
+				f.Mode, f.CurveID, f.ManualPWM = g.Mode, g.CurveID, g.ManualPWM
+			}
+		}
+	}
+	// Fans the profile does not speak of must not stay on a behaviour's curve.
+	detachProfileCurves(e.cfg)
+	e.cfg.Preset, e.cfg.ActiveProfile, e.cfg.Custom = "custom", p.ID, nil
+	e.fanState = map[string]*fanRuntimeState{}
+}
+
+// ApplyProfile switches to Custom with this profile.
 func (e *Engine) ApplyProfile(id string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -252,42 +471,28 @@ func (e *Engine) ApplyProfile(id string) error {
 	if i < 0 {
 		return fmt.Errorf("%w: no such profile", config.ErrInvalid)
 	}
-	switch {
-	case e.cfg.Preset == "custom" && e.cfg.ActiveProfile == "":
-		// Leaving a setup made by hand: keep it.
-		e.cfg.Custom = map[string]config.FanAssignment{}
-		for _, f := range e.cfg.Fans {
-			e.cfg.Custom[f.ID] = config.FanAssignment{Mode: f.Mode, CurveID: f.CurveID, ManualPWM: f.ManualPWM}
-		}
-	}
-	p := e.cfg.Profiles[i]
-	for k := range e.cfg.Fans {
-		f := &e.cfg.Fans[k]
-		if a, ok := p.Fans[f.ID]; ok {
-			f.Mode, f.CurveID, f.ManualPWM = a.Mode, a.CurveID, a.ManualPWM
-		}
-	}
-	// Fans the profile does not speak of must not stay on a behaviour's curve.
-	detachProfileCurves(e.cfg)
-	e.cfg.Preset, e.cfg.ActiveProfile = "custom", p.ID
-	e.fanState = map[string]*fanRuntimeState{}
+	e.useProfileLocked(e.cfg.Profiles[i])
 	return config.Save(e.cfgPath, e.cfg)
 }
 
-// LeaveProfile goes back to the setup made by hand.
-func (e *Engine) LeaveProfile() error {
-	e.mu.Lock()
-	for k := range e.cfg.Fans {
-		f := &e.cfg.Fans[k]
-		if a, ok := e.cfg.Custom[f.ID]; ok {
-			f.Mode, f.CurveID, f.ManualPWM = a.Mode, a.CurveID, a.ManualPWM
+// Curves made for groups go when nothing follows them any more.
+func dropUnusedProfileCurves(c *config.Config) {
+	used := map[string]bool{}
+	for _, f := range c.Fans {
+		used[f.CurveID] = true
+	}
+	for _, a := range c.Custom {
+		used[a.CurveID] = true
+	}
+	for _, p := range c.Profiles {
+		for _, g := range p.Groups {
+			used[g.CurveID] = true
 		}
 	}
-	detachProfileCurves(e.cfg)
-	e.cfg.Preset, e.cfg.ActiveProfile, e.cfg.Custom = "custom", "", nil
-	e.fanState = map[string]*fanRuntimeState{}
-	defer e.mu.Unlock()
-	return config.Save(e.cfgPath, e.cfg)
+	for _, g := range c.GPUControls {
+		used[g.CurveID] = true
+	}
+	c.Curves = slices.DeleteFunc(slices.Clone(c.Curves), func(cu config.CurveConfig) bool { return strings.HasPrefix(cu.ID, "cp-") && !used[cu.ID] })
 }
 
 // DeleteProfile removes a saved profile. Its fans keep what they do now.
@@ -295,46 +500,59 @@ func (e *Engine) DeleteProfile(id string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	n := len(e.cfg.Profiles)
-	e.cfg.Profiles = slices.DeleteFunc(e.cfg.Profiles, func(x config.CoolingProfile) bool { return x.ID == id })
+	e.cfg.Profiles = slices.DeleteFunc(slices.Clone(e.cfg.Profiles), func(x config.CoolingProfile) bool { return x.ID == id })
 	if len(e.cfg.Profiles) == n {
 		return fmt.Errorf("%w: no such profile", config.ErrInvalid)
 	}
 	if e.cfg.ActiveProfile == id {
 		e.cfg.ActiveProfile = ""
 	}
-	// Its own curves go with it, unless something still follows them.
-	used := map[string]bool{}
-	for _, f := range e.cfg.Fans {
-		used[f.CurveID] = true
-	}
-	for _, a := range e.cfg.Custom {
-		used[a.CurveID] = true
-	}
-	for _, p := range e.cfg.Profiles {
-		for _, a := range p.Fans {
-			used[a.CurveID] = true
-		}
-	}
-	for _, g := range e.cfg.GPUControls {
-		used[g.CurveID] = true
-	}
-	e.cfg.Curves = slices.DeleteFunc(e.cfg.Curves, func(c config.CurveConfig) bool { return strings.HasPrefix(c.ID, "cp-") && !used[c.ID] })
+	dropUnusedProfileCurves(e.cfg)
 	return config.Save(e.cfgPath, e.cfg)
 }
 
-// followActiveProfile keeps the profile in use as the user edits its fans.
+// followActiveProfile keeps the profile in use true to its fans when something
+// else (the API) changes one: a group whose fans no longer agree is split.
 func followActiveProfile(c *config.Config) {
 	if c.Preset != "custom" {
 		return
 	}
+	how := map[string]config.FanAssignment{}
+	for _, f := range c.Fans {
+		how[f.ID] = config.FanAssignment{Mode: cmp.Or(f.Mode, "curve"), CurveID: f.CurveID, ManualPWM: f.ManualPWM}
+	}
+	same := func(g config.FanGroup, a config.FanAssignment) bool {
+		return g.Mode == a.Mode && (g.Mode == "manual" && g.ManualPWM == a.ManualPWM || g.Mode == "curve" && g.CurveID == a.CurveID)
+	}
+	c.Profiles = slices.Clone(c.Profiles)
 	for i := range c.Profiles {
 		if c.Profiles[i].ID != c.ActiveProfile {
 			continue
 		}
-		fans := map[string]config.FanAssignment{}
-		for _, f := range c.Fans {
-			fans[f.ID] = config.FanAssignment{Mode: f.Mode, CurveID: f.CurveID, ManualPWM: f.ManualPWM}
+		var groups []config.FanGroup
+		for _, g := range c.Profiles[i].Groups {
+			var parts []config.FanGroup
+			for _, id := range g.Fans {
+				a, ok := how[id]
+				if !ok {
+					continue // the fan was removed
+				}
+				k := slices.IndexFunc(parts, func(p config.FanGroup) bool { return same(p, a) })
+				if k < 0 {
+					part := g
+					part.Fans, part.Mode, part.ManualPWM, part.CurveID = nil, a.Mode, a.ManualPWM, a.CurveID
+					if a.Mode == "manual" {
+						part.CurveID = ""
+					}
+					if len(parts) > 0 {
+						part.ID, part.Name = g.ID+"-"+strconv.Itoa(len(parts)+1), g.Name+" "+strconv.Itoa(len(parts)+1)
+					}
+					parts, k = append(parts, part), len(parts)
+				}
+				parts[k].Fans = append(parts[k].Fans, id)
+			}
+			groups = append(groups, parts...)
 		}
-		c.Profiles[i].Fans = fans
+		c.Profiles[i].Groups = groups
 	}
 }

@@ -63,10 +63,17 @@ func behaviour(c *config.Config) string {
 		}
 		fans = append(fans, fan{f.ID, mode, f.CurveID, f.ManualPWM})
 	}
+	// Editing a curve nothing follows does not leave the behaviour in use.
+	var curves []config.CurveConfig
+	for _, cu := range c.Curves {
+		if slices.ContainsFunc(c.Fans, func(f config.FanConfig) bool { return f.CurveID == cu.ID }) {
+			curves = append(curves, cu)
+		}
+	}
 	data, _ := json.Marshal(struct {
 		F []fan
 		C []config.CurveConfig
-	}{fans, c.Curves})
+	}{fans, curves})
 	return string(data)
 }
 
@@ -76,6 +83,11 @@ func (e *Engine) ApplyPreset(name string) error {
 	if name == "custom" {
 		e.mu.Lock()
 		defer e.mu.Unlock()
+		// Custom is one of its profiles: the last one used.
+		if i := max(slices.IndexFunc(e.cfg.Profiles, func(x config.CoolingProfile) bool { return x.ID == e.cfg.ActiveProfile }), 0); i < len(e.cfg.Profiles) {
+			e.useProfileLocked(e.cfg.Profiles[i])
+			return config.Save(e.cfgPath, e.cfg)
+		}
 		for i := range e.cfg.Fans {
 			f := &e.cfg.Fans[i]
 			if a, ok := e.cfg.Custom[f.ID]; ok {

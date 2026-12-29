@@ -76,6 +76,16 @@ function markDirty() {
   $('saveBar').hidden = false;
 }
 
+// Writes markup only when it changed: what is refreshed every few seconds must
+// not lose the scroll position, the focus or a choice half made.
+function paint(box, markup) {
+  const text = String(markup);
+  if (box.dataset.shown === text) return false;
+  box.innerHTML = text;
+  box.dataset.shown = text;
+  return true;
+}
+
 // ---- short explanations: anything with data-help gets a "?" that shows it.
 function addHelp() {
   document.querySelectorAll('[data-help]:not([data-helped])').forEach(el => {
@@ -288,9 +298,6 @@ actions.logout = async () => {
 };
 actions.discard = () => attempt(load);
 actions.save = () => attempt(async () => {
-  // Editing while a behaviour is in use makes this the new Custom setup.
-  const replaces = dirty && status.preset !== 'custom' && Object.keys(cfg.custom || {}).length && regulation() !== loadedRegulation;
-  if (replaces && !confirm('You have a Custom setup saved. This change starts a new one from what is on screen, and the saved one (which curve each fan followed) is replaced. Your curves stay. Continue?')) return;
   if (dirty) await api('/api/v1/config', cfg, 'PUT');
   // After the edits: the behaviour chosen explicitly has the last word.
   if (pendingPreset) await api('/api/v1/preset', { name: pendingPreset });

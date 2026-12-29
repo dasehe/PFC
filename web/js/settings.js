@@ -218,12 +218,12 @@ function renderHeaders() {
   const used = f => cfg.fans.some(c => c.driver === f.driver && c.device_path === f.device_path && c.pwm_channel === f.pwm_channel);
   const free = hw.fans.filter(f => f.pwm_channel > 0 && !used(f));
   const id = status.identify;
-  $('headers').innerHTML = free.map(f => {
+  paint($('headers'), free.map(f => {
     const running = id && id.driver === f.driver && id.device_path === f.device_path && id.pwm_channel === f.pwm_channel;
     const i = hw.fans.indexOf(f);
     return html`<div><span>${f.driver} · header ${f.pwm_channel} <span class="muted">${running ? id.current_rpm : f.rpm} RPM${running ? ' · testing' : ''}</span></span>
       <span class="row"><button data-act="identify" data-i="${i}">Test</button><button data-act="addFan" data-i="${i}">Add</button></span></div>`;
-  }).join('') || '<div class="muted">Every header with a fan is in use.</div>';
+  }).join('') || '<div class="muted">Every header with a fan is in use.</div>');
 }
 
 actions.identify = b => {
@@ -256,7 +256,7 @@ function lockProfileCurve() {
   $('curveSvg').classList.toggle('locked', locked);
   $('curveLocked').hidden = !locked;
   $('loadTestBtn').disabled = locked;
-  document.querySelector('[data-act=deleteCurve]').disabled = locked;
+  document.querySelector('[data-act=deleteCurve]').disabled = locked || !curve();
 }
 
 // ---- fit a curve by loading the processor
@@ -265,7 +265,7 @@ let loadTimer = null, loadBusy = false;
 actions.loadTest = () => {
   const c = curve();
   const fans = cfg.fans.filter(f => f.curve_id === c.id && f.mode !== 'manual').map(f => f.id);
-  if (!fans.length) return toast('Tick which fans follow this curve first', true);
+  if (!fans.length) return toast('No fan follows this curve now: use its subprofile first', true);
   if (!confirm('Every processor core will be busy for about 5 minutes, which slows down your virtual machines meanwhile. Continue?')) return;
   attempt(async () => {
     await api('/api/v1/loadtest', { curve: c, fans });
@@ -360,7 +360,7 @@ function renderCooling() {
   queueMicrotask(updateCurveNow);
   if (!curve()) curveId = (cfg.fans.map(f => cfg.curves.find(c => c.id === f.curve_id)).find(Boolean) || cfg.curves[0])?.id || '';
   const group = (label, list) => list.length ? html`<optgroup label="${label}">${list.map(c => option(c.id, c.name, curveId))}</optgroup>` : '';
-  $('curveSelect').innerHTML = [group('Custom (yours)', cfg.curves.filter(c => !c.profile)), group('Made by the setup (read only)', cfg.curves.filter(c => c.profile))].join('');
+  $('curveSelect').innerHTML = [group('Yours (Custom)', cfg.curves.filter(c => !c.profile)), group('Made by the setup (read only)', cfg.curves.filter(c => c.profile))].join('');
   $('critical').value = cfg.critical_temp_c;
   renderAirflow();
   $('intakeLimit').value = cfg.intake_limit || 70;
@@ -403,19 +403,15 @@ function renderCurveForm() {
     ...Object.values(status.vms || {}).flatMap(vm => (vm.sensors || []).map(s => box('vm:' + vm.vm_name, s.id, html`${s.label || s.id} <span class="muted">${vm.vm_name}</span>`))),
   ];
   const num = (label, key, help) => html`<label data-help="${help}">${label}</label><input type="number" step="any" min="0" data-curve="${key}" value="${c[key] || 0}" />`;
-  // A fan follows exactly one curve: ticking it here moves it to this one.
-  const followers = cfg.fans.map((fan, i) => {
-    const on = fan.curve_id === c.id && fan.mode !== 'manual';
-    return html`<label class="row"><input type="checkbox" data-follow="${i}" ${on ? 'checked disabled' : ''}/> ${fan.name} <span class="muted">${on ? '' : fan.mode === 'manual' ? 'fixed speed' : cfg.curves.find(x => x.id === fan.curve_id)?.name || ''}</span></label>`;
-  });
-  $('curveForm').innerHTML = html`<h3 data-help="Each fan follows exactly one curve. Tick a fan to move it to this one.">Fans that follow this curve</h3><div>${followers.length ? followers : html`<span class="muted">No fans yet.</span>`}</div><div class="pair">
+  const followers = cfg.fans.filter(f => f.curve_id === c.id && f.mode !== 'manual').map(f => f.name);
+  $('curveForm').innerHTML = html`<p class="muted">${followers.length ? 'Followed by: ' + followers.join(', ') : 'No fan follows it now.'}</p><div class="pair">
       <label data-help="Any name for this curve.">Name</label><input data-curve="name" value="${c.name}" />
       <label data-help="With more than one temperature ticked below: follow the hottest one or their average.">Several sensors</label><select data-curve="combine_mode">${option('max', 'Use the hottest', c.combine_mode)}${option('avg', 'Use the average', c.combine_mode)}</select>
       ${num('Response time (s)', 'response_s', 'Short temperature spikes are averaged over this time. Longer is calmer.')}
       ${num('Hysteresis (°C)', 'hysteresis_c', 'The temperature must drop this much before the fan slows down, so it does not keep changing.')}
       ${num('Speed up (% per s)', 'ramp_up_pct_per_s', '0 is immediate')}
       ${num('Slow down (% per s)', 'ramp_down_pct_per_s', '0 is immediate')}
-    </div><h3 data-help="The temperatures this curve reacts to.">Temperature sources</h3><div style="max-height:220px;overflow:auto">${sources}</div>`;
+    </div><h3 data-help="The temperatures this curve reacts to.">Temperature sources</h3><div>${sources}</div>`;
 }
 
 function curveChanged(form) {
@@ -435,13 +431,7 @@ $('curvePoints').addEventListener('change', e => {
 });
 $('curveSelect').addEventListener('change', e => { curveId = e.target.value; renderCurveChart(); renderCurveForm(); lockProfileCurve(); updateCurveNow(); });
 $('curveForm').addEventListener('change', e => {
-  const c = curve(), { curve: key, source, sensor, follow } = e.target.dataset;
-  if (follow !== undefined) {
-    Object.assign(cfg.fans[+follow], { curve_id: c.id, mode: 'curve' });
-    renderOverview();
-    updateLive();
-    renderCurveForm();
-  }
+  const c = curve(), { curve: key, source, sensor } = e.target.dataset;
   if (key) c[key] = e.target.type === 'number' ? +e.target.value : e.target.value;
   if (source) {
     c.sources = c.sources.filter(s => !(s.source === source && (source === 'gpus' || s.sensor_id === sensor)));
@@ -486,15 +476,7 @@ actions.removePoint = el => {
   curveChanged(false);
 };
 
-actions.editCurves = () => {
-  showTab('settings');
-  showSub('cooling');
-  renderHeaders();
-  $('curveSelect').closest('.card').scrollIntoView({ behavior: 'smooth' });
-};
-
-// A new curve is a copy of the one on screen, to be changed freely. The fans'
-// measured values stay with each fan, whichever curve it follows.
+// A new curve is a copy of the one on screen, to be changed freely.
 actions.newCurve = () => {
   const name = prompt('Name of the new curve:');
   if (!name?.trim()) return;
@@ -506,10 +488,15 @@ actions.newCurve = () => {
 };
 actions.deleteCurve = () => {
   if (curve()?.profile) return toast('This curve belongs to a behaviour; the setup keeps it', true);
-  if (cfg.fans.some(f => f.curve_id === curveId)) return toast('A fan uses this curve', true);
-  if ((cfg.cooling_profiles || []).some(p => Object.values(p.fans).some(a => a.curve_id === curveId))) return toast('A saved profile uses this curve', true);
+  const users = [
+    ...profileList().filter(p => p.groups.some(g => g.curve_id === curveId)).map(p => `subprofile ${p.name}`),
+    ...cfg.fans.filter(f => f.curve_id === curveId && f.mode !== 'manual').map(f => f.name),
+    ...(cfg.gpu_controls || []).filter(g => g.mode === 'curve' && g.curve_id === curveId).map(g => g.name),
+  ];
+  if (users.length) return toast(`In use by ${users.join(', ')}: give them another curve first`, true);
   if (!confirm(`Delete the curve ${curve()?.name}?`)) return;
   cfg.curves = cfg.curves.filter(c => c.id !== curveId);
+  curveId = '';
   renderCooling();
   markDirty();
 };

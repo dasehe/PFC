@@ -34,11 +34,11 @@ function pressureTile() {
     <b>${word}</b><span class="muted">in ${a.in} · out ${a.out} RPM · ${note}</span></div>`;
 }
 
-function fanCard(f, i) {
+function fanCard(f, i, folded = false) {
   const label = (text, help) => html`<label data-help="${help}">${text}</label>`;
   const field = (text, help, key, value = f[key] ?? 0) =>
     html`${label(text, help)}<input data-fan="${i}" data-key="${key}" type="number" min="0" max="100" value="${value}" />`;
-  return html`<div class="card" id="card-${i}">
+  return html`<div class="card" id="card-${i}" ${folded ? 'hidden' : ''}>
     <div class="row between"><h2>${f.name}</h2><span class="tag">${kindName(f.kind)}${f.enabled ? '' : ' · off'}</span></div>
     <div class="row between"><span class="big" id="rpm-${i}">–</span><span id="pwm-${i}" class="muted"></span></div>
     <div class="bar"><i id="bar-${i}"></i></div>
@@ -53,9 +53,11 @@ function fanCard(f, i) {
       <div class="pair">
         ${label('Name', 'Any name that helps you recognise it.')}<input data-fan="${i}" data-key="name" value="${f.name}" />
         ${label('Type', 'AIO pump: the liquid must always move. It is never stopped or driven below 30 % (35 % by default), calibration does not try to stop it, it has its own curve, and if it reads 0 RPM it goes to 100 % with an alarm. A fan may stop.')}<select data-fan="${i}" data-key="kind">${option('fan', 'Fan', f.kind || 'fan')}${option('cpu', 'CPU cooler, never stops', f.kind)}${option('pump', 'AIO pump, never stops', f.kind)}</select>
-        ${label('Control', 'Follow a temperature curve, or hold one fixed speed.')}<select data-fan="${i}" data-key="mode">${option('curve', 'Follow a curve', f.mode || 'curve')}${option('manual', 'Fixed speed', f.mode)}</select>
-        ${f.mode === 'manual' ? field('Speed %', 'The speed it always holds.', 'manual_pwm')
-          : html`${label('Curve', 'Which temperature curve this fan follows.')}<select data-fan="${i}" data-key="curve_id">${cfg.curves.filter(c => !c.profile || c.id === f.curve_id).map(c => option(c.id, c.name, f.curve_id))}</select>`}
+        ${label('Enabled', 'Off: PFC leaves this fan to the motherboard.')}<input type="checkbox" data-fan="${i}" data-key="enabled" ${f.enabled ? 'checked' : ''} />
+      </div>
+      <details class="more" data-fan-details="more:${f.id}" ${openFans.has('more:' + f.id) ? 'open' : ''}>
+        <summary>Advanced</summary>
+        <div class="pair">
         ${field('Minimum %', 'Never goes below this, whatever the curve says.', 'min_pwm')}
         ${field('Maximum %', 'Never goes above this, for example to limit noise.', 'max_pwm')}
         ${field('Starts at %', 'Measured: the power it needs to start from standstill. It gets this push when it must start.', 'start_pwm')}
@@ -66,8 +68,8 @@ function fanCard(f, i) {
         ${label('Airflow', 'Into the case or out of it. Change it if yours is mounted the other way.')}<select data-fan="${i}" data-key="airflow">${option('', 'Not said', f.airflow || '')}${option('intake', 'Intake (into the case)', f.airflow)}${option('exhaust', 'Exhaust (out of the case)', f.airflow)}</select>
         ${f.kind === 'pump' ? '' : html`${label('Fans on this connector', 'Three fans on one header move three times the air.')}<input data-fan="${i}" data-key="fan_count" type="number" min="1" max="12" value="${f.fan_count || 1}" />
         ${label('On a radiator', 'Fans blowing through a radiator move less air.')}<input type="checkbox" data-fan="${i}" data-key="radiator" ${f.radiator ? 'checked' : ''} />`}
-        ${label('Enabled', 'Off: PFC leaves this fan to the motherboard.')}<input type="checkbox" data-fan="${i}" data-key="enabled" ${f.enabled ? 'checked' : ''} />
-      </div>
+        </div>
+      </details>
       <div class="row wrap">
         <button data-act="calibrate" data-id="${f.id}">Calibrate</button>
         <button data-act="removeFan" data-i="${i}" class="danger">Remove</button>
@@ -81,39 +83,50 @@ const behaviours = {
   quiet: 'Silence first, for everyday use. Fans stay at 20 % up to 50 °C, react calmly (15 s) and reach 100 % at 83 °C.',
   balanced: 'Noise and temperature in balance, recommended. 25 % up to 45 °C, reacts in 8 s, 100 % at 82 °C.',
   performance: 'Cooling first, for long heavy loads; louder. At least 40 %, reacts in 3 s, 100 % already at 75 °C.',
-  custom: 'Your own curves, apart from the other three. They start as a copy of what was in use; Edit curves changes them.',
+  custom: 'Your own setups: fans in groups, each with its own curve or speed.',
 };
 
 const title = name => (name ? name[0].toUpperCase() + name.slice(1) : '');
 
-// The named setups of Custom: games and programs, or saved by hand.
+// The subprofiles of Custom, next to the behaviour.
 function renderCoolingProfiles() {
-  const list = cfg.cooling_profiles || [], show = list.length > 0 && (pendingPreset || status.preset) === 'custom' && status.mode !== 'bios';
+  const list = profileList(), show = (pendingPreset || status.preset) === 'custom' && status.mode !== 'bios' && cfg.fans.length > 0;
   $('profileGroup').hidden = !show;
-  const markup = String(html`${option('mine', 'My own setup', cfg.cooling_profile || 'mine')}${list.map(p => option(p.id, p.name, cfg.cooling_profile || 'mine'))}`);
+  const markup = String(html`${cfg.cooling_profile ? '' : option('', list.length ? 'Choose…' : 'None yet', '')}${list.map(p => option(p.id, p.name, cfg.cooling_profile))}`);
   const select = $('coolingProfile');
   if (select.dataset.shown !== markup && document.activeElement !== select) [select.innerHTML, select.dataset.shown] = [markup, markup];
-  $('deleteProfile').hidden = !cfg.cooling_profile;
+  $('editProfile').hidden = !cfg.cooling_profile;
+  renderSubprofiles();
 }
 
 $('coolingProfile').addEventListener('change', e => {
-  if (locked()) return;
-  if (dirty || pendingPreset) return toast('Save or discard your changes first', true);
-  attempt(async () => { await api(`/api/v1/profiles/${e.target.value}/apply`, {}); await load(); }, 'Profile in use');
+  if (!e.target.value || !ready()) return;
+  attempt(async () => { await api(`/api/v1/profiles/${e.target.value}/apply`, {}); await load(); }, 'Subprofile in use');
 });
-actions.saveProfile = () => {
-  if (dirty || pendingPreset) return toast('Save or discard your changes first', true);
-  const name = prompt('Save what each fan does now as a profile. Name:');
-  if (!name?.trim()) return;
-  attempt(async () => { await api('/api/v1/profiles', { name }); await load(); }, 'Profile saved');
-};
-actions.deleteProfile = () => {
-  const p = (cfg.cooling_profiles || []).find(x => x.id === cfg.cooling_profile);
-  if (!p || !confirm(`Delete the profile "${p.name}"? The fans keep what they do now.`)) return;
-  attempt(async () => {
-    await request(`/api/v1/profiles/${p.id}`, { method: 'DELETE' }).then(r => { if (!r.ok) throw new Error('Could not delete'); });
-    await load();
-  });
+
+// The fans, under the groups of the subprofile in use. Each group folds, and
+// stays folded in this browser.
+const folded = new Set(JSON.parse(localStorage.getItem('pfc.folded') || '[]'));
+
+function fanCards() {
+  const p = status.preset === 'custom' && profileList().find(x => x.id === cfg.cooling_profile);
+  if (!p) return html`${cfg.fans.map((f, i) => fanCard(f, i))}`;
+  const group = (key, name, how, members) => {
+    const shut = folded.has(key);
+    return html`<h3 class="groupHead"><button type="button" class="ghost" data-act="foldGroup" data-key="${key}" aria-expanded="${String(!shut)}">${shut ? '▸' : '▾'} ${name}</button>
+      <span class="muted">${how}${shut ? ` · ${members.length} fan${members.length === 1 ? '' : 's'}` : ''}</span></h3>${members.map(({ f, i }) => fanCard(f, i, shut))}`;
+  };
+  const all = cfg.fans.map((f, i) => ({ f, i }));
+  const out = p.groups.map(g => group(`${p.id}:${g.name}`, g.name, g.mode === 'manual' ? `fixed at ${g.manual_pwm} %` : 'curve', all.filter(x => g.fans.includes(x.f.id))));
+  const rest = all.filter(x => !p.groups.some(g => g.fans.includes(x.f.id)));
+  return html`${out}${rest.length ? group(`${p.id}:`, 'Not in a group', '', rest) : ''}`;
+}
+
+actions.foldGroup = b => {
+  folded.delete(b.dataset.key) || folded.add(b.dataset.key);
+  localStorage.setItem('pfc.folded', JSON.stringify([...folded]));
+  renderOverview();
+  updateLive();
 };
 
 function renderProfiles() {
@@ -175,14 +188,14 @@ $('fans').addEventListener('toggle', e => e.target.querySelectorAll?.('[data-cal
 function renderOverview() {
   // Keep open what is open now: the toggle event may not have arrived yet.
   $('fans').querySelectorAll('[data-fan-details]').forEach(d => (d.open ? openFans.add(d.dataset.fanDetails) : openFans.delete(d.dataset.fanDetails)));
-  $('fans').innerHTML = cfg.fans.length ? html`${cfg.fans.map(fanCard)}` : '<p class="muted">No fans configured.</p>';
+  $('fans').innerHTML = cfg.fans.length ? fanCards() : '<p class="muted">No fans configured.</p>';
   $('liveRanges').hidden = !cfg.fans.length;
   drawFanCharts();
   $('fans').querySelectorAll('details[open] [data-cal]').forEach(drawCalibration);
   $('setupBanner').hidden = cfg.fans.length > 0 || !isAdmin();
   $('biosBanner').hidden = cfg.mode !== 'bios';
   // In BIOS mode the motherboard decides: nothing here applies.
-  $('fans').querySelectorAll('input, select, button').forEach(el => { el.disabled = cfg.mode === 'bios'; });
+  $('fans').querySelectorAll('input, select, button:not([data-act=foldGroup])').forEach(el => { el.disabled = cfg.mode === 'bios'; });
   gpuKeys = '';
 }
 
@@ -231,7 +244,6 @@ function updateLive() {
   renderProfiles();
   renderCoolingProfiles();
   if (pendingPreset) $('presetHelp').textContent += ' Press Save to apply.';
-  $('editCurves').hidden = (pendingPreset || status.preset) !== 'custom' || status.mode === 'bios' || !cfg.fans.length;
 
   const gpus = gpuList();
   renderTiles();
@@ -299,21 +311,21 @@ const pinnedKeys = all => cfg.ui_prefs.pinned_sensors || all.filter(r => r.main)
 
 function renderTiles() {
   const all = readings(), keys = pinnedKeys(all);
-  $('temps').innerHTML = keys.map(k => all.find(r => r.key === k)).filter(Boolean).map(r => html`<div class="tile">
+  paint($('temps'), keys.map(k => all.find(r => r.key === k)).filter(Boolean).map(r => html`<div class="tile">
     <div class="tileHead"><span class="muted">${r.name}</span><span class="admin">
       <button class="ghost" data-act="rename" data-key="${r.key}" data-name="${r.name}" title="Rename" aria-label="Rename ${r.name}">✎</button>
       <button class="ghost" data-act="pin" data-key="${r.key}" title="Remove from top" aria-label="Remove ${r.name} from top">×</button></span></div>
-    <b>${r.temp.toFixed(0)} °C</b></div>`).join('') + pressureTile();
+    <b>${r.temp.toFixed(0)} °C</b></div>`).join('') + pressureTile());
 }
 
 function renderSensors() {
   const hidden = new Set(cfg.ui_prefs.hidden_sensors), all = readings(), keys = pinnedKeys(all);
-  $('sensors').innerHTML = all.filter(r => !r.id || $('showHidden').checked || !hidden.has(r.id) || keys.includes(r.key)).map(r => html`<div style="opacity:${hidden.has(r.id) ? .5 : 1}">
+  paint($('sensors'), all.filter(r => !r.id || $('showHidden').checked || !hidden.has(r.id) || keys.includes(r.key)).map(r => html`<div style="opacity:${hidden.has(r.id) ? .5 : 1}">
     <span>${r.name} <span class="muted">${r.from}</span></span>
     <span class="row"><b>${r.temp.toFixed(1)} °C</b>
       <button class="ghost admin" data-act="pin" data-key="${r.key}">${keys.includes(r.key) ? 'Remove from top' : 'Show on top'}</button>
       <button class="ghost admin" data-act="rename" data-key="${r.key}" data-name="${r.name}">Rename</button>
-      ${r.id ? html`<button class="ghost admin" data-act="hide" data-id="${r.id}">${hidden.has(r.id) ? 'Show' : 'Hide'}</button>` : ''}</span></div>`).join('');
+      ${r.id ? html`<button class="ghost admin" data-act="hide" data-id="${r.id}">${hidden.has(r.id) ? 'Show' : 'Hide'}</button>` : ''}</span></div>`).join(''));
 }
 
 actions.pin = b => {

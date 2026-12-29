@@ -59,6 +59,7 @@ const (
 	adlPMLogTempHotspot = 27
 	adlPMLogGfxActivity = 19
 	adlPMLogASICPower   = 23 // watts
+	adlPMLogBoardPower  = 73 // watts; RDNA3 cards give only this one
 )
 
 // collectAMDGPUTemps reads GPU temperatures and fan telemetry via atiadlxx.dll (AMD Adrenalin).
@@ -120,7 +121,11 @@ func collectAMDGPUTemps() ([]SensorReading, []GPUInfo) {
 						v := int(a.Value)
 						gpu.LoadPct = &v
 					}
-					if w := pm.Sensors[adlPMLogASICPower]; w.Supported != 0 && w.Value > 0 && w.Value < 1000 {
+					w := pm.Sensors[adlPMLogASICPower]
+					if w.Supported == 0 {
+						w = pm.Sensors[adlPMLogBoardPower]
+					}
+					if w.Supported != 0 && w.Value > 0 && w.Value < 1000 {
 						gpu.PowerW = float64(w.Value)
 					}
 					gpus = append(gpus, gpu)

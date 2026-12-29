@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.26.0-dev
+
+- Overview: each fan group folds. Curves can be made and deleted in Settings, and a group can use one of them. Refreshing no longer scrolls lists back to the top.
+- AMD agent: power is now read on cards that only report board power (RX 7600 XT).
+- **Custom subprofiles with fan groups**: put the fans in groups (each fan in one group at most, the pump apart), and give each group a curve with automatic or chosen sensors, or a fixed speed. Start from suggested groups, from a copy of what is in use, empty, or from a recorded game. Earlier Custom setups and profiles are turned into subprofiles.
+- **Simpler interface**: the curve of a fan is now set by its group; per fan limits are under Advanced; Settings is split into Profiles and Advanced (case airflow, Thermal Impact Analysis, unused connectors, emergency temperature).
+
 ## 0.25.0-dev
 
 - **Case layout editor**: the fans PFC detected are put on a drawing of the case by clicking or dragging (front, top, rear, bottom, side panel or inside), with direction, fans per connector and radiator set there.

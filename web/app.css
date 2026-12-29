@@ -57,6 +57,17 @@ main { max-width: 1180px; margin: 0 auto; padding: 4px 20px 90px; }
 .warnTile { border-color: var(--warn); }
 .caseLayout { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; }
 .caseLayout > div:first-child { flex: 1 1 420px; max-width: 700px; }
+.groupHead { grid-column: 1 / -1; margin: 6px 0 -4px; font-size: 13px; color: var(--text); }
+.groupHead button { font-weight: 600; font-size: 14px; color: var(--text); padding: 4px 6px; }
+.groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; margin: 10px 0; }
+.group-card { border: 1px solid var(--line); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+.groupName { font-weight: 600; flex: 1; }
+.chip { border-radius: 99px; padding: 3px 10px; font-size: 12px; }
+.unassigned { border: 1px dashed var(--warn); border-radius: 8px; padding: 8px 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.spark { width: 100%; height: 56px; }
+.spark polyline { fill: none; stroke: var(--accent); stroke-width: 2; }
+.spacer { flex: 1; }
+details.more { margin: 8px 0; }
 .casebox { width: 100%; height: auto; display: block; user-select: none; }
 .casebox text { fill: var(--muted); font-size: 12px; text-anchor: middle; }
 .casebox .sides text { font-size: 11px; font-weight: 600; letter-spacing: 2px; }

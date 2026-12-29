@@ -20,15 +20,15 @@ function proposalBox(list, button) {
   const p = (list || []).find(x => x.goal === goal);
   if (!p) return html`<p class="muted">Record at least a few minutes to get a proposal.</p>`;
   return html`<p class="muted">${p.predicted_c ? `Measured: fans around ${p.power_pct} % should hold about ${p.predicted_c} °C. ` : ''}${p.note}</p>
-    <div class="row admin"><button class="primary lockable" data-act="${button}">Show the cooling profile for this game</button></div>
+    <div class="row admin"><button class="primary lockable" data-act="${button}">Show the subprofile for this game</button></div>
     <div class="planBox"></div>`;
 }
 
 async function showPlan(box, query) {
   plan = await api(`/api/v1/profiles/plan?${query}&goal=${goal}`);
-  box.innerHTML = html`<h3>Profile "${plan.name}" (${{ quiet: 'quieter', balanced: 'balanced', performance: 'coolest' }[goal]})</h3>
+  box.innerHTML = html`<h3>Subprofile "${plan.name}" (${{ quiet: 'quieter', balanced: 'balanced', performance: 'coolest' }[goal]})</h3>
     <table class="plain"><tbody>${plan.plan.map(f => html`<tr><td><b>${f.name}</b></td><td>${f.does}</td></tr>`)}</tbody></table>
-    <div class="row admin"><button class="primary lockable" data-act="usePlan">Save and use this profile</button></div>`;
+    <div class="row admin"><button class="primary lockable" data-act="usePlan">Save and use this subprofile</button></div>`;
 }
 
 async function loadSessions() {
@@ -41,14 +41,14 @@ async function loadSessions() {
   $('recording').textContent = active ? `● Recording "${active.name}" ${clock(active.end - active.start)}${active.learn ? ' · trying fan speeds' : ''}` : '';
   $('learnOn').disabled = Boolean(active);
   document.querySelectorAll('#goalSwitch button').forEach(b => b.classList.toggle('active', b.dataset.goal === goal));
-  $('sessionList').innerHTML = sessionList.filter(s => !s.active).map(s => html`<div>
+  paint($('sessionList'), sessionList.filter(s => !s.active).map(s => html`<div>
     <span><b>${s.name}</b> <span class="muted">${new Date(s.start * 1000).toLocaleString()} · ${clock(s.end - s.start)} · ${title(s.behaviour) || 'BIOS'}${s.machines ? ' · ' + s.machines.join(', ') : ''}</span></span>
     <span class="row"><button data-act="viewSession" data-id="${s.id}">View</button><button class="danger admin" data-act="deleteSession" data-id="${s.id}" data-name="${s.name}">Delete</button></span></div>`).join('')
-    || '<div class="muted">No recordings yet.</div>';
+    || '<div class="muted">No recordings yet.</div>');
   const games = (await api('/api/v1/games')).games;
   $('gamesCard').hidden = !games.length;
-  $('gameList').innerHTML = games.map(g => html`<div><span><b>${g.name}</b> <span class="muted">${g.sessions} recording${g.sessions > 1 ? 's' : ''} · ${clock(g.seconds)}</span></span>
-    <button data-act="gameBest" data-name="${g.name}">Best option</button></div>`).join('');
+  paint($('gameList'), games.map(g => html`<div><span><b>${g.name}</b> <span class="muted">${g.sessions} recording${g.sessions > 1 ? 's' : ''} · ${clock(g.seconds)}</span></span>
+    <button data-act="gameBest" data-name="${g.name}">Best option</button></div>`).join(''));
   if (shownGame && !games.some(g => g.name === shownGame)) { shownGame = ''; $('gameReport').innerHTML = ''; }
 }
 
@@ -140,9 +140,9 @@ actions.useSession = b => attempt(() => showPlan($('proposal').querySelector('.p
 actions.useGame = b => attempt(() => showPlan($('gameReport').querySelector('.planBox'), `game=${encodeURIComponent(gameReport.name)}`));
 actions.usePlan = () => attempt(async () => {
   if (dirty) return toast('Save or discard your changes first', true);
-  await api('/api/v1/profiles', { name: plan.name, fans: plan.fans, curves: plan.curves, apply: true });
+  await api('/api/v1/profiles', { name: plan.name, groups: plan.groups, apply: true });
   await load();
-}, 'Profile saved and in use');
+}, 'Subprofile saved and in use');
 
 $('goalSwitch').addEventListener('click', e => {
   if (!e.target.dataset.goal) return;

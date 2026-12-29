@@ -153,19 +153,34 @@ func (s *Server) sessionRoutes() {
 		writeJSON(w, http.StatusOK, plan)
 	})))
 
+	draft := func(w http.ResponseWriter, d engine.ProfileDraft, err error) {
+		if err != nil {
+			writeError(w, errStatus(err), err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, d)
+	}
+	// A starting point for a new profile: ?from=suggested or current.
+	s.mux.Handle("GET /api/v1/profiles/draft", s.auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		d, err := s.eng.DraftProfile(r.URL.Query().Get("from"))
+		draft(w, d, err)
+	})))
+	s.mux.Handle("GET /api/v1/profiles/{id}", s.auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		d, err := s.eng.ProfileByID(r.PathValue("id"))
+		draft(w, d, err)
+	})))
+
 	s.mux.Handle("POST /api/v1/profiles", s.requireAdmin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
-			Name   string                          `json:"name"`
-			Fans   map[string]config.FanAssignment `json:"fans"`
-			Curves []config.CurveConfig            `json:"curves"`
-			Apply  bool                            `json:"apply"`
+			engine.ProfileDraft
+			Apply bool `json:"apply"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 			writeError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		p, err := s.eng.SaveProfile(body.Name, body.Fans, body.Curves)
-		if err == nil && (body.Apply || body.Fans == nil) {
+		p, err := s.eng.SaveProfile(body.ProfileDraft)
+		if err == nil && body.Apply {
 			err = s.eng.ApplyProfile(p.ID)
 		}
 		if err != nil {
@@ -176,15 +191,8 @@ func (s *Server) sessionRoutes() {
 		writeJSON(w, http.StatusOK, p)
 	})))
 
-	// "mine" goes back to the Custom setup made by hand.
 	s.mux.Handle("POST /api/v1/profiles/{id}/apply", s.requireAdmin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var err error
-		if id := r.PathValue("id"); id == "mine" {
-			err = s.eng.LeaveProfile()
-		} else {
-			err = s.eng.ApplyProfile(id)
-		}
-		if err != nil {
+		if err := s.eng.ApplyProfile(r.PathValue("id")); err != nil {
 			writeError(w, errStatus(err), err.Error())
 			return
 		}
