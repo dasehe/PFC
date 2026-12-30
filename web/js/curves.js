@@ -14,7 +14,7 @@ function curveGroups() {
   if (p) {
     const out = p.groups.map(g => ({ key: `${p.id}:${g.name}`, name: g.name, mode: g.mode, manual: g.manual_pwm, curve_id: g.curve_id, fans: cfg.fans.filter(f => g.fans.includes(f.id)) }));
     const rest = cfg.fans.filter(f => !p.groups.some(g => g.fans.includes(f.id)));
-    return rest.length ? [...out, { key: `${p.id}:`, name: 'Not in a group', mode: '', fans: rest }] : out;
+    return arranged('group', rest.length ? [...out, { key: `${p.id}:`, name: 'Not in a group', mode: '', fans: rest }] : out, g => g.key);
   }
   const by = new Map();
   for (const f of cfg.fans) {
@@ -22,7 +22,7 @@ function curveGroups() {
     if (!by.has(key)) by.set(key, { key, mode: manual ? 'manual' : 'curve', manual: f.manual_pwm, curve_id: f.curve_id, fans: [] });
     by.get(key).fans.push(f);
   }
-  return [...by.values()].map(g => ({ ...g, name: g.fans.map(f => f.name || f.id).join(', ') }));
+  return arranged('group', [...by.values()].map(g => ({ ...g, name: g.fans.map(f => f.name || f.id).join(', ') })), g => g.key);
 }
 
 // What the curve asks, 20 to 100 °C, and a dot for what the fans do now.
@@ -73,16 +73,16 @@ function renderCurvesView() {
   $('fans').hidden = on;
   $('curvesView').hidden = !on;
   document.querySelectorAll('#fanViews button').forEach(b => b.classList.toggle('active', b.dataset.view === fanView));
-  $('fanViews').hidden = !cfg.fans.length && !cards.length;
+  $('fanViews').hidden = $('fanViews').previousElementSibling.hidden = !cfg.fans.length && !cards.length;
   if (!on) return;
   const groups = curveGroups();
   // The frame changes only with the groups; what moves is filled in below.
-  paint($('curvesView'), html`${groups.map((g, k) => html`<div class="card curveCard">
+  paint($('curvesView'), html`<div class="curveGrid">${groups.map((g, k) => html`<div class="card curveCard" ${sortable('group', g.key)}>${movers('group', g.name)}
     <div class="row between wrap"><h2>${g.name}</h2><span class="muted" id="cnow-${k}"></span></div>
-    <div class="curveRow"><div><div id="ccurve-${k}"></div><div class="muted small" id="csrc-${k}"></div></div><div class="plot" id="ctime-${k}"></div></div></div>`)}
-    ${cards.length ? html`<h2 class="section">Virtual machine GPUs</h2>` : ''}${cards.map((g, i) => html`<div class="card curveCard">
+    <div class="curveRow"><div><div id="ccurve-${k}"></div><div class="muted small" id="csrc-${k}"></div></div><div class="plot" id="ctime-${k}"></div></div></div>`)}</div>
+    ${cards.length ? html`<h2 class="section">Virtual machine GPUs</h2>` : ''}<div class="curveGrid">${arranged('gpu', cards.map((g, i) => ({ g, i })), x => x.g.key).map(({ g, i }) => html`<div class="card curveCard" ${sortable('gpu', g.key)}>${movers('gpu', g.name)}
     <div class="row between wrap"><h2>${g.name} <span class="tag">${g.vm}</span></h2><span class="muted" id="gnow-${i}"></span></div>
-    <div class="curveRow"><div><div id="gcurve-${i}"></div><div class="muted small" id="gsrc-${i}"></div></div><div class="plot" id="gtime-${i}"></div></div></div>`)}`);
+    <div class="curveRow"><div><div id="gcurve-${i}"></div><div class="muted small" id="gsrc-${i}"></div></div><div class="plot" id="gtime-${i}"></div></div></div>`)}</div>`);
   groups.forEach((g, k) => {
     const live = g.fans.map(f => status.fans.find(s => s.id === f.id)).filter(Boolean);
     const temp = live[0]?.source_temp_c || 0, duty = live[0]?.target_pwm || 0;
@@ -110,7 +110,7 @@ function drawCardCharts() {
       if (temps.length < 2) { box.innerHTML = '<div class="muted">Collecting data…</div>'; continue; }
       const legend = html`<div class="legend muted">${fan.length ? html`<span class="speed">● Fan</span>` : ''}${load.length ? html`<span class="line4">● Load</span>` : ''}<span class="temp">● Temperature: <b>${Math.round(temps.at(-1)[1])} °C</b></span></div>`;
       drawChart(box, [{ name: 'Fan', color: 'var(--accent)', points: fan }, { name: 'Load', color: 'var(--muted)', points: load }, { name: 'Temperature', color: 'var(--hot)', points: temps, right: true, unit: ' °C' }],
-        { extra: String(legend), x0: end - span, x1: end, height: box.id.startsWith('gtime') ? 180 : 96, unit: ' %', max: 100, label: t => new Date(t * 1000).toLocaleTimeString(), when: t => t === end ? 'now' : t === end - span ? `−${range}` : '' });
+        { extra: String(legend), x0: end - span, x1: end, height: box.id.startsWith('gtime') ? layout.compact ? 120 : 180 : layout.compact ? 56 : 96, unit: ' %', max: 100, label: t => new Date(t * 1000).toLocaleTimeString(), when: t => t === end ? 'now' : t === end - span ? `−${range}` : '' });
     }
   });
 }
@@ -135,7 +135,7 @@ function drawGroupCharts() {
     if (speeds[0].points.length < 2) return (box.innerHTML = '<div class="muted">Collecting data…</div>');
     const temps = recent.map(s => [s.t, s.fan_temps?.[keys.get(g.fans[0].id)] ?? s.temps?.CPU]).filter(p => p[1] !== undefined);
     const legend = html`<div class="legend muted">${speeds.map((s, n) => html`<span class="line${n % lineColors.length}">● ${s.name}</span>`)}<span class="temp">● Temperature</span></div>`;
-    drawChart(box, [...speeds, { name: 'Temperature', color: 'var(--hot)', points: temps, right: true, unit: ' °C' }], { extra: String(legend), x0: end - span, x1: end, height: 180, unit: ' RPM',
+    drawChart(box, [...speeds, { name: 'Temperature', color: 'var(--hot)', points: temps, right: true, unit: ' °C' }], { extra: String(legend), x0: end - span, x1: end, height: layout.compact ? 120 : 180, unit: ' RPM',
       label: t => new Date(t * 1000).toLocaleTimeString(), when: t => t === end ? 'now' : t === end - span ? `−${range}` : '' });
   });
 }

@@ -38,7 +38,7 @@ function fanCard(f, i, folded = false) {
   const label = (text, help) => html`<label data-help="${help}">${text}</label>`;
   const field = (text, help, key, value = f[key] ?? 0) =>
     html`${label(text, help)}<input data-fan="${i}" data-key="${key}" type="number" min="0" max="100" value="${value}" />`;
-  return html`<div class="card" id="card-${i}" ${folded ? 'hidden' : ''}>
+  return html`<div class="card" id="card-${i}" ${folded ? 'hidden' : ''} ${sortable('fan', f.id)}>${movers('fan', f.name)}
     <div class="row between"><h2>${f.name}</h2><span class="tag">${kindName(f.kind)}${f.enabled ? '' : ' · off'}</span></div>
     <div class="row between"><span class="big" id="rpm-${i}">–</span><span id="pwm-${i}" class="muted"></span></div>
     <div class="bar"><i id="bar-${i}"></i></div>
@@ -46,7 +46,7 @@ function fanCard(f, i, folded = false) {
     <div class="error" id="err-${i}"></div>
     <div class="row admin"><button class="lockable" data-act="findFan" data-i="${i}" id="find-${i}" title="This fan runs at full speed for 15 seconds while the others stop (a pump stays at its minimum)">Find it: full speed 15 s</button></div>
     <div id="live-${i}" class="plot"></div>
-    <div class="muted">${f.calibration || 'Not calibrated yet'}</div>
+    <div class="muted calib">${f.calibration || 'Not calibrated yet'}</div>
     <details class="admin lockable" data-fan-details="${f.id}" ${openFans.has(f.id) ? 'open' : ''}>
       <summary>Settings</summary>
       ${f.rpm_table?.length > 1 ? html`<div class="muted">Measured speed (RPM) at each power</div><div data-cal="${i}"></div>` : ''}
@@ -110,14 +110,14 @@ const folded = new Set(JSON.parse(localStorage.getItem('pfc.folded') || '[]'));
 
 function fanCards() {
   const p = status.preset === 'custom' && profileList().find(x => x.id === cfg.cooling_profile);
-  if (!p) return html`${cfg.fans.map((f, i) => fanCard(f, i))}`;
+  const all = arranged('fan', cfg.fans.map((f, i) => ({ f, i })), x => x.f.id);
+  if (!p || layout.shape === 'flat') return html`<div class="cardGrid">${all.map(({ f, i }) => fanCard(f, i))}</div>`;
   const group = (key, name, how, members) => {
     const shut = folded.has(key);
-    return html`<h3 class="groupHead"><button type="button" class="ghost" data-act="foldGroup" data-key="${key}" aria-expanded="${String(!shut)}">${shut ? '▸' : '▾'} ${name}</button>
-      <span class="muted">${how}${shut ? ` · ${members.length} fan${members.length === 1 ? '' : 's'}` : ''}</span></h3>${members.map(({ f, i }) => fanCard(f, i, shut))}`;
+    return html`<section class="groupBlock" ${sortable('group', key)}><h3 class="groupHead">${movers('group', name)}<button type="button" class="ghost" data-act="foldGroup" data-key="${key}" aria-expanded="${String(!shut)}">${shut ? '▸' : '▾'} ${name}</button>
+      <span class="muted">${how}${shut ? ` · ${members.length} fan${members.length === 1 ? '' : 's'}` : ''}</span></h3><div class="cardGrid">${members.map(({ f, i }) => fanCard(f, i, shut))}</div></section>`;
   };
-  const all = cfg.fans.map((f, i) => ({ f, i }));
-  const out = p.groups.map(g => group(`${p.id}:${g.name}`, g.name, g.mode === 'manual' ? `fixed at ${g.manual_pwm} %` : 'curve', all.filter(x => g.fans.includes(x.f.id))));
+  const out = arranged('group', p.groups, g => `${p.id}:${g.name}`).map(g => group(`${p.id}:${g.name}`, g.name, g.mode === 'manual' ? `fixed at ${g.manual_pwm} %` : 'curve', all.filter(x => g.fans.includes(x.f.id))));
   const rest = all.filter(x => !p.groups.some(g => g.fans.includes(x.f.id)));
   return html`${out}${rest.length ? group(`${p.id}:`, 'Not in a group', '', rest) : ''}`;
 }
@@ -163,7 +163,7 @@ function drawFanCharts() {
     // In BIOS mode no curve is followed: show the processor's temperature.
     const temps = liveSamples.filter(s => s.t >= end - span).map(s => [s.t, s.fan_temps?.[key] ?? s.temps?.CPU]).filter(p => p[1] !== undefined);
     const legend = temps.length ? html`<div class="legend muted"><span class="speed">● Speed</span><span class="temp">● Temperature: <b>${Math.round(temps.at(-1)[1])} °C</b></span></div>` : '';
-    drawChart(box, [{ name: fan.name, color: 'var(--accent)', points }, { name: 'Temperature', color: 'var(--hot)', points: temps, right: true, unit: ' °C' }], { extra: String(legend), x0: end - span, x1: end, height: 96, unit: ' RPM',
+    drawChart(box, [{ name: fan.name, color: 'var(--accent)', points }, { name: 'Temperature', color: 'var(--hot)', points: temps, right: true, unit: ' °C' }], { extra: String(legend), x0: end - span, x1: end, height: layout.compact ? 56 : 96, unit: ' RPM',
       label: t => new Date(t * 1000).toLocaleTimeString(), when: t => t === end ? 'now' : t === end - span ? `−${range}` : '' });
   });
 }
@@ -190,14 +190,15 @@ function renderOverview() {
   // Keep open what is open now: the toggle event may not have arrived yet.
   $('fans').querySelectorAll('[data-fan-details]').forEach(d => (d.open ? openFans.add(d.dataset.fanDetails) : openFans.delete(d.dataset.fanDetails)));
   $('fans').innerHTML = cfg.fans.length ? fanCards() : '<p class="muted">No fans configured.</p>';
-  $('liveRanges').hidden = !cfg.fans.length;
+  $('liveRanges').hidden = $('rangeLabel').hidden = !cfg.fans.length;
   renderCurvesView();
   drawFanCharts();
+  placeCards();
   $('fans').querySelectorAll('details[open] [data-cal]').forEach(drawCalibration);
   $('setupBanner').hidden = cfg.fans.length > 0 || !isAdmin();
   $('biosBanner').hidden = cfg.mode !== 'bios';
   // In BIOS mode the motherboard decides: nothing here applies.
-  $('fans').querySelectorAll('input, select, button:not([data-act=foldGroup])').forEach(el => { el.disabled = cfg.mode === 'bios'; });
+  $('fans').querySelectorAll('input, select, button:not([data-act=foldGroup], [data-move])').forEach(el => { el.disabled = cfg.mode === 'bios'; });
   gpuKeys = '';
 }
 
@@ -216,7 +217,7 @@ function ownCurve(g, i, curve) {
 }
 
 function renderGPUs(gpus) {
-  $('gpus').innerHTML = gpus.map((g, i) => {
+  $('gpus').innerHTML = arranged('gpu', gpus.map((g, i) => ({ g, i })), x => x.g.key).map(({ g, i }) => {
     const c = (cfg.gpu_controls || []).find(x => x.id === g.key) || { mode: 'auto', fixed_pwm: 50 };
     const control = g.fan_control === false
       ? html`<p class="muted">Fan control not available: ${g.note || 'not supported'}. The driver manages it.</p>`
@@ -225,7 +226,7 @@ function renderGPUs(gpus) {
           ${c.mode === 'fixed' ? html`<label>Speed %</label><input type="number" min="0" max="100" data-gpu="${i}" data-key="fixed_pwm" value="${c.fixed_pwm}" />` : ''}
           ${c.mode === 'curve' ? html`<label>Curve</label><select data-gpu="${i}" data-key="curve_id">${option('own', 'Its own', own(g, c) ? 'own' : '')}${cfg.curves.filter(x => !x.id.startsWith('gpu-') && (!x.profile && !x.id.startsWith('cp-') || x.id === c.curve_id)).map(x => option(x.id, x.name, c.curve_id))}</select>` : ''}
         </div>${c.mode === 'curve' && own(g, c) ? ownCurve(g, i, own(g, c)) : ''}`;
-    return html`<div class="card"><div class="row between"><h2>${g.name}</h2><span class="tag">${g.vm}</span></div>
+    return html`<div class="card" ${sortable('gpu', g.key)}>${movers('gpu', g.name)}<div class="row between"><h2>${g.name}</h2><span class="tag">${g.vm}</span></div>
       <div class="row between"><span class="big" id="gtemp-${i}"></span><span class="muted" id="gfan-${i}"></span></div><div id="glive-${i}" class="plot"></div>${control}</div>`;
   }).join('');
   $('gpus').querySelectorAll('input, select').forEach(el => { el.disabled = cfg.mode === 'bios'; });
@@ -294,6 +295,7 @@ function updateLive() {
   if ($('sub-cooling').classList.contains('active')) updateCurveNow();
   renderProgress();
   renderHeaders();
+  placeCards();
 }
 
 // ---- temperatures: every reading, and the ones shown large on top
@@ -324,7 +326,7 @@ const pinnedKeys = all => cfg.ui_prefs.pinned_sensors || all.filter(r => r.main)
 
 function renderTiles() {
   const all = readings(), keys = pinnedKeys(all);
-  paint($('temps'), keys.map(k => all.find(r => r.key === k)).filter(Boolean).map(r => html`<div class="tile">
+  paint($('temps'), arranged('tile', keys, k => k).map(k => all.find(r => r.key === k)).filter(Boolean).map(r => html`<div class="tile" ${sortable('tile', r.key)}>${movers('tile', r.name)}
     <div class="tileHead"><span class="muted">${r.name}</span><span class="admin">
       <button class="ghost" data-act="rename" data-key="${r.key}" data-name="${r.name}" title="Rename" aria-label="Rename ${r.name}">✎</button>
       <button class="ghost" data-act="pin" data-key="${r.key}" title="Remove from top" aria-label="Remove ${r.name} from top">×</button></span></div>

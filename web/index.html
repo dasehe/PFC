@@ -66,20 +66,41 @@
       </div>
       <div id="progress" class="card accent" hidden></div>
       <div id="aioReport" class="card accent" hidden></div>
-      <div id="temps" class="tiles"></div>
+      <div id="layoutBar" class="card row wrap" hidden>
+        <span class="row">Columns <span class="segmented compact" id="layoutCols"><button data-cols="0">Auto</button><button data-cols="1">1</button><button data-cols="2">2</button><button data-cols="3">3</button><button data-cols="4">4</button></span></span>
+        <span class="row">Rows <span class="segmented compact" id="layoutRows"><button data-rows="0">Auto</button><button data-rows="2">2</button><button data-rows="3">3</button><button data-rows="4">4</button><button data-rows="5">5</button></span></span>
+        <span class="row">Groups <span class="segmented compact" id="layoutShape"><button data-shape="rows" title="One group under another">Stacked</button><button data-shape="columns" title="Each group is a column">Side by side</button><button data-shape="flat" title="All fans together">No headings</button></span></span>
+        <label class="row"><input type="checkbox" id="layoutCompact" /> Compact</label>
+        <button type="button" id="layoutReset">Reset</button>
+        <span class="spacer"></span>
+        <button type="button" class="primary" id="layoutDone">✓ Done</button>
+        <span class="muted wholeRow"><span id="layoutHint"></span> Kept in this browser.</span>
+      </div>
+      <div id="sections">
+        <div data-sort="section" data-id="temps"><div class="sectionBar" hidden><span class="movers"><span class="grip">⠿</span><button type="button" data-move="-1" title="Move Temperatures up">▲</button><button type="button" data-move="1" title="Move Temperatures down">▼</button></span> Temperatures</div>
+          <div id="temps" class="tiles"></div>
+        </div>
+        <div data-sort="section" data-id="fans"><div class="sectionBar" hidden><span class="movers"><span class="grip">⠿</span><button type="button" data-move="-1" title="Move Fans up">▲</button><button type="button" data-move="1" title="Move Fans down">▼</button></span> Fans</div>
       <div class="row between">
         <h2 class="section">Fans</h2>
         <span class="spacer"></span>
+        <div class="layoutToggle"><button id="layoutBtn" title="Columns, size and order of what is here">▦ Edit Layout</button></div>
+        <span class="label">View:</span>
         <div class="segmented compact" id="fanViews" title="How the fans are shown"><button data-view="cards">Cards</button><button data-view="curves">Curves</button></div>
+        <span class="label" id="rangeLabel">Chart time:</span>
         <div class="segmented compact" id="liveRanges" title="Time shown in the fan charts">
           <button data-range="10s">10 s</button><button data-range="30s">30 s</button><button data-range="1m">1 min</button><button data-range="5m">5 min</button>
         </div>
       </div>
       <div id="fans" class="grid"></div>
       <div id="curvesView" hidden></div>
+        </div>
+        <div data-sort="section" data-id="gpus"><div class="sectionBar" hidden><span class="movers"><span class="grip">⠿</span><button type="button" data-move="-1" title="Move Graphics cards up">▲</button><button type="button" data-move="1" title="Move Graphics cards down">▼</button></span> Graphics cards</div>
       <div id="gpuSection" hidden>
         <h2 class="section">Virtual machine GPUs</h2>
         <div id="gpus" class="grid"></div>
+      </div>
+        </div>
       </div>
       <details class="card" id="sensorBox">
         <summary data-help="Every temperature PFC reads. Show on top turns one into a large card; the pencil there or Rename here changes its name.">All sensors</summary>
@@ -379,6 +400,7 @@
   <script src="js/layout.js"></script>
   <script src="js/profiles.js"></script>
   <script src="js/curves.js"></script>
+  <script src="js/arrange.js"></script>
   <script src="js/history.js"></script>
   <script src="js/sessions.js"></script>
   <script src="js/main.js"></script>

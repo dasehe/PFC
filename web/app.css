@@ -80,6 +80,43 @@ details.more { margin: 8px 0; }
 .action circle { fill: var(--hot); }
 .line0 { color: var(--accent); } .line1 { color: var(--ok); } .line2 { color: var(--warn); } .line3 { color: var(--text); } .line4 { color: var(--muted); }
 .legend span { margin-right: 10px; }
+main.wide { max-width: 1800px; }
+#sections { display: flex; flex-direction: column; gap: 14px; }
+#fans.grid { display: block; }
+.cardGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; align-items: start; }
+.cardGrid .card { margin: 0; }
+.groupBlock .groupHead { margin: 10px 0 6px; }
+.fixedCols .cardGrid, .fixedCols .curveGrid, .fixedCols #gpus.grid { grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); }
+.curveGrid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; margin-bottom: 14px; }
+.curveGrid .card { margin: 0; min-width: 0; }
+[data-shape=columns] #fans { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; align-items: start; }
+[data-shape=columns].fixedCols #fans { grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); }
+[data-shape=columns] #fans .cardGrid, [data-shape=columns] #fans:not(:has(.groupBlock)) { display: flex; flex-direction: column; align-items: stretch; }
+[data-shape=columns] #fans:not(:has(.groupBlock)) > .cardGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+@media (max-width: 760px) { .fixedCols .cardGrid, .fixedCols .curveGrid, .fixedCols #gpus.grid, [data-shape=columns].fixedCols #fans { grid-template-columns: repeat(min(var(--cols), 2), minmax(0, 1fr)); } }
+@media (max-width: 760px) { .fixedCols:not(.compact) .cardGrid, .fixedCols:not(.compact) .curveGrid, .fixedCols:not(.compact) #gpus.grid { grid-template-columns: minmax(0, 1fr); } }
+.cardGrid .card, #gpus .card { min-width: 0; overflow-wrap: anywhere; }
+.compact .card { padding: 8px 10px; }
+.compact .card h2 { font-size: 13px; margin-bottom: 2px; }
+.compact .card .big { font-size: 20px; }
+.compact .card .bar { margin: 4px 0; height: 4px; }
+.compact .calib, .compact [id^="find-"], .compact .card .legend, .compact .card details.admin { display: none; }
+.compact .cardGrid, .compact .curveGrid, .compact #gpus.grid, .compact .tiles { gap: 8px; }
+.compact .tile { padding: 6px 10px; }
+.compact .tile b { font-size: 20px; }
+.compact .spark, .compact .action { max-height: 130px; }
+.movers { display: inline-flex; gap: 2px; align-items: center; margin-right: 8px; }
+.movers button { padding: 2px 8px; font-size: 11px; }
+.grip { cursor: grab; color: var(--muted); padding: 0 4px; }
+.sectionBar { color: var(--muted); font-size: 12px; margin: 8px 0 4px; }
+.arranging [data-sort] { outline: 1px dashed var(--line); outline-offset: 2px; }
+#layoutBar { gap: 18px; position: sticky; top: 6px; z-index: 5; border-color: var(--accent); box-shadow: 0 4px 14px rgb(0 0 0 / .18); }
+#layoutBar .wholeRow { flex-basis: 100%; }
+.layoutToggle button { border-color: var(--accent); color: var(--accent); font-weight: 600; margin-right: 8px; }
+#fanViews { margin-right: 8px; }
+.layoutToggle button.active { background: var(--accent); color: #fff; }
+.dropSlot { align-self: stretch; min-height: 90px; border: 2px dashed var(--line); border-radius: 10px; background: color-mix(in srgb, var(--accent) 6%, transparent); color: var(--muted); display: flex; align-items: center; justify-content: center; font-size: 12px; opacity: .75; }
+.dropSlot.over, .arranging .card.over { border: 2px solid var(--accent); opacity: 1; background: color-mix(in srgb, var(--accent) 18%, var(--card)); }
 .casebox { width: 100%; height: auto; display: block; user-select: none; }
 .casebox text { fill: var(--muted); font-size: 12px; text-anchor: middle; }
 .casebox .sides text { font-size: 11px; font-weight: 600; letter-spacing: 2px; }

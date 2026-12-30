@@ -18,6 +18,9 @@ The host runs on its own at all times. While a virtual machine reports, its temp
 ### Controls
 - **Two modes.** *BIOS*: the motherboard controls every fan and PFC writes nothing. *Automatic*: PFC drives them from host and virtual machine temperatures.
 - **Behaviours**: Quiet, Balanced and Performance, each with its own curves, and **Custom** for yours. **Calibrate** adapts one to the machine.
+- **Custom subprofiles**: put fans in groups and give each a curve or a fixed speed; save one per use or per game.
+- Virtual machine graphics cards can be left to their driver, held at a speed or given their own curve.
+- A sudden rise in temperature is answered at once, however calm the curve.
 - **Curves** follow the hottest or the average of the sensors you tick; the editor shows what the curve reads right now. **Auto-tune with CPU load** proposes its points.
 - **Find it** runs one fan at full speed for a few seconds to locate it in the case.
 - **Thermal Impact Analysis** measures how much each fan actually contributes to cooling under load, so speed is spent only where it lowers temperatures.
@@ -36,6 +39,8 @@ The host runs on its own at all times. While a virtual machine reports, its temp
 
 ### Operates
 - Temperature cards you choose, live fan charts and history from one minute to seven days.
+- Overview as cards or curves, laid out your way: columns, compact size and order.
+- **Case airflow**: place each fan in a drawing of the case and see an estimate of the pressure.
 - ntfy and webhook alerts, HTTPS, users and read only viewers, API tokens, backup and restore, factory reset, self update (stable or preview).
 
 It needs no other fan software. Do not run CoolerControl, `fancontrol`, `fan2go` or `thinkfan` next to it.
@@ -63,7 +68,7 @@ The interface is in English.
 
 After installation, open `http://<PROXMOX_IP>:9876` and sign in with **`admin` / `admin`**. Change the default password from the user button in the top bar; until then, drivers can only be installed by the installer, not from the web interface.
 
-The first setup starts by itself and takes a few minutes per fan. It cannot know which connector is a pump: if you have liquid cooling, run **Settings -> Fans and curves -> All-in-one setup** afterwards and mark it.
+The first setup starts by itself and takes a few minutes per fan. It cannot know which connector is a pump: if you have liquid cooling, run **Settings -> Profiles -> All-in-one setup** afterwards and mark it.
 
 ### Linking a VM Agent (`pfc-agent`)
 

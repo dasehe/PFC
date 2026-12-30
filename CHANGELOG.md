@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.27.0
+
+Stable release with everything since 0.20.1.
+
+- **Custom is made of subprofiles**: fans in groups, each with its own curve (automatic or chosen sensors, response and hysteresis) or a fixed speed. Start from suggested groups, a copy of what is in use, empty, or from a recorded game. Your earlier Custom setup becomes a subprofile when you update.
+- **Overview**: Cards or Curves view, groups that fold, and **Edit Layout** (1 to 4 columns, compact cards, a grid to drop cards on, order by dragging or arrows).
+- **Faster answer to sudden rises**, so a calm curve no longer ends in emergency cooling.
+- **Virtual machine graphics cards**: their own curve, live charts, their place in the Curves view and in History; processor and card load and power are reported.
+- **Sessions**: record a game or program, get a report and advice, compare recordings. While recording, nothing that affects the cooling can change.
+- **Thermal Impact Analysis** measures what each fan really cools, and **Case airflow** estimates the pressure from where you put each fan in a drawing of the case.
+- Fixes: stalling fans, wild tachometer readings, renamed fans in charts, agent updates, and power reading on cards such as the RX 7600 XT.
+
+Settings is now split into Profiles and Advanced. Going back to 0.20.1 means restoring a configuration backup made before updating.
+
+## 0.27.0-dev
+
+- **Overview layout**: 1 to 4 columns, compact cards, groups stacked, side by side or without headings, and everything can be reordered by dragging or with arrows. Each browser keeps its own.
+
 ## 0.26.4-dev
 
 - Virtual machine graphics cards now appear in the Curves view with their curve or fixed speed, have a live chart in the Cards view, and their fan is kept in History.
