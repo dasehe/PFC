@@ -66,6 +66,59 @@ function cardCurves(cards) {
   });
 }
 
+// What can be changed about a group, folded under its pictures: its curve or
+// speed, and each of its fans, as in the cards. Kept until "Save".
+function groupSettings(g) {
+  const fold = `c:group:${g.key}`;
+  const curve = g.mode === 'curve' && cfg.curves.find(c => c.id === g.curve_id);
+  const manual = g.mode === 'manual' && g.fans[0];
+  const attr = curve && html`data-vc="${curve.id}"`;
+  const others = curve && profileList().flatMap(p => p.groups.filter(x => x.curve_id === curve.id && `${p.id}:${x.name}` !== g.key).map(x => `${p.name} · ${x.name}`));
+  return html`<details class="admin lockable groupSettings" data-fan-details="${fold}" ${openFans.has(fold) ? 'open' : ''}><summary>Settings</summary>
+    ${curve && curve.profile ? html`<p class="muted">This curve belongs to a behaviour and is read only.</p>` : ''}
+    ${curve && !curve.profile ? html`${others.length ? html`<p class="muted">Also used by: ${others.join(', ')}</p>` : ''}
+      <div class="points">${curvePointRows(curve.points, attr, 'removeViewPoint', 'insertViewPoint')}<button type="button" class="link" data-act="addViewPoint" ${attr}>+ point</button></div>
+      <details data-response="vs-${curve.id}" ${openResponse.has(`vs-${curve.id}`) ? 'open' : ''}><summary>Sensors: ${curve.sources.length} chosen</summary><div>${sensorChoices(curve, attr)}</div></details>
+      ${responseSettings(curve, attr, `vr-${curve.id}`)}` : ''}
+    ${manual ? html`<label class="row">Fixed speed <input type="number" min="0" max="100" data-vfixed="${g.fans.map(f => f.id).join(',')}" value="${manual.manual_pwm}" /> %</label>` : ''}
+    ${status.preset === 'custom' && cfg.cooling_profile ? html`<button type="button" class="link" data-act="editProfile" data-id="${cfg.cooling_profile}">Change which fans are in each group</button>` : ''}
+    <h3>Fans</h3>${g.fans.map(f => fanSettings(f, cfg.fans.indexOf(f), 'c:'))}</details>`;
+}
+
+function editViewCurve(id, change) {
+  const curve = cfg.curves.find(c => c.id === id);
+  if (!curve || curve.profile) return;
+  change(curve);
+  markDirty();
+  renderCurvesView();
+  renderCooling();
+}
+$('curvesView').addEventListener('change', e => {
+  const { vc, vfixed, point, key, source, sensor } = e.target.dataset;
+  if (vfixed !== undefined) {
+    const pct = Math.min(100, Math.max(0, Math.round(+e.target.value || 0)));
+    for (const f of cfg.fans) if (vfixed.split(',').includes(f.id)) f.manual_pwm = pct;
+    markDirty();
+    return renderCurvesView();
+  }
+  if (vc === undefined) return;
+  editViewCurve(vc, curve => {
+    if (source !== undefined) {
+      curve.sources = curve.sources.filter(s => !(s.source === source && (s.sensor_id || '') === sensor));
+      if (e.target.checked) curve.sources.push({ source, sensor_id: sensor });
+    } else if (point !== undefined) {
+      const moved = curve.points[+point];
+      moved[key] = Math.min(100, Math.max(key === 'temp_c' ? 20 : 0, Math.round(+e.target.value || 0)));
+      settle(curve.points, moved);
+    } else if (responseKeys.includes(key)) setResponse(curve, key, e.target.value);
+  });
+});
+actions.addViewPoint = b => editViewCurve(b.dataset.vc, curve => insertPoint(curve.points, curve.points.length - 1));
+actions.insertViewPoint = b => editViewCurve(b.dataset.vc, curve => insertPoint(curve.points, +b.dataset.point));
+actions.removeViewPoint = b => editViewCurve(b.dataset.vc, curve => {
+  if (curve.points.length > 1) curve.points.splice(+b.dataset.point, 1);
+});
+
 function renderCurvesView() {
   const cards = gpuList();
   const on = fanView === 'curves' && (cfg.fans.length > 0 || cards.length > 0);
@@ -75,16 +128,19 @@ function renderCurvesView() {
   document.querySelectorAll('#fanViews button').forEach(b => b.classList.toggle('active', b.dataset.view === fanView));
   $('fanViews').hidden = $('fanViews').previousElementSibling.hidden = !cfg.fans.length && !cards.length;
   if (!on) return;
+  // Keep open what is open now: the toggle event may not have arrived yet.
+  $('curvesView').querySelectorAll('[data-fan-details]').forEach(d => (d.open ? openFans.add(d.dataset.fanDetails) : openFans.delete(d.dataset.fanDetails)));
   const groups = curveGroups();
   // The frame changes only with the groups; what moves is filled in below.
   // Without headings the graphics cards share the grid of the groups.
   const mixed = layout.shape === 'flat';
   const groupCards = groups.map((g, k) => html`<div class="card curveCard" ${sortable('group', g.key)}>${movers('group', g.name)}
     <div class="row between wrap"><h2>${g.name}</h2><span class="muted" id="cnow-${k}"></span></div>
-    <div class="curveRow"><div><div id="ccurve-${k}"></div><div class="muted small" id="csrc-${k}"></div></div><div class="plot" id="ctime-${k}"></div></div></div>`);
+    <div class="curveRow"><div><div id="ccurve-${k}"></div><div class="muted small" id="csrc-${k}"></div></div><div class="plot" id="ctime-${k}"></div></div>${groupSettings(g)}</div>`);
   const cardCards = arranged('gpu', cards.map((g, i) => ({ g, i })), x => x.g.key).map(({ g, i }) => html`<div class="card curveCard" ${mixed ? sortable('group', `gpu:${g.key}`) : sortable('gpu', g.key)}>${movers(mixed ? 'group' : 'gpu', g.name)}
     <div class="row between wrap"><h2>${g.name} <span class="tag">${g.vm}</span></h2><span class="muted" id="gnow-${i}"></span></div>
-    <div class="curveRow"><div><div id="gcurve-${i}"></div><div class="muted small" id="gsrc-${i}"></div></div><div class="plot" id="gtime-${i}"></div></div></div>`);
+    <div class="curveRow"><div><div id="gcurve-${i}"></div><div class="muted small" id="gsrc-${i}"></div></div><div class="plot" id="gtime-${i}"></div></div>
+    <details class="admin lockable groupSettings" data-fan-details="c:gpu:${g.key}" ${openFans.has(`c:gpu:${g.key}`) ? 'open' : ''}><summary>Settings</summary>${gpuControl(g, i)}</details></div>`);
   paint($('curvesView'), mixed
     ? html`<div class="curveGrid">${arranged('group', [...groupCards.map((m, k) => ({ m, id: groups[k].key })), ...cardCards.map((m, k) => ({ m, id: `gpu:${arranged('gpu', cards, g => g.key)[k].key}` }))], x => x.id).map(x => x.m)}</div>`
     : html`<div class="curveGrid">${groupCards}</div>${cards.length ? html`<h2 class="section">Virtual machine GPUs</h2>` : ''}<div class="curveGrid">${cardCards}</div>`);
@@ -100,6 +156,8 @@ function renderCurvesView() {
   });
   cardCurves(cards);
   drawGroupCharts();
+  $('curvesView').querySelectorAll('details[open] [data-cal]').forEach(drawCalibration);
+  if (cfg.mode === 'bios') $('curvesView').querySelectorAll('input, select').forEach(el => { el.disabled = true; });
 }
 
 // Temperature, fan and load of each card over time, in its card of either view.

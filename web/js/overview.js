@@ -34,28 +34,22 @@ function pressureTile() {
     <b>${word}</b><span class="muted">in ${a.in} · out ${a.out} RPM · ${note}</span></div>`;
 }
 
-function fanCard(f, i, folded = false) {
+// The settings of one fan, folded. fold tells apart the same fan shown in
+// another view, which keeps its own open state.
+function fanSettings(f, i, fold = '') {
   const label = (text, help) => html`<label data-help="${help}">${text}</label>`;
   const field = (text, help, key, value = f[key] ?? 0) =>
     html`${label(text, help)}<input data-fan="${i}" data-key="${key}" type="number" min="0" max="100" value="${value}" />`;
-  return html`<div class="card" id="card-${i}" ${folded ? 'hidden' : ''} ${sortable('fan', f.id)}>${movers('fan', f.name)}
-    <div class="row between"><h2>${f.name}</h2><span class="tag">${kindName(f.kind)}${f.enabled ? '' : ' · off'}</span></div>
-    <div class="row between"><span class="big" id="rpm-${i}">–</span><span id="pwm-${i}" class="muted"></span></div>
-    <div class="bar"><i id="bar-${i}"></i></div>
-    <div class="muted" id="src-${i}"></div>
-    <div class="error" id="err-${i}"></div>
-    <div class="row admin"><button class="lockable" data-act="findFan" data-i="${i}" id="find-${i}" title="This fan runs at full speed for 15 seconds while the others stop (a pump stays at its minimum)">Find it: full speed 15 s</button></div>
-    <div id="live-${i}" class="plot"></div>
-    <div class="muted calib">${f.calibration || 'Not calibrated yet'}</div>
-    <details class="admin lockable" data-fan-details="${f.id}" ${openFans.has(f.id) ? 'open' : ''}>
-      <summary>Settings</summary>
+  return html`
+    <details class="admin lockable" data-fan-details="${fold}${f.id}" ${openFans.has(fold + f.id) ? 'open' : ''}>
+      <summary>${fold ? f.name : 'Settings'}</summary>
       ${f.rpm_table?.length > 1 ? html`<div class="muted">Measured speed (RPM) at each power</div><div data-cal="${i}"></div>` : ''}
       <div class="pair">
         ${label('Name', 'Any name that helps you recognise it.')}<input data-fan="${i}" data-key="name" value="${f.name}" />
         ${label('Type', 'AIO pump: the liquid must always move. It is never stopped or driven below 30 % (35 % by default), calibration does not try to stop it, it has its own curve, and if it reads 0 RPM it goes to 100 % with an alarm. A fan may stop.')}<select data-fan="${i}" data-key="kind">${option('fan', 'Fan', f.kind || 'fan')}${option('cpu', 'CPU cooler, never stops', f.kind)}${option('pump', 'AIO pump, never stops', f.kind)}</select>
         ${label('Enabled', 'Off: PFC leaves this fan to the motherboard.')}<input type="checkbox" data-fan="${i}" data-key="enabled" ${f.enabled ? 'checked' : ''} />
       </div>
-      <details class="more" data-fan-details="more:${f.id}" ${openFans.has('more:' + f.id) ? 'open' : ''}>
+      <details class="more" data-fan-details="${fold}more:${f.id}" ${openFans.has(`${fold}more:${f.id}`) ? 'open' : ''}>
         <summary>Advanced</summary>
         <div class="pair">
         ${field('Minimum %', 'Never goes below this, whatever the curve says.', 'min_pwm')}
@@ -74,7 +68,20 @@ function fanCard(f, i, folded = false) {
         <button data-act="calibrate" data-id="${f.id}">Calibrate</button>
         <button data-act="removeFan" data-i="${i}" class="danger">Remove</button>
       </div>
-    </details>
+    </details>`;
+}
+
+function fanCard(f, i, folded = false) {
+  return html`<div class="card" id="card-${i}" ${folded ? 'hidden' : ''} ${sortable('fan', f.id)}>${movers('fan', f.name)}
+    <div class="row between"><h2>${f.name}</h2><span class="tag">${kindName(f.kind)}${f.enabled ? '' : ' · off'}</span></div>
+    <div class="row between"><span class="big" id="rpm-${i}">–</span><span id="pwm-${i}" class="muted"></span></div>
+    <div class="bar"><i id="bar-${i}"></i></div>
+    <div class="muted" id="src-${i}"></div>
+    <div class="error" id="err-${i}"></div>
+    <div class="row admin"><button class="lockable" data-act="findFan" data-i="${i}" id="find-${i}" title="This fan runs at full speed for 15 seconds while the others stop (a pump stays at its minimum)">Find it: full speed 15 s</button></div>
+    <div id="live-${i}" class="plot"></div>
+    <div class="muted calib">${f.calibration || 'Not calibrated yet'}</div>
+    ${fanSettings(f, i)}
   </div>`;
 }
 
@@ -184,7 +191,7 @@ $('liveRanges').addEventListener('click', e => {
 });
 
 // Charts inside a closed section are drawn when it opens and has a width.
-$('fans').addEventListener('toggle', e => e.target.querySelectorAll?.('[data-cal]').forEach(drawCalibration), true);
+$('sections').addEventListener('toggle', e => e.target.querySelectorAll?.('[data-cal]').forEach(drawCalibration), true);
 
 function renderOverview() {
   // Keep open what is open now: the toggle event may not have arrived yet.
@@ -216,6 +223,18 @@ function ownCurve(g, i, curve) {
     ${responseSettings(curve, attr, `r${i}`)}</div>`;
 }
 
+// How a card's fan is driven, with its own curve when it has one.
+function gpuControl(g, i) {
+  const c = (cfg.gpu_controls || []).find(x => x.id === g.key) || { mode: 'auto', fixed_pwm: 50 };
+  return g.fan_control === false
+      ? html`<p class="muted">Fan control not available: ${g.note || 'not supported'}. The driver manages it.</p>`
+      : html`<div class="pair admin">
+          <label>Fan control</label><select data-gpu="${i}" data-key="mode">${option('auto', 'Driver (automatic)', c.mode)}${option('fixed', 'Fixed speed', c.mode)}${option('curve', 'Follow a curve', c.mode)}</select>
+          ${c.mode === 'fixed' ? html`<label>Speed %</label><input type="number" min="0" max="100" data-gpu="${i}" data-key="fixed_pwm" value="${c.fixed_pwm}" />` : ''}
+          ${c.mode === 'curve' ? html`<label>Curve</label><select data-gpu="${i}" data-key="curve_id">${option('own', 'Its own', own(g, c) ? 'own' : '')}${cfg.curves.filter(x => !x.id.startsWith('gpu-') && (!x.profile && !x.id.startsWith('cp-') || x.id === c.curve_id)).map(x => option(x.id, x.name, c.curve_id))}</select>` : ''}
+        </div>${c.mode === 'curve' && own(g, c) ? ownCurve(g, i, own(g, c)) : ''}`;
+}
+
 // Without headings the graphics cards share the grid of the fans.
 const mixedCards = () => layout.shape === 'flat' && fanView === 'cards' && cfg.fans.length > 0;
 
@@ -223,14 +242,7 @@ function renderGPUs(gpus) {
   const mixed = mixedCards(), grid = mixed && $('fans').querySelector('.cardGrid');
   $('fans').querySelectorAll('.gpuCard').forEach(el => el.remove());
   const cards = arranged('gpu', gpus.map((g, i) => ({ g, i })), x => x.g.key).map(({ g, i }) => {
-    const c = (cfg.gpu_controls || []).find(x => x.id === g.key) || { mode: 'auto', fixed_pwm: 50 };
-    const control = g.fan_control === false
-      ? html`<p class="muted">Fan control not available: ${g.note || 'not supported'}. The driver manages it.</p>`
-      : html`<div class="pair admin">
-          <label>Fan control</label><select data-gpu="${i}" data-key="mode">${option('auto', 'Driver (automatic)', c.mode)}${option('fixed', 'Fixed speed', c.mode)}${option('curve', 'Follow a curve', c.mode)}</select>
-          ${c.mode === 'fixed' ? html`<label>Speed %</label><input type="number" min="0" max="100" data-gpu="${i}" data-key="fixed_pwm" value="${c.fixed_pwm}" />` : ''}
-          ${c.mode === 'curve' ? html`<label>Curve</label><select data-gpu="${i}" data-key="curve_id">${option('own', 'Its own', own(g, c) ? 'own' : '')}${cfg.curves.filter(x => !x.id.startsWith('gpu-') && (!x.profile && !x.id.startsWith('cp-') || x.id === c.curve_id)).map(x => option(x.id, x.name, c.curve_id))}</select>` : ''}
-        </div>${c.mode === 'curve' && own(g, c) ? ownCurve(g, i, own(g, c)) : ''}`;
+    const control = gpuControl(g, i);
     return html`<div class="card gpuCard" ${grid ? sortable('fan', `gpu:${g.key}`) : sortable('gpu', g.key)}>${movers(grid ? 'fan' : 'gpu', g.name)}<div class="row between"><h2>${g.name}</h2><span class="tag">${g.vm}</span></div>
       <div class="row between"><span class="big" id="gtemp-${i}"></span><span class="muted" id="gfan-${i}"></span></div><div id="glive-${i}" class="plot"></div>${control}</div>`;
   }).join('');
@@ -392,7 +404,7 @@ document.addEventListener('toggle', e => {
 }, true);
 
 // Edits stay local until "Save"; GPU control applies at once.
-$('fans').addEventListener('change', e => {
+$('sections').addEventListener('change', e => {
   const { fan, key } = e.target.dataset;
   if (fan === undefined) return;
   const f = cfg.fans[+fan];

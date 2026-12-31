@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.27.2-dev
+
+- Curves view: every card has a folded **Settings** to change its curve or speed, sensors, response and each of its fans (graphics cards: their fan control).
+
 ## 0.27.1-dev
 
 - Sessions: recording no longer changes the fans unless asked. Stopping it shows three questions (noise, temperature, reaction), answered in advance from what was measured, and a preview of each way of cooling; several recordings can be judged together.
