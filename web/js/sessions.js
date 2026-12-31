@@ -13,23 +13,94 @@ const targets = () => `cpu=${goalTemp[goal]}&gpu=${goalTemp[goal]}`;
 
 const spotWarnings = r => (r.spots || []).filter(s => s.warning).map(s => html`<p class="warnText">⚠ ${s.warning}</p>`);
 
-// The proposal for a game is a whole profile: each fan and pump its own way.
-let plan = null;
 
-function proposalBox(list, button) {
-  const p = (list || []).find(x => x.goal === goal);
-  if (!p) return html`<p class="muted">Record at least a few minutes to get a proposal.</p>`;
-  return html`<p class="muted">${p.predicted_c ? `Measured: fans around ${p.power_pct} % should hold about ${p.predicted_c} °C. ` : ''}${p.note}</p>
-    <div class="row admin"><button class="primary lockable" data-act="${button}">Show the subprofile for this game</button></div>
-    <div class="planBox"></div>`;
+// What comes out of the recordings: three questions, answered as suggested, and
+// next to them how each way of cooling would have gone.
+const questions = [
+  ['noise', 'Noise', [['quiet', 'As quiet as it can be'], ['normal', 'Some noise is fine'], ['any', 'I do not mind the noise']]],
+  ['cooling', 'Temperature under load', [['cool', 'Keep it cool (about 70 °C)'], ['normal', 'Normal (about 76 °C)'], ['warm', 'Warm is fine (about 82 °C)']]],
+  ['reaction', 'When the temperature jumps', [['calm', 'Stay calm, ignore short peaks'], ['normal', 'Follow it smoothly'], ['instant', 'Speed up at once']]],
+];
+const optionNames = { yours: 'Your answers', quiet: 'Quieter', balanced: 'Balanced', performance: 'Coolest' };
+const optionMeans = { yours: 'As answered above', quiet: 'Quiet, warm is fine, calm', balanced: 'Some noise, normal, smooth', performance: 'Noise allowed, cool, instant' };
+// Each place that shows a result keeps its own answers, on the element (box.tune).
+
+// Recordings of the same name start together; any other can be added.
+function startTune(box, name, first) {
+  const same = sessionList.filter(s => !s.active && s.name === name).map(s => s.id);
+  box.tune = { ids: new Set(first ? [first, ...same] : same), shown: first, answers: null, option: 'yours' };
+  attempt(() => showPreview(box));
 }
 
-async function showPlan(box, query) {
-  plan = await api(`/api/v1/profiles/plan?${query}&goal=${goal}`);
-  box.innerHTML = html`<h3>Subprofile "${plan.name}" (${{ quiet: 'quieter', balanced: 'balanced', performance: 'coolest' }[goal]})</h3>
-    <table class="plain"><tbody>${plan.plan.map(f => html`<tr><td><b>${f.name}</b></td><td>${f.does}</td></tr>`)}</tbody></table>
-    <div class="row admin"><button class="primary lockable" data-act="usePlan">Save and use this subprofile</button></div>`;
+async function showPreview(box) {
+  const tune = box.tune, query = [...tune.ids].map(id => `session=${id}`).join('&');
+  let preview;
+  try {
+    preview = await api(`/api/v1/profiles/preview?${query}${tune.answers ? `&${new URLSearchParams(tune.answers)}` : ''}`);
+  } catch (e) {
+    if (!box.querySelector('.taste')) return void (box.innerHTML = html`<p class="muted">${e.message}</p>`);
+    // Too little left to judge: stay with what was there.
+    tune.ids = new Set(tune.judged);
+    toast(e.message, true);
+    return showPreview(box);
+  }
+  tune.judged = [...tune.ids];
+  tune.plan = preview.options.find(o => o.key === tune.option).plan;
+  const s = preview.suggestion, recordings = sessionList.filter(x => !x.active);
+  box.innerHTML = html`<form class="taste"><h3>How do you want it cooled?</h3>
+    ${s.reasons.map(r => html`<p class="muted">${r}</p>`)}
+    <div class="row wrap questions">${questions.map(([key, title, answers]) => html`<fieldset><legend>${title}</legend>${answers.map(([v, text]) => html`<label class="row"><input type="radio" name="${key}" value="${v}" ${preview.answers[key] === v ? 'checked' : ''} /> ${text}</label>`)}</fieldset>`)}</div>
+    <details class="used" ${tune.open ? 'open' : ''}><summary>Based on ${tune.ids.size} recording${tune.ids.size > 1 ? 's' : ''}, ${s.minutes} minutes</summary>
+      <p class="muted">Add other recordings for a finer result.</p>
+      ${recordings.map(x => html`<label class="row"><input type="checkbox" name="recording" value="${x.id}" ${tune.ids.has(x.id) ? 'checked' : ''} /> ${x.name} <span class="muted">${new Date(x.start * 1000).toLocaleString()} · ${clock(x.end - x.start)}</span></label>`)}</details></form>
+    <div class="options">${preview.options.map(o => html`<button type="button" class="option ${o.key === tune.option ? 'chosen' : ''}" data-act="pickOption" data-key="${o.key}">
+      <b>${optionNames[o.key]}${o.recommended ? ' ★' : ''}</b>
+      <span>${optionMeans[o.key]}</span>
+      <span>Fans ${o.avg_pct} % on average, ${o.peak_pct} % at most</span>
+      ${o.predicted_c ? html`<span>About ${o.predicted_c} °C</span>` : ''}
+      ${optionCurve(o)}</button>`)}</div>
+    <p class="muted">${s.learned ? 'Temperatures are estimated from the speeds PFC tried.' : 'No temperature estimate: for one, record with “Also try fan speeds” ticked.'}</p>
+    ${planTable(tune.plan, optionNames[tune.option].toLowerCase())}`;
 }
+
+// The curve of the fans that cool the processor, or the first there is.
+function optionCurve(o) {
+  const g = o.plan.groups.find(x => x.curve);
+  return g ? sparkline(g.curve.points) : '';
+}
+
+const planTable = (plan, how) => html`<h3>Subprofile "${plan.name}" (${how})</h3>
+  <table class="plain"><tbody>${plan.plan.map(f => html`<tr><td><b>${f.name}</b></td><td>${f.does}</td></tr>`)}</tbody></table>
+  <div class="row wrap admin"><button class="primary lockable" data-act="usePlan">Save and use this subprofile</button><button class="lockable" data-act="editPlan">Adjust it by hand first</button></div>`;
+
+actions.pickOption = b => {
+  const box = b.closest('.planBox');
+  box.tune.option = b.dataset.key;
+  attempt(() => showPreview(box));
+};
+for (const id of ['proposal', 'gameReport']) {
+  $(id).addEventListener('change', e => {
+    const form = e.target.closest('.taste');
+    if (!form) return;
+    const box = form.parentElement, tune = box.tune;
+    const data = new FormData(form), ids = data.getAll('recording');
+    if (!ids.length) { e.target.checked = true; return toast('At least one recording', true); }
+    if (e.target.name === 'recording') tune.ids = new Set(ids);
+    else {
+      tune.answers = Object.fromEntries(questions.map(([key]) => [key, data.get(key)]));
+      tune.option = 'yours';
+    }
+    tune.open = form.querySelector('.used').open;
+    attempt(() => showPreview(box));
+  });
+}
+// The suggestion can be looked over and changed before saving it.
+actions.editPlan = b => {
+  const { plan } = b.closest('.planBox').tune;
+  draft = { name: plan.name, groups: structuredClone(plan.groups) };
+  openResponse.clear();
+  showSubprofiles();
+};
 
 async function loadSessions() {
   if (!auth?.authenticated) return;
@@ -63,7 +134,8 @@ async function showGame(name) {
   const r = g.report;
   $('gameReport').innerHTML = html`<h3>${g.name}</h3>${r.advice.map(a => html`<p><b>${a}</b></p>`)}
     <table><thead><tr><td>Behaviour</td><td>Recorded</td><td>Peak</td><td>Over target</td><td>Fans</td></tr></thead><tbody>${r.trials.map(t => html`<tr><td>${title(t.behaviour) || 'BIOS'}${t.behaviour === r.behaviour ? ' ✓' : ''}</td><td>${t.sessions} × · ${clock(t.seconds)}</td><td>${t.peak_c} °C</td><td>${t.above_pct} %</td><td>${t.fan_pct} %</td></tr>`)}</tbody></table>
-    ${spotWarnings(r)}${proposalBox(r.proposals, 'useGame')}`;
+    ${spotWarnings(r)}<div class="planBox"></div>`;
+  startTune($('gameReport').querySelector('.planBox'), g.name);
 }
 
 actions.record = () => attempt(async () => {
@@ -71,11 +143,14 @@ actions.record = () => attempt(async () => {
   await loadSessions();
   await checkRecording();
 });
+// The end of a recording shows what came out of it.
 actions.stopRecord = () => attempt(async () => {
   const done = await api('/api/v1/sessions/stop', {});
   await checkRecording();
+  showTab('sessions');
   await loadSessions();
   await showSession(done.id);
+  $('sessionReport').scrollIntoView({ behavior: 'smooth' });
 });
 actions.viewSession = b => attempt(() => showSession(b.dataset.id));
 actions.deleteSession = b => {
@@ -97,7 +172,11 @@ async function showSession(id) {
   $('reportTitle').textContent = `${s.name} · ${clock(r.seconds)}`;
   $('compareWith').innerHTML = [html`<option value="">nothing</option>`, ...sessionList.filter(x => x.id !== id && !x.active).map(x => option(x.id, `${x.name} · ${new Date(x.start * 1000).toLocaleString()}`, otherId))].join('');
   const other = otherId ? await api(`/api/v1/sessions/${otherId}?${targets()}`) : null;
-  $('proposal').innerHTML = proposalBox(r.proposals, 'useSession');
+  // Judged again only for another recording, so the answers given stay.
+  if ($('proposal').querySelector('.planBox')?.tune?.shown !== id) {
+    $('proposal').innerHTML = '<div class="planBox"></div>';
+    startTune($('proposal').querySelector('.planBox'), s.name, id);
+  }
   $('advice').innerHTML = html`${spotWarnings(r)}${r.advice.map(a => html`<p>${a}</p>`)}`;
   const tried = $('replayCurve').value;
   $('replayCurve').innerHTML = [html`<option value="">no other curve</option>`, ...cfg.curves.map(c => option(c.id, c.name, tried))].join('');
@@ -136,9 +215,8 @@ function drawSessions(main, other, replay) {
   }
 }
 
-actions.useSession = b => attempt(() => showPlan($('proposal').querySelector('.planBox'), `session=${shownSession}`));
-actions.useGame = b => attempt(() => showPlan($('gameReport').querySelector('.planBox'), `game=${encodeURIComponent(gameReport.name)}`));
-actions.usePlan = () => attempt(async () => {
+actions.usePlan = b => attempt(async () => {
+  const { plan } = b.closest('.planBox').tune;
   if (dirty) return toast('Save or discard your changes first', true);
   await api('/api/v1/profiles', { name: plan.name, groups: plan.groups, apply: true });
   await load();

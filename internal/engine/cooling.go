@@ -93,7 +93,16 @@ func rising(top float64, points ...config.CurvePoint) []config.CurvePoint {
 
 // PlanProfile builds a profile for a game from its recordings and what is known
 // about each fan.
-func (e *Engine) PlanProfile(name, goal string, recordings []sessions.Session) (ProfilePlan, error) {
+// With answers given (taste), they decide the goal, the temperatures the curves
+// are built around and how fast the fans react.
+func (e *Engine) PlanProfile(name, goal string, recordings []sessions.Session, taste ...Taste) (ProfilePlan, error) {
+	var asked *Taste
+	if len(taste) > 0 {
+		if err := taste[0].valid(); err != nil {
+			return ProfilePlan{}, err
+		}
+		asked, goal = &taste[0], noiseGoal[taste[0].Noise]
+	}
 	style, ok := styles[goal]
 	if !ok {
 		return ProfilePlan{}, fmt.Errorf("%w: unknown goal %q", config.ErrInvalid, goal)
@@ -118,6 +127,10 @@ func (e *Engine) PlanProfile(name, goal string, recordings []sessions.Session) (
 	slices.Sort(cpu)
 	slices.Sort(hot)
 	at := func(v []float64, p float64) float64 { return v[int(math.Round(p*float64(len(v)-1)))] }
+	if asked != nil {
+		r := reactions[asked.Reaction]
+		style.response, style.hysteresis, style.up, style.down = r.response, r.hysteresis, r.up, r.down
+	}
 	// Power learnt for the whole case, when PFC tried speeds in a recording.
 	learnt := 0
 	for _, p := range sessions.Propose(recordings) {
@@ -181,6 +194,10 @@ func (e *Engine) PlanProfile(name, goal string, recordings []sessions.Session) (
 				knee = at(cpu, .5)
 			}
 			points := rising(top, pt(knee-5, style.radiatorLow), pt(knee+4, style.radiatorMid), pt(knee+10, 100))
+			if asked != nil {
+				t := coolingTarget[asked.Cooling]
+				points = rising(top, pt(t-12, style.radiatorLow), pt(t-2, style.radiatorMid), pt(t+6, 100))
+			}
 			a = config.FanAssignment{Mode: "curve", CurveID: curve("radiator", "Radiator", []config.SensorRef{{Source: "host", SensorID: cpuSensor}}, points)}
 			does = "Follows the processor: " + describe(points)
 		default:
@@ -202,9 +219,23 @@ func (e *Engine) PlanProfile(name, goal string, recordings []sessions.Session) (
 			} else {
 				mid := 25 + (power-25)/2
 				points = rising(top, pt(at(hot, .1)+3, 25), pt(at(hot, .5), max(25, mid)), pt(at(hot, .9)+2, max(30, power)), pt(at(hot, .9)+12, 100))
+				if asked != nil {
+					t := coolingTarget[asked.Cooling]
+					points = rising(top, pt(t-18, 25), pt(t-9, max(25, mid)), pt(t, max(30, power)), pt(t+8, 100))
+				}
 			}
 			a = config.FanAssignment{Mode: "curve", CurveID: curve(suffix, title, sources, points)}
 			does = "Follows processor and card: " + describe(points) + why
+		}
+		// What it means in this game: the speed at the temperature usually seen.
+		if i := slices.IndexFunc(curves, func(c config.CurveConfig) bool { return c.ID == a.CurveID }); i >= 0 && len(f.RPMTable) > 0 {
+			usual := at(hot, .5)
+			if f.Kind == calib.KindCPU {
+				usual = at(cpu, .5)
+			}
+			if rpm := calib.Interpolate(f.RPMTable, max(f.MinPWM, interpolateCurve(curves[i].Points, usual))); rpm > 0 {
+				does += fmt.Sprintf(". About %d RPM most of the time (%.0f °C)", rpm, usual)
+			}
 		}
 		fans[f.ID] = a
 		out.Plan = append(out.Plan, FanPlan{ID: f.ID, Name: label, Kind: f.Kind, Does: does})

@@ -133,21 +133,21 @@
 
     <section id="tab-sessions" class="tab">
       <div class="card">
-        <h2 data-help="Press Record, play or work as usual, then press Stop. PFC shows how hot it got, what the fans did and what it advises. Recording goes on even if you close this page.">Record a session</h2>
+        <h2 data-help="Press Record, use the machine as usual (a game, a render, a long build, anything that heats it), then press Stop. PFC shows how hot it got, what the fans did and how each way of cooling would have gone. The fans are not touched unless you tick the box below. Recording goes on even if you close this page.">Record a session</h2>
         <div class="row wrap admin">
-          <input id="sessionName" placeholder="Game or program" maxlength="60" autocomplete="off" />
+          <input id="sessionName" placeholder="Game, program or task" maxlength="60" autocomplete="off" />
           <button class="primary" data-act="record" id="recordBtn">Record</button>
           <button class="danger" data-act="stopRecord" id="stopRecordBtn" hidden>Stop</button>
           <span id="recording" class="muted"></span>
         </div>
-        <label class="row muted admin"><input type="checkbox" id="learnOn" checked /> <span data-help="After 3 minutes PFC changes the fan speed every 3 minutes (45, 80, 60 and 95 %) to learn how your temperatures respond. Pumps are left alone, and if it gets hot the fans go to full speed. Play for 15 minutes or more.">Try fan speeds while I play, to learn what works</span></label>
-        <div class="row wrap"><span class="muted">What I want:</span>
+        <label class="row muted admin"><input type="checkbox" id="learnOn" /> <span data-help="Left unticked, recording only watches: the fans go on as they are now (or the motherboard drives them in BIOS mode). Ticked, after 3 minutes PFC changes the fan speed every 3 minutes (45, 80, 60 and 95 %) to measure how your temperatures respond. Use it for a calibration, not while you need the cooling steady.">Also try fan speeds while recording (changes the fans)</span></label>
+        <div class="row wrap"><span class="muted">Judge the report against:</span>
           <div class="segmented" id="goalSwitch"><button data-goal="quiet">Quieter</button><button data-goal="balanced">Balanced</button><button data-goal="performance">Coolest</button></div>
         </div>
         <div id="sessionList" class="list"></div>
       </div>
       <div class="card" id="gamesCard" hidden>
-        <h2 data-help="Recordings with the same name are judged together. The more you record, with different behaviours, the better the answer.">Games and programs</h2>
+        <h2 data-help="Recordings with the same name are judged together. The more you record, with different behaviours, the better the answer.">Games, programs and tasks</h2>
         <div id="gameList" class="list"></div>
         <div id="gameReport"></div>
       </div>
@@ -168,7 +168,10 @@
 
     <section id="tab-settings" class="tab">
       <nav class="subnav" id="subnav">
-        <button data-sub="cooling" class="active">Profiles</button>
+        <button data-sub="profiles" class="active">Subprofiles</button>
+        <button data-sub="behaviours">Behaviours</button>
+        <button data-sub="curves">Curves</button>
+        <button data-sub="hardware">Hardware</button>
         <button data-sub="advanced">Advanced</button>
         <button data-sub="vms">Virtual machines</button>
         <button data-sub="notify">Notifications</button>
@@ -177,25 +180,23 @@
         <button data-sub="backup">Backup</button>
       </nav>
 
-      <div class="sub active lockable" id="sub-cooling">
-        <div class="card">
-          <div class="row between">
-            <h2 data-help="All-in-one setup finds drivers, sensors and fans, measures everything and creates the Automatic mode. Check drivers only reports what is missing.">Hardware</h2>
-            <div class="row"><button data-act="diagnose">Check drivers</button><button class="primary" data-act="openAIO">All-in-one setup</button></div>
-          </div>
-          <p class="warnText driverWarn" hidden>Missing drivers will not be installed from here: you still use the default password <b>admin</b> / <b>admin</b>, and installing runs as root on this server, so anyone on the network could trigger it. <button type="button" class="link" data-act="changePassword">Change the password</button></p>
-          <div id="diagnosis" class="muted"></div>
-        </div>
-        <div class="card">
-          <h2 data-help="Use switches to a behaviour now. Calibrate measures the fans again and adapts that behaviour to how this machine behaves.">Behaviours</h2>
-          <div id="profiles" class="list"></div>
-        </div>
+      <div class="sub active lockable" id="sub-profiles">
         <div class="card" id="subprofiles">
           <h2 data-help="Setups of your own inside Custom. Put the fans in groups (a fan is in one group at most) and give each group a curve or a fixed speed.">Custom subprofiles</h2>
           <div id="profileList" class="list"></div>
           <div class="row wrap admin" id="profileNew"><span class="muted">New:</span><button data-act="newSuggested" class="primary">Suggested groups</button><button data-act="newCurrent">Copy of current</button><button data-act="newEmpty">Empty</button></div>
           <div id="profileEditor" class="admin"></div>
         </div>
+      </div>
+
+      <div class="sub lockable" id="sub-behaviours">
+        <div class="card">
+          <h2 data-help="Use switches to a behaviour now. Calibrate measures the fans again and adapts that behaviour to how this machine behaves.">Behaviours</h2>
+          <div id="profiles" class="list"></div>
+        </div>
+      </div>
+
+      <div class="sub lockable" id="sub-curves">
         <div class="card">
           <div class="row between">
             <h2 data-help="A curve says how much power a fan gets at each temperature. Each behaviour has its own; the ones you make belong to Custom.">Curves</h2>
@@ -217,6 +218,21 @@
         </div>
       </div>
 
+      <div class="sub lockable" id="sub-hardware">
+        <div class="card">
+          <div class="row between">
+            <h2 data-help="All-in-one setup finds drivers, sensors and fans, measures everything and creates the Automatic mode. Check drivers only reports what is missing.">Hardware</h2>
+            <div class="row"><button data-act="diagnose">Check drivers</button><button class="primary" data-act="openAIO">All-in-one setup</button></div>
+          </div>
+          <p class="warnText driverWarn" hidden>Missing drivers will not be installed from here: you still use the default password <b>admin</b> / <b>admin</b>, and installing runs as root on this server, so anyone on the network could trigger it. <button type="button" class="link" data-act="changePassword">Change the password</button></p>
+          <div id="diagnosis" class="muted"></div>
+        </div>
+        <div class="card">
+          <h2 data-help="Motherboard connectors PFC can drive that are not in your fan list. Test spins one for a few seconds so you can see which fan it is; Add puts it in the list.">Fan connectors not in use</h2>
+          <div id="headers" class="list"></div>
+        </div>
+      </div>
+
       <div class="sub lockable" id="sub-advanced">
         <div class="card">
           <h2 data-help="More air in than out keeps dust to the filtered intakes. Put each fan where it is in your case and say which way it blows; PFC simulates each choice and estimates the balance from the speeds (there is no pressure sensor). Save to apply.">Case airflow</h2>
@@ -230,10 +246,6 @@
           <div class="row wrap"><button data-act="influence" id="influenceBtn">Run analysis</button>
             <label class="row muted"><input type="checkbox" id="influenceLoad" checked /> Load the processor (untick if you will run a game meanwhile)</label></div>
           <div id="influence"></div>
-        </div>
-        <div class="card">
-          <h2 data-help="Motherboard connectors PFC can drive that are not in your fan list. Test spins one for a few seconds so you can see which fan it is; Add puts it in the list.">Fan connectors not in use</h2>
-          <div id="headers" class="list"></div>
         </div>
         <div class="card">
           <h2 data-help="Last line of defence: above this temperature every fan runs flat out, whatever the curves say.">Safety</h2>

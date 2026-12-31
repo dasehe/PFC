@@ -44,7 +44,7 @@ const lines = id => $(id).value.split('\n').map(s => s.trim().replace(/\/+$/, ''
 
 // ---- setup wizard and drivers
 const setupButtons = busy => document.querySelectorAll('[data-act=openAIO]').forEach(b => { b.disabled = busy; });
-actions.goSetup = () => { showTab('settings'); showSub('cooling'); renderHeaders(); };
+actions.goSetup = () => { showTab('settings'); showSub('hardware'); };
 
 function watchWizard() {
   $('progress').dataset.wizard = '1';
@@ -214,7 +214,7 @@ actions.driver = b => {
 
 // ---- headers not yet in use
 function renderHeaders() {
-  if (!$('sub-cooling').classList.contains('active') || !hw) return;
+  if (!$('sub-hardware').classList.contains('active') || !hw) return;
   const used = f => cfg.fans.some(c => c.driver === f.driver && c.device_path === f.device_path && c.pwm_channel === f.pwm_channel);
   const free = hw.fans.filter(f => f.pwm_channel > 0 && !used(f));
   const id = status.identify;
@@ -388,6 +388,7 @@ function renderCurveChart() {
   $('curvePoints').innerHTML = order.map(i => html`<div class="point"><span class="point-badge">${number(i)}</span>
     ${input(i, 'temp_c', c.points[i].temp_c, 20, 100, 'Temperature')}<span>°C →</span>
     ${input(i, 'pwm', c.points[i].pwm, 0, 100, 'Power')}<span>%</span>
+    <button class="ghost" data-act="insertPoint" data-i="${i}" title="New point after point ${number(i)}">+</button>
     <button class="ghost danger" data-act="removePoint" data-i="${i}" title="Remove point ${number(i)}">×</button></div>`).join('');
 }
 
@@ -403,9 +404,14 @@ function vmSensors(ticked) {
     .map(s => ['vm:' + vm.vm_name, s.id, `${s.label || s.id} (${vm.vm_name})`]));
 }
 
+let sourcesOpen = false;
+$('curveForm').addEventListener('toggle', e => { if (e.target.classList.contains('curveSources')) sourcesOpen = e.target.open; }, true);
+
 function renderCurveForm() {
   const c = curve();
   if (!c) return ($('curveForm').innerHTML = '');
+  // What is open now stays open: the toggle event may not have arrived yet.
+  sourcesOpen = $('curveForm').querySelector('.curveSources')?.open ?? sourcesOpen;
   const has = (source, sensor) => c.sources.some(s => s.source === source && (!sensor || s.sensor_id === sensor));
   const box = (source, sensor, label) => html`<label class="row"><input type="checkbox" data-source="${source}" data-sensor="${sensor}" ${has(source, sensor) ? 'checked' : ''}/> ${label} <b data-temp="${source}" data-sensor="${sensor}"></b></label>`;
   const hidden = new Set(cfg.ui_prefs.hidden_sensors);
@@ -423,7 +429,7 @@ function renderCurveForm() {
       ${num('Hysteresis (°C)', 'hysteresis_c', 'The temperature must drop this much before the fan slows down, so it does not keep changing.')}
       ${num('Speed up (% per s)', 'ramp_up_pct_per_s', '0 is immediate')}
       ${num('Slow down (% per s)', 'ramp_down_pct_per_s', '0 is immediate')}
-    </div><h3 data-help="The temperatures this curve reacts to.">Temperature sources</h3><div>${sources}</div>`;
+    </div><details class="curveSources" ${sourcesOpen ? 'open' : ''}><summary><span data-help="The temperatures this curve reacts to.">Temperature sources</span>: <b id="sourceCount">${c.sources.length}</b> chosen</summary><div>${sources}</div></details>`;
 }
 
 function curveChanged(form) {
@@ -437,8 +443,9 @@ $('curvePoints').addEventListener('change', e => {
   const { point, key } = e.target.dataset;
   if (point === undefined) return;
   const [low, high] = key === 'temp_c' ? [20, 100] : [0, 100];
-  curve().points[+point][key] = Math.min(high, Math.max(low, Math.round(+e.target.value || 0)));
-  curve().points.sort((a, b) => a.temp_c - b.temp_c);
+  const moved = curve().points[+point];
+  moved[key] = Math.min(high, Math.max(low, Math.round(+e.target.value || 0)));
+  settle(curve().points, moved);
   curveChanged(false);
 });
 $('curveSelect').addEventListener('change', e => { curveId = e.target.value; renderCurveChart(); renderCurveForm(); lockProfileCurve(); updateCurveNow(); });
@@ -448,6 +455,7 @@ $('curveForm').addEventListener('change', e => {
   if (source) {
     c.sources = c.sources.filter(s => !(s.source === source && (source === 'gpus' || s.sensor_id === sensor)));
     if (e.target.checked) c.sources.push({ source, sensor_id: sensor });
+    $('sourceCount').textContent = c.sources.length;
   }
   if (key === 'name') $('curveSelect').selectedOptions[0].textContent = c.name;
   curveChanged(false);
@@ -464,8 +472,9 @@ $('curveSvg').addEventListener('pointerdown', e => {
     $('curveSvg').setPointerCapture(e.pointerId);
   } else {
     const { x, y } = svgPoint(e);
-    curve().points.push({ temp_c: T(x), pwm: P(y) });
-    curve().points.sort((a, b) => a.temp_c - b.temp_c);
+    const added = { temp_c: T(x), pwm: P(y) };
+    curve().points.push(added);
+    settle(curve().points, added);
     curveChanged(false);
   }
 });
@@ -476,12 +485,22 @@ $('curveSvg').addEventListener('pointermove', e => {
   curveChanged(false);
 });
 $('curveSvg').addEventListener('pointerup', () => {
-  if (drag >= 0) curve().points.sort((a, b) => a.temp_c - b.temp_c);
+  const moved = drag >= 0 && curve().points[drag];
   drag = -1;
+  if (!moved) return;
+  settle(curve().points, moved);
+  curveChanged(false);
 });
 $('curveSvg').addEventListener('dblclick', e => {
   if (e.target.tagName === 'circle' && !curve().profile) actions.removePoint(e.target);
 });
+actions.insertPoint = el => {
+  // The rows are in order of temperature; so must the points be to split one.
+  const points = curve().points, from = points[+el.dataset.i];
+  points.sort((a, b) => a.temp_c - b.temp_c);
+  insertPoint(points, points.indexOf(from));
+  curveChanged(false);
+};
 actions.removePoint = el => {
   if (curve().points.length <= 1) return toast('A curve needs at least one point', true);
   curve().points.splice(+el.dataset.i, 1);

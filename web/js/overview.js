@@ -211,13 +211,18 @@ const own = (g, c) => c.curve_id === `gpu-${g.key}` && cfg.curves.find(x => x.id
 function ownCurve(g, i, curve) {
   const attr = html`data-gpu="${i}"`;
   return html`<div class="admin ownCurve">${sparkline(curve.points)}
-    <div class="points">${curvePointRows(curve.points, attr, 'removeGpuPoint')}<button type="button" class="link" data-act="addGpuPoint" ${attr}>+ point</button></div>
-    <details data-response="s${i}" ${openResponse.has(`s${i}`) ? 'open' : ''}><summary>Sensors</summary><div>${sensorChoices(curve, attr)}</div></details>
+    <div class="points">${curvePointRows(curve.points, attr, 'removeGpuPoint', 'insertGpuPoint')}<button type="button" class="link" data-act="addGpuPoint" ${attr}>+ point</button></div>
+    <details data-response="s${i}" ${openResponse.has(`s${i}`) ? 'open' : ''}><summary>Sensors: ${curve.sources.length} chosen</summary><div>${sensorChoices(curve, attr)}</div></details>
     ${responseSettings(curve, attr, `r${i}`)}</div>`;
 }
 
+// Without headings the graphics cards share the grid of the fans.
+const mixedCards = () => layout.shape === 'flat' && fanView === 'cards' && cfg.fans.length > 0;
+
 function renderGPUs(gpus) {
-  $('gpus').innerHTML = arranged('gpu', gpus.map((g, i) => ({ g, i })), x => x.g.key).map(({ g, i }) => {
+  const mixed = mixedCards(), grid = mixed && $('fans').querySelector('.cardGrid');
+  $('fans').querySelectorAll('.gpuCard').forEach(el => el.remove());
+  const cards = arranged('gpu', gpus.map((g, i) => ({ g, i })), x => x.g.key).map(({ g, i }) => {
     const c = (cfg.gpu_controls || []).find(x => x.id === g.key) || { mode: 'auto', fixed_pwm: 50 };
     const control = g.fan_control === false
       ? html`<p class="muted">Fan control not available: ${g.note || 'not supported'}. The driver manages it.</p>`
@@ -226,10 +231,15 @@ function renderGPUs(gpus) {
           ${c.mode === 'fixed' ? html`<label>Speed %</label><input type="number" min="0" max="100" data-gpu="${i}" data-key="fixed_pwm" value="${c.fixed_pwm}" />` : ''}
           ${c.mode === 'curve' ? html`<label>Curve</label><select data-gpu="${i}" data-key="curve_id">${option('own', 'Its own', own(g, c) ? 'own' : '')}${cfg.curves.filter(x => !x.id.startsWith('gpu-') && (!x.profile && !x.id.startsWith('cp-') || x.id === c.curve_id)).map(x => option(x.id, x.name, c.curve_id))}</select>` : ''}
         </div>${c.mode === 'curve' && own(g, c) ? ownCurve(g, i, own(g, c)) : ''}`;
-    return html`<div class="card" ${sortable('gpu', g.key)}>${movers('gpu', g.name)}<div class="row between"><h2>${g.name}</h2><span class="tag">${g.vm}</span></div>
+    return html`<div class="card gpuCard" ${grid ? sortable('fan', `gpu:${g.key}`) : sortable('gpu', g.key)}>${movers(grid ? 'fan' : 'gpu', g.name)}<div class="row between"><h2>${g.name}</h2><span class="tag">${g.vm}</span></div>
       <div class="row between"><span class="big" id="gtemp-${i}"></span><span class="muted" id="gfan-${i}"></span></div><div id="glive-${i}" class="plot"></div>${control}</div>`;
   }).join('');
-  $('gpus').querySelectorAll('input, select').forEach(el => { el.disabled = cfg.mode === 'bios'; });
+  $('gpus').innerHTML = grid ? '' : cards;
+  if (grid) {
+    grid.insertAdjacentHTML('beforeend', cards);
+    arranged('fan', [...grid.querySelectorAll(':scope > [data-sort]')], el => el.dataset.id).forEach(el => grid.append(el));
+  }
+  document.querySelectorAll('.gpuCard input, .gpuCard select').forEach(el => { el.disabled = cfg.mode === 'bios'; });
 }
 
 function updateLive() {
@@ -279,7 +289,7 @@ function updateLive() {
     $('err-' + i).textContent = f.last_error || '';
   });
 
-  $('gpuSection').hidden = !gpus.length || fanView === 'curves';
+  $('gpuSection').hidden = !gpus.length || fanView === 'curves' || mixedCards();
   const keys = gpus.map(g => g.key + g.fan_control).join();
   if (keys !== gpuKeys) {
     gpuKeys = keys;
@@ -292,7 +302,7 @@ function updateLive() {
   });
 
   if ($('sensorBox').open) renderSensors();
-  if ($('sub-cooling').classList.contains('active')) updateCurveNow();
+  if ($('sub-curves').classList.contains('active')) updateCurveNow();
   renderProgress();
   renderHeaders();
   placeCards();
@@ -419,7 +429,7 @@ function saveGPU(g, change) {
 const gpuCurve = g => cfg.curves.find(x => x.id === `gpu-${g.key}`);
 const startCurve = (g, from) => ({ ...(from ? structuredClone(from) : newCurveFor()), sources: [{ source: `vm:${g.vm}`, sensor_id: 'gpu_edge' }] });
 
-$('gpus').addEventListener('change', e => {
+$('sections').addEventListener('change', e => {
   const { gpu, key, point, source, sensor } = e.target.dataset;
   if (gpu === undefined) return;
   const g = gpuList()[+gpu], value = e.target.type === 'number' ? +e.target.value : e.target.value;
@@ -432,7 +442,11 @@ $('gpus').addEventListener('change', e => {
     if (source !== undefined) {
       curve.sources = curve.sources.filter(s => !(s.source === source && (s.sensor_id || '') === sensor));
       if (e.target.checked) curve.sources.push({ source, sensor_id: sensor });
-    } else if (point !== undefined) curve.points[+point][key] = Math.min(100, Math.max(key === 'temp_c' ? 20 : 0, Math.round(+e.target.value || 0)));
+    } else if (point !== undefined) {
+      const moved = curve.points[+point];
+      moved[key] = Math.min(100, Math.max(key === 'temp_c' ? 20 : 0, Math.round(+e.target.value || 0)));
+      settle(curve.points, moved);
+    }
     else setResponse(curve, key, e.target.value);
     return curve;
   });
@@ -443,6 +457,14 @@ actions.addGpuPoint = b => {
   saveGPU(g, () => {
     const curve = structuredClone(gpuCurve(g)), last = curve.points.at(-1) || { temp_c: 40, pwm: 30 };
     curve.points.push({ temp_c: Math.min(100, last.temp_c + 5), pwm: Math.min(100, last.pwm) });
+    return curve;
+  });
+};
+actions.insertGpuPoint = b => {
+  const g = gpuList()[+b.dataset.gpu];
+  saveGPU(g, () => {
+    const curve = structuredClone(gpuCurve(g));
+    insertPoint(curve.points, +b.dataset.point);
     return curve;
   });
 };

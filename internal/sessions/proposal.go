@@ -218,7 +218,7 @@ func Propose(recordings []Session) []Proposal {
 			power = min(100, max(30, used+lean))
 			p.Note = "Temperatures cannot be predicted from this: the fans only followed their curve. Record with \"try fan speeds\" ticked for a measured answer."
 			if busy < 55 {
-				p.Note = "The machine was hardly loaded in this recording, so this is only a starting point. Record while you play."
+				p.Note = "The machine was hardly loaded in this recording, so this is only a starting point. Record while it is working hard."
 			}
 		}
 		p.PowerPct = int(math.Round(power))
@@ -233,4 +233,26 @@ func Propose(recordings []Session) []Proposal {
 		out = append(out, p)
 	}
 	return out
+}
+
+// Predict is the temperature these recordings point to with the fans at pct,
+// only when PFC tried speeds in them.
+func Predict(recordings []Session, pct float64) (float64, bool) {
+	var temps []float64
+	for _, s := range recordings {
+		for _, x := range s.Samples {
+			if t, ok := x.Temps[Hottest]; ok {
+				temps = append(temps, t)
+			}
+		}
+	}
+	if len(temps) < 60 {
+		return 0, false
+	}
+	slices.Sort(temps)
+	c := learn(recordings, percentile(temps, .9))
+	if !c.ok {
+		return 0, false
+	}
+	return round1(c.base + c.slope*pct), true
 }

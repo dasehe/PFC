@@ -65,6 +65,8 @@ main { max-width: 1180px; margin: 0 auto; padding: 4px 20px 90px; }
 .chip { border-radius: 99px; padding: 3px 10px; font-size: 12px; }
 .unassigned { border: 1px dashed var(--warn); border-radius: 8px; padding: 8px 10px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .spark { width: 100%; height: 56px; }
+.group-card .point, .ownCurve .point { flex-wrap: nowrap; }
+.group-card .point input, .ownCurve .point input { width: 64px; min-width: 0; }
 .ownCurve { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
 .spark polyline { fill: none; stroke: var(--accent); stroke-width: 2; }
 .spacer { flex: 1; }
@@ -80,7 +82,7 @@ details.more { margin: 8px 0; }
 .action circle { fill: var(--hot); }
 .line0 { color: var(--accent); } .line1 { color: var(--ok); } .line2 { color: var(--warn); } .line3 { color: var(--text); } .line4 { color: var(--muted); }
 .legend span { margin-right: 10px; }
-main.wide { max-width: 1800px; }
+main.wide:has(#tab-overview.active) { max-width: 1800px; }
 #sections { display: flex; flex-direction: column; gap: 14px; }
 #fans.grid { display: block; }
 .cardGrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; align-items: start; }
@@ -100,7 +102,7 @@ main.wide { max-width: 1800px; }
 .compact .card h2 { font-size: 13px; margin-bottom: 2px; }
 .compact .card .big { font-size: 20px; }
 .compact .card .bar { margin: 4px 0; height: 4px; }
-.compact .calib, .compact [id^="find-"], .compact .card .legend, .compact .card details.admin { display: none; }
+.compact .gpuCard .ownCurve, .compact .calib, .compact [id^="find-"], .compact .card .legend, .compact .card details.admin { display: none; }
 .compact .cardGrid, .compact .curveGrid, .compact #gpus.grid, .compact .tiles { gap: 8px; }
 .compact .tile { padding: 6px 10px; }
 .compact .tile b { font-size: 20px; }
@@ -117,6 +119,15 @@ main.wide { max-width: 1800px; }
 .layoutToggle button.active { background: var(--accent); color: #fff; }
 .dropSlot { align-self: stretch; min-height: 90px; border: 2px dashed var(--line); border-radius: 10px; background: color-mix(in srgb, var(--accent) 6%, transparent); color: var(--muted); display: flex; align-items: center; justify-content: center; font-size: 12px; opacity: .75; }
 .dropSlot.over, .arranging .card.over { border: 2px solid var(--accent); opacity: 1; background: color-mix(in srgb, var(--accent) 18%, var(--card)); }
+.questions { align-items: stretch; margin-bottom: 10px; }
+.used { margin: 8px 0 12px; }
+.options { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; }
+.option { display: flex; flex-direction: column; gap: 4px; text-align: left; padding: 10px 12px; white-space: normal; }
+.option span { font-size: 12px; color: var(--muted); }
+.option.chosen { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.taste fieldset { flex: 1 1 220px; border: 1px solid var(--line); border-radius: 8px; }
+.taste legend { font-weight: 600; padding: 0 6px; }
+.taste fieldset label { margin: 4px 0; }
 .casebox { width: 100%; height: auto; display: block; user-select: none; }
 .casebox text { fill: var(--muted); font-size: 12px; text-anchor: middle; }
 .casebox .sides text { font-size: 11px; font-weight: 600; letter-spacing: 2px; }
@@ -239,6 +250,6 @@ body.viewer .admin { display: none !important; }
 /* A recording in progress: what would change it is dimmed; charts, values and
    the other tabs keep working. */
 body.recording #modeSwitch, body.recording #presetSwitch, body.recording #calibrateProfile, body.recording #editCurves,
-body.recording .lockable, body.recording #profileGroup, body.recording #fans details, body.recording [id^="find-"], body.recording #gpuSection .pair,
+body.recording .lockable, body.recording #profileGroup, body.recording #fans details, body.recording [id^="find-"], body.recording #gpuSection .pair, body.recording .gpuCard .pair,
 body.recording [data-act=useSession], body.recording [data-act=useGame], body.recording [data-act=sessionCurve] { opacity: .45; cursor: not-allowed; }
 body.recording .lockable *, body.recording #fans details *:not(summary):not(svg) { cursor: not-allowed; }

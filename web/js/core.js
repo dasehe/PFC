@@ -142,9 +142,19 @@ function drawChart(box, series, { x0, x1, height, unit, label, when, extra = '',
   const lines = series.map(s => html`<polyline fill="none" stroke="${s.color}" stroke-width="1.5" stroke-dasharray="${s.dashed ? '6 4' : 'none'}" points="${s.points.map(p => `${X(p[0]).toFixed(1)},${yOf(s)(p[1]).toFixed(1)}`).join(' ')}"><title>${s.name}</title></polyline>`);
   const times = [[x0, 'start'], [(x0 + x1) / 2, 'middle'], [x1, 'end']].map(([x, anchor]) => html`<text x="${X(x)}" y="${height - 4}" text-anchor="${anchor}">${when(x)}</text>`);
   box.innerHTML = `<svg class="chart" height="${height}" viewBox="0 0 ${w} ${height}">${grid.join('')}${scale.join('')}${times.join('')}${lines.join('')}<g class="cursor"></g></svg>` + extra;
-  charts.set(box, { series, x0, x1, X, yOf, w, bottom, unit, label });
+  charts.set(box, { series, x0, x1, X, yOf, w, bottom, unit, label, options: { x0, x1, height, unit, label, when, extra, max } });
+  chartSizes.observe(box);
   if (pointer) pointAt(...pointer);
 }
+
+// A chart drawn while hidden, or before the window changed, is drawn again at
+// the width it now has.
+const chartSizes = new ResizeObserver(entries => {
+  for (const { target } of entries) {
+    const c = charts.get(target), width = target.clientWidth;
+    if (c && width && target.querySelector('svg.chart') && Math.abs(Math.max(220, width) - c.w) > 2) requestAnimationFrame(() => drawChart(target, c.series, c.options));
+  }
+});
 
 function pointAt(cx, cy) {
   const tip = $('chartTip'), svg = document.elementFromPoint(cx, cy)?.closest('svg.chart');
@@ -340,7 +350,7 @@ function showTab(name) {
 function showSub(name) {
   document.querySelectorAll('#subnav button').forEach(b => b.classList.toggle('active', b.dataset.sub === name));
   document.querySelectorAll('.sub').forEach(t => t.classList.toggle('active', t.id === 'sub-' + name));
-  const loaders = { notify: loadAlerts, access: loadAccess, network: loadNetwork, vms: renderVMs };
+  const loaders = { hardware: renderHeaders, curves: updateCurveNow, notify: loadAlerts, access: loadAccess, network: loadNetwork, vms: renderVMs };
   if (loaders[name]) attempt(async () => loaders[name]());
 }
 

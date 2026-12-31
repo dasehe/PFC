@@ -34,7 +34,7 @@ function renderProfileList() {
   paint($('profileList'), profileList().length ? html`${profileList().map(p => html`<div>
       <span><b>${p.name}</b>${p.id === active ? html` <span class="tag">In use</span>` : ''}<br><span class="muted">${p.groups.map(g => `${g.name} (${g.fans.length})`).join(' · ')}</span></span>
       <span class="row admin">${p.id === active ? '' : html`<button data-act="useSubprofile" data-id="${p.id}">Use</button>`}<button data-act="editProfile" data-id="${p.id}">Edit</button><button class="danger" data-act="deleteProfile" data-id="${p.id}">Delete</button></span></div>`)}`
-    : html`<div class="muted">No subprofiles yet. Make one below, or from a recorded game in Sessions.</div>`);
+    : html`<div class="muted">No subprofiles yet. Make one below, or from a recording in Sessions.</div>`);
 }
 
 // A small picture of a group's curve, 20 to 100 °C.
@@ -76,9 +76,25 @@ function setResponse(curve, key, value) {
 }
 const responseKeys = ['combine_mode', 'response_s', 'hysteresis_c', 'ramp_up_pct_per_s', 'ramp_down_pct_per_s'];
 
-function curvePointRows(points, attr, remove) {
+// After a point changes: rows stay in order of temperature, and the others give
+// way so that the curve never goes down as it gets hotter.
+function settle(points, moved) {
+  points.sort((a, b) => a.temp_c - b.temp_c);
+  const at = points.indexOf(moved);
+  points.forEach((p, i) => { p.pwm = i < at ? Math.min(p.pwm, moved.pwm) : i > at ? Math.max(p.pwm, moved.pwm) : p.pwm; });
+}
+
+// A new point halfway to the next one, or just past the last.
+function insertPoint(points, k) {
+  const a = points[k], b = points[k + 1];
+  points.splice(k + 1, 0, b ? { temp_c: Math.round((a.temp_c + b.temp_c) / 2), pwm: Math.round((a.pwm + b.pwm) / 2) }
+    : { temp_c: Math.min(100, a.temp_c + 5), pwm: a.pwm });
+}
+
+function curvePointRows(points, attr, remove, insert) {
   return points.map((p, k) => html`<div class="point"><input type="number" min="20" max="100" ${attr} data-point="${k}" data-key="temp_c" value="${p.temp_c}" aria-label="Temperature" /><span>°C →</span>
     <input type="number" min="0" max="100" ${attr} data-point="${k}" data-key="pwm" value="${p.pwm}" aria-label="Power" /><span>%</span>
+    <button type="button" class="ghost" data-act="${insert}" ${attr} data-point="${k}" title="New point after this one">+</button>
     <button type="button" class="ghost danger" data-act="${remove}" ${attr} data-point="${k}" title="Remove point">×</button></div>`);
 }
 
@@ -95,10 +111,11 @@ function groupCard(g, i) {
     ${curve && savedCurves().length ? html`<label class="row">Curve <select data-g="${i}" data-key="curve_id">${option('', 'Its own', shared ? shared.id : '')}${savedCurves().map(c => option(c.id, c.name, shared ? shared.id : ''))}</select></label>` : ''}
     ${shared ? html`${sparkline(shared.points)}<button type="button" class="link" data-act="openCurve" data-id="${shared.id}">Edit this curve</button>` : ''}
     ${curve && !shared ? html`${sparkline(g.curve.points)}
-      <div class="points">${curvePointRows(g.curve.points, html`data-g="${i}"`, 'removeGroupPoint')}
+      <div class="points">${curvePointRows(g.curve.points, html`data-g="${i}"`, 'removeGroupPoint', 'insertGroupPoint')}
         <button type="button" class="link" data-act="addGroupPoint" data-g="${i}">+ point</button></div>
-      <label class="row"><input type="checkbox" data-g="${i}" data-key="auto_sensors" ${g.auto_sensors ? 'checked' : ''} /> <span data-help="The processor for a CPU cooler or radiator; processor and graphics cards for the rest.">Automatic sensors</span></label>
-      ${g.auto_sensors ? '' : html`<div class="sensorList">${sensorChoices(g.curve, html`data-g="${i}"`)}</div>`}
+      <details data-response="gs${i}" ${openResponse.has(`gs${i}`) ? 'open' : ''}><summary>Sensors: ${g.auto_sensors ? 'automatic' : `${g.curve.sources.length} chosen`}</summary>
+        <label class="row"><input type="checkbox" data-g="${i}" data-key="auto_sensors" ${g.auto_sensors ? 'checked' : ''} /> <span data-help="The processor for a CPU cooler or radiator; processor and graphics cards for the rest.">Automatic sensors</span></label>
+        ${g.auto_sensors ? '' : html`<div class="sensorList">${sensorChoices(g.curve, html`data-g="${i}"`)}</div>`}</details>
       ${responseSettings(g.curve, html`data-g="${i}"`, `g${i}`)}` : ''}
   </div>`;
 }
@@ -108,7 +125,7 @@ function renderEditor() {
   $('profileNew').hidden = Boolean(draft);
   if (!draft) return paint(box, '');
   const left = unassigned();
-  paint(box, html`<label class="field">Subprofile name<input id="draftName" value="${draft.name}" maxlength="40" placeholder="Game or use" /></label>
+  paint(box, html`<label class="field">Subprofile name<input id="draftName" value="${draft.name}" maxlength="40" placeholder="Game, program or task" /></label>
     ${left.length ? html`<div class="unassigned"><b>Without a group:</b> ${left.map(f => html`<button type="button" class="chip" data-act="ownGroup" data-id="${f.id}" title="Make a group for it">${f.name} +</button>`)}</div>` : ''}
     <div class="groups">${draft.groups.map(groupCard)}</div>
     <div class="row wrap"><button type="button" data-act="addGroup">+ Group</button><span class="spacer"></span>
@@ -133,7 +150,7 @@ async function openDraft(path) {
 
 function showSubprofiles() {
   showTab('settings');
-  showSub('cooling');
+  showSub('profiles');
   renderEditor();
   $('subprofiles').scrollIntoView({ behavior: 'smooth' });
 }
@@ -163,6 +180,7 @@ actions.deleteProfile = b => {
 
 actions.openCurve = b => {
   curveId = b.dataset.id;
+  showSub('curves');
   renderCooling();
   $('curveSelect').closest('.card').scrollIntoView({ behavior: 'smooth' });
 };
@@ -176,6 +194,7 @@ actions.addGroupPoint = b => change(() => {
   const points = draft.groups[+b.dataset.g].curve.points, last = points.at(-1) || { temp_c: 40, pwm: 30 };
   points.push({ temp_c: Math.min(100, last.temp_c + 5), pwm: Math.min(100, last.pwm) });
 });
+actions.insertGroupPoint = b => change(() => insertPoint(draft.groups[+b.dataset.g].curve.points, +b.dataset.point));
 actions.removeGroupPoint = b => change(() => {
   const points = draft.groups[+b.dataset.g].curve.points;
   if (points.length > 1) points.splice(+b.dataset.point, 1);
@@ -198,7 +217,7 @@ $('profileEditor').addEventListener('toggle', e => {
   const i = e.target.dataset?.response;
   if (i !== undefined) e.target.open ? openResponse.add(i) : openResponse.delete(i);
 }, true);
-$('gpus').addEventListener('toggle', e => {
+$('sections').addEventListener('toggle', e => {
   const i = e.target.dataset?.response;
   if (i !== undefined) e.target.open ? openResponse.add(i) : openResponse.delete(i);
 }, true);
@@ -212,7 +231,11 @@ $('profileEditor').addEventListener('change', e => {
     if (e.target.checked) group.curve.sources.push({ source, sensor_id: sensor });
     return;
   }
-  if (point !== undefined) group.curve.points[+point][key] = Math.min(100, Math.max(key === 'temp_c' ? 20 : 0, Math.round(+e.target.value || 0)));
+  if (point !== undefined) {
+    const moved = group.curve.points[+point];
+    moved[key] = Math.min(100, Math.max(key === 'temp_c' ? 20 : 0, Math.round(+e.target.value || 0)));
+    settle(group.curve.points, moved);
+  }
   else if (key === 'name') group.name = e.target.value;
   else if (key === 'curve_id') {
     const from = linked(group);

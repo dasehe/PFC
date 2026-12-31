@@ -32,7 +32,7 @@ function applyLayout() {
   tab.classList.toggle('fixedCols', layout.cols > 0);
   tab.dataset.shape = layout.shape;
   tab.style.setProperty('--cols', layout.cols || 1);
-  document.querySelector('main').classList.toggle('wide', layout.cols > 2 && tab.classList.contains('active'));
+  document.querySelector('main').classList.toggle('wide', layout.cols > 2); // counts while the overview shows
   $('layoutBar').hidden = !arranging;
   $('layoutBtn').classList.toggle('active', arranging);
   $('layoutBtn').textContent = arranging ? '✓ Done' : '▦ Edit Layout';
@@ -46,7 +46,7 @@ function applyLayout() {
   for (const el of $('sections').children) {
     el.style.order = (layout.order.section || ['temps', 'fans', 'gpus']).indexOf(el.dataset.id);
     el.draggable = arranging;
-    el.querySelector(':scope > .sectionBar').hidden = !arranging || el.dataset.id === 'gpus' && !(status && gpuList().length);
+    el.querySelector(':scope > .sectionBar').hidden = !arranging || el.dataset.id === 'gpus' && !(status && gpuList().length && !(layout.shape === 'flat' && cfg.fans.length));
   }
 }
 
@@ -200,5 +200,6 @@ addEventListener('resize', () => placeCards());
 $('layoutShape').addEventListener('click', e => { if (e.target.dataset.shape) { layout.shape = e.target.dataset.shape; redrawOverview(); } });
 $('layoutCompact').addEventListener('change', e => { layout.compact = e.target.checked; redrawOverview(); });
 $('layoutReset').addEventListener('click', () => { layout = { ...layoutDefaults, order: {}, slots: {} }; redrawOverview(); });
-$('nav').addEventListener('click', () => applyLayout());
+// Once the tab has changed: what was hidden could not be placed or measured.
+$('nav').addEventListener('click', () => setTimeout(() => { if ($('tab-overview').classList.contains('active') && cfg && status) { placeCards(); drawFanCharts(); } }));
 applyLayout();

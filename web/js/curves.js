@@ -77,12 +77,17 @@ function renderCurvesView() {
   if (!on) return;
   const groups = curveGroups();
   // The frame changes only with the groups; what moves is filled in below.
-  paint($('curvesView'), html`<div class="curveGrid">${groups.map((g, k) => html`<div class="card curveCard" ${sortable('group', g.key)}>${movers('group', g.name)}
+  // Without headings the graphics cards share the grid of the groups.
+  const mixed = layout.shape === 'flat';
+  const groupCards = groups.map((g, k) => html`<div class="card curveCard" ${sortable('group', g.key)}>${movers('group', g.name)}
     <div class="row between wrap"><h2>${g.name}</h2><span class="muted" id="cnow-${k}"></span></div>
-    <div class="curveRow"><div><div id="ccurve-${k}"></div><div class="muted small" id="csrc-${k}"></div></div><div class="plot" id="ctime-${k}"></div></div></div>`)}</div>
-    ${cards.length ? html`<h2 class="section">Virtual machine GPUs</h2>` : ''}<div class="curveGrid">${arranged('gpu', cards.map((g, i) => ({ g, i })), x => x.g.key).map(({ g, i }) => html`<div class="card curveCard" ${sortable('gpu', g.key)}>${movers('gpu', g.name)}
+    <div class="curveRow"><div><div id="ccurve-${k}"></div><div class="muted small" id="csrc-${k}"></div></div><div class="plot" id="ctime-${k}"></div></div></div>`);
+  const cardCards = arranged('gpu', cards.map((g, i) => ({ g, i })), x => x.g.key).map(({ g, i }) => html`<div class="card curveCard" ${mixed ? sortable('group', `gpu:${g.key}`) : sortable('gpu', g.key)}>${movers(mixed ? 'group' : 'gpu', g.name)}
     <div class="row between wrap"><h2>${g.name} <span class="tag">${g.vm}</span></h2><span class="muted" id="gnow-${i}"></span></div>
-    <div class="curveRow"><div><div id="gcurve-${i}"></div><div class="muted small" id="gsrc-${i}"></div></div><div class="plot" id="gtime-${i}"></div></div></div>`)}</div>`);
+    <div class="curveRow"><div><div id="gcurve-${i}"></div><div class="muted small" id="gsrc-${i}"></div></div><div class="plot" id="gtime-${i}"></div></div></div>`);
+  paint($('curvesView'), mixed
+    ? html`<div class="curveGrid">${arranged('group', [...groupCards.map((m, k) => ({ m, id: groups[k].key })), ...cardCards.map((m, k) => ({ m, id: `gpu:${arranged('gpu', cards, g => g.key)[k].key}` }))], x => x.id).map(x => x.m)}</div>`
+    : html`<div class="curveGrid">${groupCards}</div>${cards.length ? html`<h2 class="section">Virtual machine GPUs</h2>` : ''}<div class="curveGrid">${cardCards}</div>`);
   groups.forEach((g, k) => {
     const live = g.fans.map(f => status.fans.find(s => s.id === f.id)).filter(Boolean);
     const temp = live[0]?.source_temp_c || 0, duty = live[0]?.target_pwm || 0;

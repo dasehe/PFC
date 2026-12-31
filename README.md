@@ -68,7 +68,7 @@ The interface is in English.
 
 After installation, open `http://<PROXMOX_IP>:9876` and sign in with **`admin` / `admin`**. Change the default password from the user button in the top bar; until then, drivers can only be installed by the installer, not from the web interface.
 
-The first setup starts by itself and takes a few minutes per fan. It cannot know which connector is a pump: if you have liquid cooling, run **Settings -> Profiles -> All-in-one setup** afterwards and mark it.
+The first setup starts by itself and takes a few minutes per fan. It cannot know which connector is a pump: if you have liquid cooling, run **Settings -> Hardware -> All-in-one setup** afterwards and mark it.
 
 ### Linking a VM Agent (`pfc-agent`)
 

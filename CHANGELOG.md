@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.27.1-dev
+
+- Sessions: recording no longer changes the fans unless asked. Stopping it shows three questions (noise, temperature, reaction), answered in advance from what was measured, and a preview of each way of cooling; several recordings can be judged together.
+- Curve points stay in order of temperature, the others give way when one is raised or lowered so the curve never goes down, and each row can insert a point after it.
+- Charts take the full width again after being drawn off screen (a session stopped from the overview) or when the window changes.
+- The overview keeps its size after visiting another tab, for example to record a session.
+- With "No headings", graphics cards can be placed among the fans.
+- Settings has its own section for Subprofiles, Behaviours, Curves, Hardware and Advanced, instead of one long page.
+- Sensor lists fold, with what is chosen written on the fold.
+
 ## 0.27.0
 
 Stable release with everything since 0.20.1.

@@ -4,6 +4,7 @@
 package engine
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -137,5 +138,51 @@ func TestProfilesNeedEveryFanOnceAndPumpsApart(t *testing.T) {
 	c := eng.Config()
 	if c.Fans[2].CurveID != c.Profiles[0].Groups[2].CurveID || c.Fans[3].CurveID != c.Fans[2].CurveID {
 		t.Fatalf("%+v", c.Fans)
+	}
+}
+
+func TestAnswersShapeTheProfileOfAGame(t *testing.T) {
+	r := newRig(t)
+	r.write("name", "coretemp")
+	eng := r.engine(config.FanConfig{MaxPWM: 100}, 40, "host")
+	table := []calib.Point{{PWM: 0, RPM: 0}, {PWM: 100, RPM: 1500}}
+	eng.cfg.Fans = []config.FanConfig{{ID: "a", Driver: "coretemp", DevicePath: "hwmon0", PWMChannel: 1, MaxPWM: 100, Enabled: true, CurveID: "c", RPMTable: table}}
+	eng.Step(time.Now())
+	game := sessions.Session{Name: "G", Start: 0, End: 1200}
+	for i := range 600 {
+		v := 60.0
+		if i%20 < 8 {
+			v = 78 // jumps of 18 degrees
+		}
+		game.Samples = append(game.Samples, sessions.Sample{T: int64(i * 2), Temps: map[string]float64{sessions.Hottest: v}})
+	}
+	recordings := []sessions.Session{game}
+	if s := SuggestTaste(recordings); s.Reaction != "instant" || s.Minutes != 20 || len(s.Reasons) == 0 || s.Learned {
+		t.Fatalf("%+v", s)
+	}
+	plan := func(taste Taste) config.CurveConfig {
+		p, err := eng.PlanProfile("G", "", recordings, taste)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(p.Plan[0].Does, "RPM") {
+			t.Fatal(p.Plan[0].Does)
+		}
+		return *p.Groups[0].Curve
+	}
+	calm := plan(Taste{Noise: "quiet", Cooling: "warm", Reaction: "calm"})
+	keen := plan(Taste{Noise: "any", Cooling: "cool", Reaction: "instant"})
+	if keen.ResponseS >= calm.ResponseS || keen.RampUpPctPerS <= calm.RampUpPctPerS || interpolateCurve(keen.Points, 70) <= interpolateCurve(calm.Points, 70) {
+		t.Fatalf("%+v %+v", calm, keen)
+	}
+	p, err := eng.PreviewProfiles("G", append(recordings, game), nil)
+	if err != nil || len(p.Options) != 4 || !p.Options[0].Recommended || p.Answers != p.Suggestion.Taste {
+		t.Fatalf("%v %+v", err, p)
+	}
+	if p.Options[3].AvgPct <= p.Options[1].AvgPct || p.Options[2].AvgPct > p.Options[3].AvgPct || p.Options[1].AvgPct > p.Options[2].AvgPct || p.Options[0].PredictedC != 0 || p.Suggestion.Minutes != 40 {
+		t.Fatalf("quiet %d, coolest %d, %+v", p.Options[1].AvgPct, p.Options[3].AvgPct, p.Suggestion)
+	}
+	if _, err := eng.PlanProfile("G", "", recordings, Taste{Noise: "loud"}); err == nil {
+		t.Fatal("unknown answer accepted")
 	}
 }

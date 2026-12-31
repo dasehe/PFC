@@ -123,29 +123,70 @@ func (s *Server) sessionRoutes() {
 		}
 	})))
 
-	// A cooling profile proposed for a game, from one recording or all of them.
-	s.mux.Handle("GET /api/v1/profiles/plan", s.auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	// The recordings a request speaks of: one session, or all of a game.
+	chosen := func(w http.ResponseWriter, r *http.Request) ([]sessions.Session, string, bool) {
 		st := store(w)
 		if st == nil {
-			return
+			return nil, "", false
 		}
 		var recordings []sessions.Session
 		name := r.URL.Query().Get("game")
-		if id := r.URL.Query().Get("session"); id != "" {
-			x, err := st.Get(id)
-			if err != nil {
-				fail(w, err)
-				return
+		if ids := r.URL.Query()["session"]; len(ids) > 0 {
+			// Several are judged together; the first one gives the name.
+			for _, id := range ids[:min(len(ids), 20)] {
+				x, err := st.Get(id)
+				if err != nil {
+					fail(w, err)
+					return nil, "", false
+				}
+				recordings = append(recordings, x)
 			}
-			recordings, name = []sessions.Session{x}, x.Name
+			name = recordings[0].Name
 		} else {
 			recordings = st.Recordings(name)
 		}
 		if len(recordings) == 0 {
 			fail(w, sessions.ErrNotFound)
+			return nil, "", false
+		}
+		return recordings, name, true
+	}
+	// The answers the recordings point to, for the three questions.
+	s.mux.Handle("GET /api/v1/profiles/suggest", s.auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if recordings, _, ok := chosen(w, r); ok {
+			writeJSON(w, http.StatusOK, engine.SuggestTaste(recordings))
+		}
+	})))
+	// The three goals and the user's answers side by side over the recordings.
+	s.mux.Handle("GET /api/v1/profiles/preview", s.auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		recordings, name, ok := chosen(w, r)
+		if !ok {
 			return
 		}
-		plan, err := s.eng.PlanProfile(name, r.URL.Query().Get("goal"), recordings)
+		var asked *engine.Taste
+		if q := r.URL.Query(); q.Has("noise") {
+			asked = &engine.Taste{Noise: q.Get("noise"), Cooling: q.Get("cooling"), Reaction: q.Get("reaction")}
+		}
+		preview, err := s.eng.PreviewProfiles(name, recordings, asked)
+		if err != nil {
+			writeError(w, errStatus(err), err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, preview)
+	})))
+	// A cooling profile proposed for a game, from one recording or all of them,
+	// for a goal or for the answers to the questions.
+	s.mux.Handle("GET /api/v1/profiles/plan", s.auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		recordings, name, ok := chosen(w, r)
+		if !ok {
+			return
+		}
+		q := r.URL.Query()
+		var taste []engine.Taste
+		if q.Has("noise") {
+			taste = append(taste, engine.Taste{Noise: q.Get("noise"), Cooling: q.Get("cooling"), Reaction: q.Get("reaction")})
+		}
+		plan, err := s.eng.PlanProfile(name, q.Get("goal"), recordings, taste...)
 		if err != nil {
 			writeError(w, errStatus(err), err.Error())
 			return
