@@ -20,10 +20,13 @@ import (
 // degree. The result is a new profile; nothing in use is changed.
 
 const (
-	tuneWarm  = 150 * time.Second
-	tuneHold  = 75 * time.Second
-	tuneRead  = 30 * time.Second // averaged at the end of each step
-	tuneStart = 80
+	// Warming up lasts until the temperature stops moving, within these.
+	tuneWarm    = 2 * time.Minute
+	tuneWarmMax = 9 * time.Minute
+	tuneSteady  = 0.3 // degrees between readings half a minute apart, twice running
+	tuneHold    = 75 * time.Second
+	tuneRead    = 30 * time.Second // averaged at the end of each step
+	tuneStart   = 80
 	// tuneGain is the degrees a step must buy to be worth its noise.
 	tuneGain   = 1.0
 	tuneTarget = 80.0 // temperature it tries not to pass
@@ -41,6 +44,15 @@ type TunedGroup struct {
 	Note string `json:"note,omitempty"`
 }
 
+// TunedStep is one slower speed tried: how hot it ran and what it cost.
+type TunedStep struct {
+	Group string  `json:"group"`
+	Pct   int     `json:"pct"`
+	TempC float64 `json:"temp_c"`
+	CostC float64 `json:"cost_c"`
+	Kept  bool    `json:"kept"`
+}
+
 // AutoTune is the progress and result of one run.
 type AutoTune struct {
 	Active  bool               `json:"active"`
@@ -49,6 +61,7 @@ type AutoTune struct {
 	Percent int                `json:"progress_pct"`
 	Temps   map[string]float64 `json:"temps,omitempty"`
 	Groups  []TunedGroup       `json:"groups,omitempty"`
+	Steps   []TunedStep        `json:"steps,omitempty"`
 	Draft   *ProfileDraft      `json:"draft,omitempty"`
 	Error   string             `json:"error,omitempty"`
 
@@ -64,7 +77,7 @@ func (e *Engine) AutoTuneStatus() AutoTune {
 		return AutoTune{}
 	}
 	x := *e.autotune
-	x.Groups = slices.Clone(x.Groups)
+	x.Groups, x.Steps = slices.Clone(x.Groups), slices.Clone(x.Steps)
 	return x
 }
 
@@ -212,6 +225,11 @@ func (e *Engine) runAutoTune(ctx context.Context, draft ProfileDraft, load bool)
 		}
 		return sum
 	}
+	record := func(step TunedStep) {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		e.autotune.Steps = append(e.autotune.Steps, step)
+	}
 	set := func(i, level int) {
 		e.mu.Lock()
 		defer e.mu.Unlock()
@@ -229,6 +247,23 @@ func (e *Engine) runAutoTune(ctx context.Context, draft ProfileDraft, load bool)
 	tooHot := min(tuneTarget, critical-tuneMarginC)
 
 	before := hold("Warming up", tuneWarm)
+	// Measuring a rise against a machine still heating would blame the fans.
+	for warmed, still := tuneWarm, 0; warmed < tuneWarmMax && still < 2 && ctx.Err() == nil && failed == nil; warmed += tuneRead {
+		next := hold("Waiting for the temperature to settle", tuneRead)
+		moved := 0.0
+		for k, v := range next {
+			moved = max(moved, math.Abs(v-before[k]))
+		}
+		before = next
+		if moved < tuneSteady {
+			still++
+		} else {
+			still = 0
+		}
+	}
+	// However long the warm up took, the bar counts what is left.
+	total = spent + time.Duration(len(order)*len(tuneSteps))*tuneHold
+	warmed := spent
 	found := map[int]int{}
 	notes := map[int]string{}
 	for _, i := range order {
@@ -254,18 +289,36 @@ func (e *Engine) runAutoTune(ctx context.Context, draft ProfileDraft, load bool)
 			}
 			set(i, next)
 			after := hold(fmt.Sprintf("Trying %s at %d %%", name, next), tuneHold)
-			worse := 0.0
-			for k, v := range after {
-				worse = max(worse, v-before[k])
+			// What going back to the old speed would buy.
+			costOver := func(reference map[string]float64) float64 {
+				worse := math.Inf(-1)
+				for k, v := range after {
+					worse = max(worse, v-reference[k])
+				}
+				return worse
 			}
-			if worse >= tuneGain || hottest(after) > max(tooHot, hottest(before)+tuneGain) {
+			result := TunedStep{Group: name, Pct: next, TempC: math.Round(hottest(after)*10) / 10}
+			cost := costOver(before)
+			if cost >= tuneGain || hottest(after) > tooHot {
+				// Compare with the old speed once more: a machine still
+				// warming must not be blamed on the fans.
 				set(i, level)
-				break
+				back := hold(fmt.Sprintf("Checking %s at %d %%", name, level), tuneHold)
+				cost = costOver(back)
+				if cost >= tuneGain || hottest(after) > max(tooHot, hottest(back)+tuneGain) {
+					result.CostC = math.Round(cost*10) / 10
+					record(result)
+					before = back
+					break
+				}
+				set(i, next)
 			}
+			result.CostC, result.Kept = math.Round(cost*10)/10, true
+			record(result)
 			level, before = next, after
 		}
 		found[i] = level
-		spent = max(spent, tuneWarm+time.Duration((slices.Index(order, i)+1)*len(tuneSteps))*tuneHold)
+		spent = max(spent, warmed+time.Duration((slices.Index(order, i)+1)*len(tuneSteps))*tuneHold)
 	}
 	stopLoad()
 
@@ -299,7 +352,7 @@ func (e *Engine) runAutoTune(ctx context.Context, draft ProfileDraft, load bool)
 			low := max(25, floor[i])
 			// The found speed holds the temperature of the load; above it the
 			// fans go on to full power.
-			points := rising(critical-2, pt(at-20, min(low, pct)), pt(at-8, (min(low, pct)+pct)/2), pt(at+1, pct), pt(at+9, 100))
+			points := rising(critical-2, pt(at-20, min(low, pct)), pt(at-8, (min(low, pct)+pct)/2), pt(at+1, pct), pt(max(at+12, critical-5), 100))
 			g.Mode, g.ManualPWM, g.AutoSensors = "curve", 0, true
 			g.Curve = &config.CurveConfig{CombineMode: "max", Sources: e.autoSensorsLocked(g.Fans), Points: points,
 				ResponseS: s.response, HysteresisC: s.hysteresis, RampUpPctPerS: s.up, RampDnPctPerS: s.down}

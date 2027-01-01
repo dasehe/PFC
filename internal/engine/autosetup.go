@@ -63,14 +63,6 @@ type AutoSetupOptions struct {
 	Gentle bool `json:"-"`
 }
 
-// StartFirstSetup runs the complete setup once on a new installation.
-func (e *Engine) StartFirstSetup() {
-	if !e.Config().FirstSetup {
-		return
-	}
-	_ = e.StartAutoSetup(AutoSetupOptions{Calibrate: true, Recalibrate: true, ResetLimits: true, Preset: "balanced", Gentle: true})
-}
-
 func (e *Engine) AutoSetupStatus() *AutoSetupState {
 	e.mu.RLock()
 	defer e.mu.RUnlock()
@@ -126,6 +118,9 @@ func (e *Engine) StartAutoSetup(o AutoSetupOptions) error {
 	if (e.loadTest != nil && e.loadTest.Active) || (e.influence != nil && e.influence.Active) {
 		return fmt.Errorf("a load test is running")
 	}
+	// On a new installation, with nobody having said what each connector
+	// cools (the API), no fan is stopped to measure it.
+	o.Gentle = !e.cfg.SetupDone && !o.Declared
 	e.autoSetup = &AutoSetupState{Active: true, Step: "diagnosing", ProgressPct: 2, Log: []string{}}
 	go e.runAutoSetup(o)
 	return nil
@@ -135,6 +130,10 @@ func (e *Engine) finishAutoSetup(err error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.autoSetup.Active, e.autoSetup.Done = false, true
+	if err == nil && !e.autoSetup.Stopped && !e.closed && !e.cfg.SetupDone {
+		e.cfg.SetupDone = true
+		_ = config.Save(e.cfgPath, e.cfg)
+	}
 	if e.cfg.FirstSetup && !e.closed { // interrupted by a restart: run again
 		e.cfg.FirstSetup = false
 		_ = config.Save(e.cfgPath, e.cfg)

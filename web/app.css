@@ -137,6 +137,9 @@ main.wide:has(#tab-overview.active) { max-width: 1800px; }
 body.simple #fanViews, body.simple #fanViews + *, body.simple .layoutToggle, body.simple #liveRanges, body.simple #rangeLabel, body.simple #sensorBox,
 body.simple #tab-overview .card details.admin, body.simple [id^=find-], body.simple .calib, body.simple #subnav [data-sub=advanced],
 body.simple .group-card details, body.simple .ownCurve details, body.simple #tab-overview span.label:has(+ #fanViews) { display: none !important; }
+body:not(.unset) .setupOnly { display: none; }
+body.unset #nav [data-tab]:not([data-tab=overview]):not([data-tab=about]), body.unset #controlBar > :not(#health),
+body.unset #tab-overview > :not(#setupBanner):not(#progress):not(#aioReport):not(#alertBanner) { display: none !important; }
 .casebox { width: 100%; height: auto; display: block; user-select: none; }
 .casebox text { fill: var(--muted); font-size: 12px; text-anchor: middle; }
 .casebox .sides text { font-size: 11px; font-weight: 600; letter-spacing: 2px; }

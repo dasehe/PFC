@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.28.1-dev
+
+- **A new or reset installation waits for the All-in-one setup**: the panel offers only that (or restoring a backup) and the motherboard keeps the fans. The setup no longer starts by itself.
+- AutoTune waits for the temperature to settle, checks a refused step against the old speed again so a drifting temperature is not blamed on the fans, and its curves reach full power near the emergency temperature instead of just above the load's.
+- The processor load PFC generates (AutoTune, load tests) is now as hot as real heavy work.
+
 ## 0.28.0-dev
 
 - **A simpler interface**: Mode, Profile and AutoTune; everything else shows with the **Advanced** switch.

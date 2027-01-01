@@ -34,7 +34,11 @@ actions.openTune = () => {
     <div class="row wrap"><button class="primary" data-act="startTune">Start</button><button data-act="closeTune">Cancel</button></div>`);
   $('tunePanel').scrollIntoView({ behavior: 'smooth' });
 };
-actions.closeTune = () => { tuneResult = null; tuneBox(''); };
+actions.closeTune = () => {
+  if (tuneResult) localStorage.setItem('pfc.tuneSeen', tuneResult.name);
+  tuneResult = null;
+  tuneBox('');
+};
 actions.startTune = () => attempt(async () => {
   const own = $('tuneOwnLoad').checked;
   if (!own && !confirm('Every processor core will be busy until it ends, which slows down your virtual machines meanwhile. Continue?')) return;
@@ -64,6 +68,7 @@ async function pollTune() {
   tuneBox(html`<h2>AutoTune finished</h2>
     <p class="muted">Under that load: ${temps}. These are the slowest speeds that held it.</p>
     <table class="plain"><tbody>${t.groups.map(g => html`<tr><td><b>${g.name}</b></td><td>${g.pct} %${g.rpm ? ` · about ${g.rpm} RPM` : ''}</td><td class="muted">${g.note || ''}</td></tr>`)}</tbody></table>
+    <details><summary>What each speed tried cost</summary><table class="plain"><tbody>${(t.steps || []).map(s => html`<tr><td>${s.group}</td><td>${s.pct} %</td><td>${s.temp_c} °C</td><td class="muted">${s.cost_c > 0 ? `+${s.cost_c}` : s.cost_c} °C · ${s.kept ? 'kept' : 'refused'}</td></tr>`)}</tbody></table></details>
     <div class="row wrap admin"><button class="primary lockable" data-act="useTuned">Save and use this profile</button><button class="lockable" data-act="editTuned">Adjust it first</button><button data-act="closeTune">Discard</button></div>`);
 }
 
@@ -79,5 +84,6 @@ actions.editTuned = () => {
   showSubprofiles();
 };
 
-// A run started before this page was opened is picked up again.
-setTimeout(() => { if (cfg && isAdmin()) api('/api/v1/autotune').then(t => t.active && watchTune()).catch(() => {}); }, 2500);
+// A run started before this page was opened, or finished and not yet looked
+// at, is picked up again.
+setTimeout(() => { if (cfg && isAdmin()) api('/api/v1/autotune').then(t => (t.active || (t.draft && t.draft.name !== localStorage.getItem('pfc.tuneSeen'))) && watchTune()).catch(() => {}); }, 2500);

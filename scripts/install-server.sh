@@ -199,6 +199,6 @@ IP="$(hostname -I 2>/dev/null | awk '{print $1}' || true)"
 echo "Web UI: http://${IP:-<this-host>}:${PORT}"
 echo "UI Login: admin / admin - change it on first sign-in."
 if grep -q '"first_setup": true' "$CFG_PATH"; then
-  echo "PFC is now detecting and measuring every fan (a few minutes each). Follow it in the web UI."
+  echo "Open the web UI and run the All-in-one setup: until then the motherboard keeps the fans."
 fi
 echo "Agent Token: $(grep -o '"auth_token": *"[^"]*"' "$CFG_PATH" | cut -d'"' -f4)"

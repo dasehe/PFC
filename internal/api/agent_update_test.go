@@ -15,7 +15,9 @@ import (
 
 func TestAnUpdateIsAskedOnce(t *testing.T) {
 	dir := t.TempDir()
-	eng := engine.New(config.DefaultConfig(), filepath.Join(dir, "config.json"), hwmon.NewManager(dir))
+	cfg := config.DefaultConfig()
+	cfg.SetupDone = true
+	eng := engine.New(cfg, filepath.Join(dir, "config.json"), hwmon.NewManager(dir))
 	s := &Server{eng: eng, agentTargets: map[string]*updater.ReleaseInfo{
 		"vZ": {TagName: "v1.0.0", AssetName: updater.AssetName("pfc-agent", "linux", "amd64")},
 	}}

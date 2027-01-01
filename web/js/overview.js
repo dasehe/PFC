@@ -191,7 +191,10 @@ function renderOverview() {
   drawFanCharts();
   placeCards();
   $('fans').querySelectorAll('details[open] [data-cal]').forEach(drawCalibration);
-  $('setupBanner').hidden = cfg.fans.length > 0 || !isAdmin();
+  // Until the setup completes, the setup is all there is.
+  document.body.classList.toggle('unset', !cfg.setup_done);
+  if (!cfg.setup_done && !$('tab-overview').classList.contains('active')) showTab('overview');
+  $('setupBanner').hidden = cfg.setup_done && cfg.fans.length > 0 || !isAdmin();
   $('biosBanner').hidden = cfg.mode !== 'bios';
   // In BIOS mode the motherboard decides: nothing here applies.
   $('fans').querySelectorAll('input, select, button:not([data-act=foldGroup], [data-move])').forEach(el => { el.disabled = cfg.mode === 'bios'; });

@@ -98,6 +98,8 @@ func (s *Server) backupRoutes() {
 		}
 		preBackup, _ := config.WritePreUpdateBackup(s.eng.ConfigPath(), s.version)
 
+		// A backup of a machine that was set up brings that with it.
+		setUp := next.SetupDone || next.SchemaVersion < 4 && len(next.Fans) > 0
 		next.SchemaVersion = config.CurrentSchemaVersion
 		// UpdateConfig keeps the running server, alert and token settings, and
 		// writes them into next: take the backup's own values first.
@@ -112,6 +114,12 @@ func (s *Server) backupRoutes() {
 		if err := s.eng.UpdateConfig(&next); err != nil {
 			writeError(w, errStatus(err), err.Error())
 			return
+		}
+		if setUp {
+			if err := s.eng.MarkSetupDone(); err != nil {
+				writeError(w, errStatus(err), err.Error())
+				return
+			}
 		}
 		if includesAuth {
 			if err := s.restoreAccess(server, notify, tokens); err != nil {

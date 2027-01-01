@@ -47,6 +47,10 @@ func Migrate(c *Config) {
 		c.Preset = "custom"
 	}
 	groupProfiles(c)
+	// Installations from before the flag with fans were set up already.
+	if c.SchemaVersion < 4 && len(c.Fans) > 0 {
+		c.SetupDone = true
+	}
 	c.SchemaVersion = CurrentSchemaVersion
 }
 

@@ -48,7 +48,7 @@ func ParseMode(s Mode) (Mode, bool) {
 }
 
 const (
-	CurrentSchemaVersion = 3
+	CurrentSchemaVersion = 4
 )
 
 // Config holds the full persistent configuration for pfc-server.
@@ -61,6 +61,9 @@ type Config struct {
 	// FirstSetup asks for one complete detection and measurement on start; the
 	// installer sets it and the wizard clears it.
 	FirstSetup bool `json:"first_setup,omitempty"`
+	// SetupDone is set once the All-in-one setup has been completed. Until
+	// then nothing that drives the fans can be changed.
+	SetupDone bool `json:"setup_done,omitempty"`
 	// Knees is, per behaviour, the temperature where fans start speeding up on
 	// this machine, taken from its resting temperature.
 	Knees map[string]float64 `json:"knees,omitempty"`

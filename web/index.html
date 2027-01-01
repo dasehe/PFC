@@ -64,8 +64,9 @@
       <div id="biosBanner" class="card warn" hidden><strong>BIOS mode.</strong> The motherboard controls every fan and PFC writes nothing. Switch to Automatic to take control.</div>
       <div id="setupBanner" class="card accent" hidden>
         <h2>Set up your fans</h2>
+        <p class="warnText setupOnly">Nothing else can be used until this setup completes. Meanwhile the motherboard controls the fans.</p>
         <p class="muted">PFC installs the drivers this machine needs, finds every fan and pump, measures them and makes the Quiet, Balanced and Performance profiles, which then stay as they are. It takes a few minutes per fan.</p>
-        <button class="primary" data-act="goSetup">Set up in Settings</button>
+        <div class="row wrap admin"><button class="primary" data-act="openAIO">Start the All-in-one setup</button><button class="setupOnly" data-act="pickRestore">Restore a backup…</button><button class="setupOnly" data-act="changePassword">Change the password</button></div>
       </div>
       <div id="progress" class="card accent" hidden></div>
       <div id="tunePanel" class="card accent" hidden></div>

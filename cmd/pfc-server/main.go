@@ -120,7 +120,6 @@ func main() {
 	}()
 
 	go guests.Run(ctx)
-	eng.StartFirstSetup()
 
 	handler := httpSrv.Handler
 	var tlsSrv *http.Server

@@ -63,3 +63,31 @@ func TestAutoTuneSlowsFansUntilItCostsADegree(t *testing.T) {
 		t.Fatalf("saving must not apply it: %+v", eng.Config().Fans[0])
 	}
 }
+
+// A machine still drifting upwards, whose fans change nothing: every speed can
+// be lowered all the way.
+func TestAutoTuneIsNotFooledByDrift(t *testing.T) {
+	r := newRig(t)
+	r.write("name", "coretemp")
+	eng := r.engine(config.FanConfig{MaxPWM: 100}, 60, "host")
+	eng.cfg.Fans = []config.FanConfig{{ID: "a", Driver: "coretemp", DevicePath: "hwmon0", PWMChannel: 1, MaxPWM: 100, Enabled: true, CurveID: "c"}}
+	temp := 60.0
+	eng.burn = func(context.Context) {}
+	eng.calSleep = func(context.Context, time.Duration) {
+		temp += 0.05 // 1.25 degrees over a step: more than the threshold
+		r.write("temp1_input", strconv.Itoa(int(temp*1000)))
+		eng.Step(time.Now())
+	}
+	eng.Step(time.Now())
+	if err := eng.StartAutoTune("balanced", true); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(20 * time.Second)
+	for eng.AutoTuneStatus().Active && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	x := eng.AutoTuneStatus()
+	if x.Error != "" || len(x.Groups) != 1 || x.Groups[0].Pct != 30 {
+		t.Fatalf("%+v", x)
+	}
+}

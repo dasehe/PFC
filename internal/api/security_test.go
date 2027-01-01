@@ -53,3 +53,17 @@ func TestLoginLockoutAndDefaultPasswordGuard(t *testing.T) {
 		t.Fatalf("expected lockout, got %d", c)
 	}
 }
+
+func TestNothingIsDrivenBeforeTheSetup(t *testing.T) {
+	for path, refused := range map[string]bool{
+		"PUT /api/v1/config": true, "POST /api/v1/preset": true, "POST /api/v1/sessions": true, "POST /api/v1/autotune": true,
+		"POST /api/v1/profiles": true, "POST /api/v1/gpus/control": true, "POST /api/v1/fans/calibrate": true,
+		"GET /api/v1/config": false, "POST /api/v1/autosetup/start": false, "POST /api/v1/fans/identify": false,
+		"POST /api/v1/backup/restore": false, "POST /api/v1/update": false, "PUT /api/v1/auth/password": false,
+	} {
+		method, p, _ := cut(path)
+		if got := beforeSetupRefused(httptest.NewRequest(method, p, nil)); got != refused {
+			t.Errorf("%s: %v", path, got)
+		}
+	}
+}

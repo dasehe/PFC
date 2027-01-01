@@ -244,8 +244,27 @@ func (s *Server) requireAdmin(next http.Handler) http.Handler {
 			writeError(w, http.StatusConflict, fmt.Sprintf("%q is being recorded: stop the session before changing anything", name))
 			return
 		}
+		if beforeSetupRefused(r) && !s.eng.SetupDone() {
+			writeError(w, http.StatusConflict, "run the All-in-one setup first")
+			return
+		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// beforeSetupRefused reports a write that waits for the setup: all but what is
+// needed to complete it, to get a configuration back, and to look after the
+// installation itself.
+func beforeSetupRefused(r *http.Request) bool {
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		return false
+	}
+	for _, free := range []string{"/api/v1/autosetup/", "/api/v1/fans/identify", "/api/v1/mode", "/api/v1/backup/", "/api/v1/factory-reset", "/api/v1/update", "/api/v1/server", "/api/v1/auth/", "/api/v1/alerts"} {
+		if strings.HasPrefix(r.URL.Path, free) {
+			return false
+		}
+	}
+	return true
 }
 
 // recordingName is the session being recorded, empty if none.

@@ -277,6 +277,21 @@ func (e *Engine) SetMode(mode config.Mode) error {
 	return config.Save(e.cfgPath, e.cfg)
 }
 
+// SetupDone reports whether the All-in-one setup has been completed.
+func (e *Engine) SetupDone() bool {
+	e.mu.RLock()
+	defer e.mu.RUnlock()
+	return e.cfg.SetupDone
+}
+
+// MarkSetupDone takes a restored, already set up configuration as complete.
+func (e *Engine) MarkSetupDone() error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.cfg.SetupDone = true
+	return config.Save(e.cfgPath, e.cfg)
+}
+
 // UpdateConfig validates, replaces the running config and persists it.
 func (e *Engine) UpdateConfig(next *config.Config) error {
 	config.Sanitize(next)
@@ -297,6 +312,7 @@ func (e *Engine) UpdateConfig(next *config.Config) error {
 	next.Server = e.cfg.Server
 	next.Alerts = e.cfg.Alerts
 	next.FirstSetup, next.Knees = e.cfg.FirstSetup, e.cfg.Knees
+	next.SetupDone = e.cfg.SetupDone
 	next.Profiles, next.ActiveProfile, next.Helps = e.cfg.Profiles, e.cfg.ActiveProfile, e.cfg.Helps
 	// A curve a subprofile uses cannot go.
 	has := func(curves []config.CurveConfig, id string) bool {

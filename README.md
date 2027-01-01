@@ -11,8 +11,8 @@ The host runs on its own at all times. While a virtual machine reports, its temp
 ## What it does
 
 ### Sets itself up
-- A new installation installs the drivers it needs, finds every fan and pump, measures them and creates the curves.
-- **All-in-one setup** does it again on request. It first asks whether there is liquid cooling and what each connector cools (**Spin** runs one so you can find it).
+- The **All-in-one setup** installs the drivers it needs, finds every fan and pump, measures them and creates the profiles; a new installation starts there.
+- Run it again at any time. It first asks whether there is liquid cooling and what each connector cools (**Spin** runs one so you can find it).
 - Calibration measures how each fan really behaves: stop and start points, useful range, fixed steps, and how long slow controllers take to react.
 
 ### Controls
@@ -69,7 +69,7 @@ The interface is in English.
 
 After installation, open `http://<PROXMOX_IP>:9876` and sign in with **`admin` / `admin`**. Change the default password from the user button in the top bar; until then, drivers can only be installed by the installer, not from the web interface.
 
-The first setup starts by itself and takes a few minutes per fan. It cannot know which connector is a pump: if you have liquid cooling, run **Settings -> Hardware -> All-in-one setup** afterwards and mark it.
+On a new installation (or after a factory reset) the panel only offers the **All-in-one setup**: say whether there is liquid cooling and what each connector cools, and it measures every fan (a few minutes each). Until it completes, the motherboard keeps the fans. Restoring a backup is the other way in.
 
 ### Linking a VM Agent (`pfc-agent`)
 

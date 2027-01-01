@@ -5,6 +5,7 @@ package engine
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"math"
@@ -120,13 +121,15 @@ func (e *Engine) curveTempLocked(curve config.CurveConfig) (float64, bool) {
 func burnCPU(ctx context.Context) {
 	for range runtime.NumCPU() {
 		go func() {
-			x := 1.0001
+			// Hashing keeps a core about as hot as heavy real work does; a
+			// plain arithmetic loop leaves most of it idle.
+			buf := make([]byte, 16<<10)
 			for ctx.Err() == nil {
-				for range 2_000_000 {
-					x = math.Sqrt(x*x + 1.0000001)
+				for range 2_000 {
+					sum := sha256.Sum256(buf)
+					copy(buf, sum[:])
 				}
 			}
-			_ = x
 		}()
 	}
 }

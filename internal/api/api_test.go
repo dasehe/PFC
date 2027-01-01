@@ -20,6 +20,7 @@ func newTestServer(t *testing.T) (*Server, *config.Config) {
 	t.Helper()
 	cfgPath := filepath.Join(t.TempDir(), "config.json")
 	cfg := config.DefaultConfig()
+	cfg.SetupDone = true
 	if err := config.Save(cfgPath, cfg); err != nil {
 		t.Fatalf("save config: %v", err)
 	}

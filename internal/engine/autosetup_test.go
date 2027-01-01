@@ -108,7 +108,12 @@ func TestFirstSetupAndTuningToTheMachine(t *testing.T) {
 	cfg.Mode, cfg.FirstSetup, cfg.Fans, cfg.Curves = config.ModeBIOS, true, nil, nil
 	eng := New(cfg, filepath.Join(r.base, "config.json"), hwmon.NewManager(r.base))
 	eng.calSleep = func(context.Context, time.Duration) {}
-	eng.StartFirstSetup()
+	if eng.SetupDone() {
+		t.Fatal("a new installation is not set up")
+	}
+	if err := eng.StartAutoSetup(AutoSetupOptions{Calibrate: true, Recalibrate: true, ResetLimits: true, Preset: "balanced"}); err != nil {
+		t.Fatal(err)
+	}
 	for range 3000 /* slow shared runners */ {
 		if st := eng.AutoSetupStatus(); st != nil && st.Done {
 			break
@@ -116,8 +121,8 @@ func TestFirstSetupAndTuningToTheMachine(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	got := eng.Config()
-	if got.FirstSetup || got.Mode != config.ModeAuto || got.Preset != "balanced" || len(got.Fans) != 1 || len(got.Fans[0].RPMTable) == 0 {
-		t.Fatalf("first setup: first=%v mode=%s preset=%q fans=%+v", got.FirstSetup, got.Mode, got.Preset, got.Fans)
+	if !got.SetupDone || got.Mode != config.ModeAuto || got.Preset != "balanced" || len(got.Fans) != 1 || len(got.Fans[0].RPMTable) == 0 {
+		t.Fatalf("first setup: done=%v mode=%s preset=%q fans=%+v", got.SetupDone, got.Mode, got.Preset, got.Fans)
 	}
 	// Resting at 44 C: quiet may wait longer, performance reacts sooner.
 	for name, knee := range map[string]float64{"quiet": 54, "balanced": 51, "performance": 47} {
@@ -137,9 +142,8 @@ func TestFirstSetupAndTuningToTheMachine(t *testing.T) {
 	if low, high := kneeFor(presets["quiet"], 10), kneeFor(presets["quiet"], 90); low != 45 || high != 58 {
 		t.Fatalf("limits %v %v", low, high)
 	}
-	eng.StartFirstSetup() // only once
-	if eng.AutoSetupStatus().Active {
-		t.Fatal("ran again")
+	if !eng.SetupDone() {
+		t.Fatal("the setup completed and was not noted")
 	}
 }
 
@@ -238,7 +242,12 @@ func TestFirstSetupStopsNoFan(t *testing.T) {
 			lowest = min(lowest, v)
 		}
 	}
-	eng.StartFirstSetup()
+	if eng.SetupDone() {
+		t.Fatal("a new installation is not set up")
+	}
+	if err := eng.StartAutoSetup(AutoSetupOptions{Calibrate: true, Recalibrate: true, ResetLimits: true, Preset: "balanced"}); err != nil {
+		t.Fatal(err)
+	}
 	for range 500 {
 		if st := eng.AutoSetupStatus(); st != nil && st.Done {
 			break
