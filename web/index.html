@@ -209,6 +209,12 @@
 
       <div class="sub lockable" id="sub-advanced">
         <div class="card">
+          <h2 data-help="Fans only turn one way, so loose dust is shaken off with bursts of full speed. First the case fans have their bursts; then those that push air out stay at full speed, and the intakes low, to empty the case while the coolers have theirs, ending with a flush. The pump takes no part. About two minutes.">Dust blow-out</h2>
+          <p class="muted">Loosens and expels loose dust. It does not replace cleaning by hand, and some of what it lifts can stay inside the case.</p>
+          <div class="row wrap admin"><button data-act="startCleaning" id="cleanBtn">Blow the dust out</button></div>
+          <div id="cleaning"></div>
+        </div>
+        <div class="card">
           <h2 data-help="More air in than out keeps dust to the filtered intakes. Put each fan where it is in your case and say which way it blows; PFC simulates each choice and estimates the balance from the speeds (there is no pressure sensor). Save to apply.">Case airflow</h2>
           <div id="caseDiagram" class="lockable"></div>
           <div id="airflowChoices"></div>

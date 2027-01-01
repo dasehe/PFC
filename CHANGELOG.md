@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.29.0
+
+Stable release with everything since 0.27.0.
+
+- **A simpler interface**: Mode, Profile and AutoTune; everything else shows with the **Advanced** switch.
+- **Quiet, Balanced and Performance are made by the setup and do not change.** Duplicate one to edit a copy; repeating the setup makes the three anew and keeps your own profiles.
+- **AutoTune** finds the slowest fan speeds that still cool under load and offers them as a new profile.
+- **A new or reset installation waits for the All-in-one setup**: until it completes (or a backup is restored) the motherboard keeps the fans. It no longer starts by itself.
+- **Recordings** only watch unless told to try fan speeds. Stopping one asks three questions and previews each way of cooling; several recordings can be judged together.
+- **Dust blow-out** (Advanced): bursts of full speed for the case fans, which then empty the case while the coolers have theirs.
+- Curve points stay in order, give way to each other and can be inserted; graphics cards can sit among the fans; the Curves view has its settings; Settings is split into sections and charts keep the full width.
+
+The separate curve editor is gone: curves are edited inside their profile. Curves made apart before stay in the configuration, unused ones unseen. Going back to 0.27.0 means restoring a configuration backup made before updating.
+
+## 0.29.0-dev
+
+- **Dust blow-out** (Advanced): the case fans get bursts of full speed first; then the exhaust fans keep running to empty the case while the processor cooler and radiator get theirs, ending with a flush. The pump takes no part.
+
 ## 0.28.1-dev
 
 - **A new or reset installation waits for the All-in-one setup**: the panel offers only that (or restoring a backup) and the motherboard keeps the fans. The setup no longer starts by itself.

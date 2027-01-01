@@ -41,6 +41,7 @@ The host runs on its own at all times. While a virtual machine reports, its temp
 ### Operates
 - Temperature cards you choose, live fan charts and history from one minute to seven days.
 - Overview as cards or curves, laid out your way: columns, compact size and order.
+- **Dust blow-out**: bursts of full speed that loosen dust while the case fans push it out.
 - **Case airflow**: place each fan in a drawing of the case and see an estimate of the pressure.
 - ntfy and webhook alerts, HTTPS, users and read only viewers, API tokens, backup and restore, factory reset, self update (stable or preview).
 

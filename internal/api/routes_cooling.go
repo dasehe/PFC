@@ -263,6 +263,27 @@ func (s *Server) coolingRoutes() {
 		writeJSON(w, http.StatusOK, map[string]string{"deleted": name})
 	})))
 
+	// Dust blow-out.
+	s.mux.Handle("GET /api/v1/cleaning", s.auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, s.eng.CleaningStatus())
+	})))
+	s.mux.Handle("POST /api/v1/cleaning", s.requireAdmin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Stop bool `json:"stop"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if body.Stop {
+			s.eng.StopCleaning()
+		} else if err := s.eng.StartCleaning(); err != nil {
+			writeError(w, errStatus(err), err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, s.eng.CleaningStatus())
+	})))
+
 	// AutoTune: the slowest speeds that still cool, as a new profile.
 	s.mux.Handle("GET /api/v1/autotune", s.auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, s.eng.AutoTuneStatus())

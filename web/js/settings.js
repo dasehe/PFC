@@ -188,6 +188,36 @@ actions.addFan = b => {
   renderHeaders();
 };
 
+// ---- dust blow-out
+let cleanTimer = null;
+
+actions.startCleaning = () => {
+  if (dirty) return toast('Save or discard your changes first', true);
+  if (!confirm('The fans go to full speed in bursts for about two minutes: it is loud. Continue?')) return;
+  attempt(async () => { await api('/api/v1/cleaning', {}); watchCleaning(); });
+};
+actions.stopCleaning = () => attempt(() => api('/api/v1/cleaning', { stop: true }));
+
+function watchCleaning() {
+  clearInterval(cleanTimer);
+  cleanTimer = setInterval(() => pollCleaning().catch(() => {}), 1000);
+  pollCleaning().catch(() => {});
+}
+
+async function pollCleaning() {
+  const c = await api('/api/v1/cleaning');
+  $('cleanBtn').disabled = Boolean(c.active);
+  tuning = Boolean(c.active);
+  const hint = c.unknown_directions ? html`<p class="muted">No case fan says which way it blows, so all of them helped to expel. Set it under Case airflow for a better result.</p>` : '';
+  if (c.active) {
+    $('cleaning').innerHTML = html`<div class="row between"><span>${c.stage}</span><button data-act="stopCleaning" class="danger">Stop</button></div><div class="bar"><i style="width:${c.progress_pct || 0}%"></i></div>${hint}`;
+    return;
+  }
+  clearInterval(cleanTimer);
+  if (!c.done) return;
+  $('cleaning').innerHTML = html`<p class="${c.error ? 'warnText' : 'muted'}">${c.error ? `Blow-out ${c.error}.` : 'Blow-out finished. The fans are back on their profile.'}</p>${hint}`;
+}
+
 // ---- which fan helps which temperature
 let influenceTimer = null;
 
