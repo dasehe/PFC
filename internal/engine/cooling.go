@@ -255,10 +255,6 @@ func (e *Engine) PlanProfile(name, goal string, recordings []sessions.Session, t
 	return out, nil
 }
 
-// A saved curve is one of the user's own, apart from any group: groups that use
-// it change with it.
-func savedCurve(c config.CurveConfig) bool { return c.Profile == "" && !strings.HasPrefix(c.ID, "cp-") }
-
 // A card in the host drives its own fan: it takes no part in profiles.
 func hostCard(f config.FanConfig) bool { return f.Driver == "nouveau" || f.Driver == "amdgpu" }
 
@@ -310,14 +306,14 @@ func (e *Engine) DraftProfile(from string) (ProfileDraft, error) {
 	case "current":
 		for _, g := range config.GroupByAssignment(e.cfg.Fans, now) {
 			d := GroupDraft{FanGroup: g}
-			if i := slices.IndexFunc(e.cfg.Curves, func(c config.CurveConfig) bool { return c.ID == g.CurveID }); i >= 0 && !savedCurve(e.cfg.Curves[i]) {
+			if i := slices.IndexFunc(e.cfg.Curves, func(c config.CurveConfig) bool { return c.ID == g.CurveID }); i >= 0 {
 				c := e.cfg.Curves[i]
 				c.Profile, c.Sources, c.Points = "", slices.Clone(c.Sources), slices.Clone(c.Points)
 				d.Curve = &c
 			}
 			out.Groups = append(out.Groups, d)
 		}
-	case "suggested":
+	case "suggested", "quiet", "balanced", "performance":
 		names := map[string]string{"front": "Front", "rear": "Rear", "top": "Top", "bottom": "Bottom", "side": "Side panel", "inside": "Inside"}
 		for _, f := range e.cfg.Fans {
 			if _, ok := now[f.ID]; !ok {
@@ -348,6 +344,13 @@ func (e *Engine) DraftProfile(from string) (ProfileDraft, error) {
 			if g.Mode != "curve" {
 				continue
 			}
+			// Copying a behaviour of the setup: its own curve.
+			if k := slices.IndexFunc(e.cfg.Curves, func(c config.CurveConfig) bool { return c.ID == from+"-system" }); k >= 0 {
+				c := e.cfg.Curves[k]
+				c.ID, c.Name, c.Profile, c.Sources, c.Points = "", "", "", slices.Clone(c.Sources), slices.Clone(c.Points)
+				g.Curve = &c
+				continue
+			}
 			points := []config.CurvePoint{{TempC: 45, PWM: 25}, {TempC: 60, PWM: 40}, {TempC: 70, PWM: 65}, {TempC: 80, PWM: 100}}
 			if g.Name == "CPU / Radiator" {
 				points = []config.CurvePoint{{TempC: 45, PWM: 35}, {TempC: 65, PWM: 45}, {TempC: 74, PWM: s.radiatorMid}, {TempC: 82, PWM: 100}}
@@ -374,7 +377,7 @@ func (e *Engine) ProfileByID(id string) (ProfileDraft, error) {
 	for _, g := range p.Groups {
 		d := GroupDraft{FanGroup: g}
 		d.Fans = slices.Clone(g.Fans)
-		if k := slices.IndexFunc(e.cfg.Curves, func(c config.CurveConfig) bool { return c.ID == g.CurveID }); k >= 0 && !savedCurve(e.cfg.Curves[k]) {
+		if k := slices.IndexFunc(e.cfg.Curves, func(c config.CurveConfig) bool { return c.ID == g.CurveID }); k >= 0 {
 			c := e.cfg.Curves[k]
 			d.Curve = &c
 			// Sensors chosen later in the curve editor are kept.
@@ -431,8 +434,6 @@ func (e *Engine) SaveProfile(d ProfileDraft) (config.CoolingProfile, error) {
 		}
 		if fg.Mode == "manual" {
 			fg.CurveID, fg.AutoSensors = "", false
-		} else if g.Curve == nil && slices.ContainsFunc(next.Curves, func(x config.CurveConfig) bool { return x.ID == fg.CurveID && savedCurve(x) }) {
-			fg.AutoSensors = false // the saved curve says what it reads
 		} else {
 			if g.Curve == nil || len(g.Curve.Points) == 0 {
 				return invalid("group %q needs a curve", fg.Name)

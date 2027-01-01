@@ -133,6 +133,10 @@ main.wide:has(#tab-overview.active) { max-width: 1800px; }
 .groupSettings .points, .groupSettings .point { max-width: 320px; }
 .groupSettings .pair { max-width: 440px; }
 .groupSettings .point input { width: 72px; }
+#advancedSwitch { cursor: pointer; color: var(--muted); font-size: 12px; }
+body.simple #fanViews, body.simple #fanViews + *, body.simple .layoutToggle, body.simple #liveRanges, body.simple #rangeLabel, body.simple #sensorBox,
+body.simple #tab-overview .card details.admin, body.simple [id^=find-], body.simple .calib, body.simple #subnav [data-sub=advanced],
+body.simple .group-card details, body.simple .ownCurve details, body.simple #tab-overview span.label:has(+ #fanViews) { display: none !important; }
 .casebox { width: 100%; height: auto; display: block; user-select: none; }
 .casebox text { fill: var(--muted); font-size: 12px; text-anchor: middle; }
 .casebox .sides text { font-size: 11px; font-weight: 600; letter-spacing: 2px; }

@@ -2,44 +2,8 @@
 // Copyright (C) 2026 dasehe
 
 // Settings: hardware setup, curves, machines, notifications, access, network, backup.
-let curveId = '', drag = -1, wizardTimer = null;
+let wizardTimer = null;
 
-const curve = () => cfg.curves.find(c => c.id === curveId);
-
-// The temperature a curve reads right now, worked out as the server does.
-function sourceTemps(source, sensor) {
-  if (source === 'host') return status.temps.filter(t => t.id === sensor).map(t => t.temp_c);
-  if (source === 'gpus') return gpuList().map(g => g.temp_edge_c).filter(t => t > 0);
-  return (Object.values(status.vms || {}).find(v => 'vm:' + v.vm_name === source)?.sensors || []).filter(s => s.id === sensor).map(s => s.temp_c);
-}
-
-function powerAt(points, t) {
-  const p = [...points].sort((a, b) => a.temp_c - b.temp_c);
-  if (!p.length) return 0;
-  if (t <= p[0].temp_c) return p[0].pwm;
-  const i = p.findIndex(x => t <= x.temp_c);
-  if (i < 0) return p.at(-1).pwm;
-  const a = p[i - 1], b = p[i];
-  return a.pwm + (b.pwm - a.pwm) * (t - a.temp_c) / (b.temp_c - a.temp_c || 1);
-}
-
-function updateCurveNow() {
-  const c = curve();
-  if (!c || !status) return;
-  const values = c.sources.flatMap(s => sourceTemps(s.source, s.sensor_id));
-  document.querySelectorAll('#curveForm [data-temp]').forEach(el => {
-    const found = sourceTemps(el.dataset.temp, el.dataset.sensor);
-    el.textContent = found.length ? `${Math.max(...found).toFixed(1)} °C` : '—';
-  });
-  $('curveSvg').querySelector('.now')?.remove();
-  if (!values.length) return ($('curveNow').textContent = 'No temperature is being read: tick a source.');
-  const avg = c.combine_mode === 'avg';
-  const t = avg ? values.reduce((a, b) => a + b, 0) / values.length : Math.max(...values);
-  const how = values.length < 2 ? '' : ` (${avg ? 'average' : 'hottest'} of ${values.map(v => v.toFixed(0)).join(', ')})`;
-  $('curveNow').textContent = `Now: ${t.toFixed(1)} °C${how} → ${Math.round(powerAt(c.points, t))} %` + (c.response_s > 1 ? `. Fans follow it averaged over ${c.response_s} s.` : '');
-  const x = X(Math.min(100, Math.max(20, t)));
-  $('curveSvg').insertAdjacentHTML('beforeend', `<g class="now"><line x1="${x}" x2="${x}" y1="${Y(100)}" y2="${Y(0)}" stroke="var(--hot)" stroke-dasharray="4 3"/><circle cx="${x}" cy="${Y(powerAt(c.points, t))}" r="4"/></g>`);
-}
 const lines = id => $(id).value.split('\n').map(s => s.trim().replace(/\/+$/, '')).filter(Boolean);
 
 // ---- setup wizard and drivers
@@ -113,25 +77,6 @@ actions.spin = b => attempt(async () => {
 const stopSpinning = () => api('/api/v1/fans/identify', { stop: true });
 $('aioPreset').addEventListener('change', e => { $('aioHelp').textContent = behaviours[e.target.value]; });
 
-// Calibrating a behaviour measures the fans again and adapts it to this
-// machine; for Custom it only measures, your curves and limits stay.
-actions.calibrateProfile = b => {
-  if (dirty) return toast('Save or discard your changes first', true);
-  const name = b.dataset.name || pendingPreset || status.preset;
-  const custom = name === 'custom';
-  const what = custom ? 'measured values of every fan (your curves and limits stay)' : `measured values of every fan and adjusts ${title(name)} to this machine`;
-  if (!confirm(`This takes a few minutes per fan and overwrites the ${what}. Continue?`)) return;
-  attempt(async () => {
-    if (custom && status.preset !== 'custom') await api('/api/v1/preset', { name });
-    await startWizard({ recalibrate: true, preset: custom ? '' : name });
-    await load();
-  });
-};
-actions.useProfile = b => attempt(async () => {
-  if (dirty) return toast('Save or discard your changes first', true);
-  await api('/api/v1/preset', { name: b.dataset.name });
-  await load();
-}, 'Applied');
 // Said wherever drivers could be installed, while the default password blocks it.
 function showDriverWarning() {
   document.querySelectorAll('.driverWarn').forEach(p => { p.hidden = !auth?.default_password; });
@@ -243,66 +188,6 @@ actions.addFan = b => {
   renderHeaders();
 };
 
-// ---- curve editor
-const X = t => 34 + (t - 20) / 80 * 456, Y = p => 275 - p / 100 * 262;
-const T = x => Math.round(Math.min(100, Math.max(20, 20 + (x - 34) / 456 * 80)));
-const P = y => Math.round(Math.min(100, Math.max(0, (275 - y) / 262 * 100)));
-
-// Curves made for a behaviour are shown, not edited.
-function lockProfileCurve() {
-  const locked = Boolean(curve()?.profile);
-  $('curveForm').querySelectorAll('input, select').forEach(el => { el.disabled = locked; });
-  $('curvePoints').querySelectorAll('input, button').forEach(el => { el.disabled = locked; });
-  $('curveSvg').classList.toggle('locked', locked);
-  $('curveLocked').hidden = !locked;
-  $('loadTestBtn').disabled = locked;
-  document.querySelector('[data-act=deleteCurve]').disabled = locked || !curve();
-}
-
-// ---- fit a curve by loading the processor
-let loadTimer = null, loadBusy = false;
-
-actions.loadTest = () => {
-  const c = curve();
-  const fans = cfg.fans.filter(f => f.curve_id === c.id && f.mode !== 'manual').map(f => f.id);
-  if (!fans.length) return toast('No fan follows this curve now: use its subprofile first', true);
-  if (!confirm('Every processor core will be busy for about 5 minutes, which slows down your virtual machines meanwhile. Continue?')) return;
-  attempt(async () => {
-    await api('/api/v1/loadtest', { curve: c, fans });
-    watchLoadTest();
-  });
-};
-actions.stopLoadTest = () => attempt(() => api('/api/v1/loadtest', { stop: true }));
-
-function watchLoadTest() {
-  clearInterval(loadTimer);
-  loadTimer = setInterval(() => pollLoadTest().catch(() => {}), 1500);
-  pollLoadTest().catch(() => {});
-}
-
-async function pollLoadTest() {
-  const t = await api('/api/v1/loadtest');
-  loadBusy = t.active;
-  document.querySelectorAll('#headers [data-act=identify]').forEach(b => { b.disabled = t.active; });
-  $('loadTest').hidden = !t.active;
-  $('loadTestBtn').disabled = t.active || Boolean(curve()?.profile);
-  if (t.active) {
-    const what = { rest: 'Reading the temperature at rest', load: 'Processor busy, fans at medium speed' }[t.phase] || 'Processor busy, fans at full speed';
-    $('loadTest').innerHTML = html`<div class="row between"><span>${what}: <b>${(t.temp_c || 0).toFixed(1)} °C</b></span><button data-act="stopLoadTest" class="danger">Stop</button></div><div class="bar"><i style="width:${t.progress_pct || 0}%"></i></div>`;
-    return;
-  }
-  clearInterval(loadTimer);
-  if (t.error) return toast(t.error, true);
-  const c = cfg.curves.find(x => x.id === t.curve_id);
-  if (!t.points || !c) return;
-  c.points = t.points;
-  curveId = c.id;
-  renderCooling();
-  markDirty();
-  $('loadTest').hidden = false;
-  $('loadTest').innerHTML = html`<p>Rest ${t.rest_c.toFixed(0)} °C, under load ${t.medium_c.toFixed(0)} °C, at full speed ${t.full_c.toFixed(0)} °C. The new points are on the chart: check them and press <b>Save</b>.</p>${t.note ? html`<p class="warnText">${t.note}</p>` : ''}`;
-}
-
 // ---- which fan helps which temperature
 let influenceTimer = null;
 
@@ -323,7 +208,7 @@ function watchInfluence() {
 async function pollInfluence() {
   const x = await api('/api/v1/influence');
   $('influenceBtn').disabled = x.active;
-  loadBusy = x.active;
+  tuning = x.active;
   const temps = t => Object.entries(t || {}).map(([n, v]) => `${n} ${v.toFixed(1)} °C`).join(' · ');
   if (x.active) {
     $('influence').innerHTML = html`<div class="row between"><span>${x.stage}: <b>${temps(x.temps)}</b></span><button data-act="stopInfluence" class="danger">Stop</button></div><div class="bar"><i style="width:${x.progress_pct || 0}%"></i></div>`;
@@ -357,39 +242,11 @@ async function renderAirflow() {
 }
 
 function renderCooling() {
-  queueMicrotask(updateCurveNow);
-  if (!curve()) curveId = (cfg.fans.map(f => cfg.curves.find(c => c.id === f.curve_id)).find(Boolean) || cfg.curves[0])?.id || '';
-  const group = (label, list) => list.length ? html`<optgroup label="${label}">${list.map(c => option(c.id, c.name, curveId))}</optgroup>` : '';
-  $('curveSelect').innerHTML = [group('Yours (Custom)', cfg.curves.filter(c => !c.profile)), group('Made by the setup (read only)', cfg.curves.filter(c => c.profile))].join('');
   $('critical').value = cfg.critical_temp_c;
   renderAirflow();
   $('intakeLimit').value = cfg.intake_limit || 70;
   showDriverWarning();
-  renderCurveChart();
-  renderCurveForm();
-  lockProfileCurve();
   renderHeaders();
-}
-
-function renderCurveChart() {
-  const c = curve();
-  if (!c) return ($('curveSvg').innerHTML = '');
-  const grid = [];
-  for (let p = 0; p <= 100; p += 25) grid.push(html`<line x1="34" x2="490" y1="${Y(p)}" y2="${Y(p)}" stroke="var(--line)"/><text x="4" y="${Y(p) + 4}" fill="var(--muted)" font-size="11">${p}%</text>`);
-  for (let t = 20; t <= 100; t += 20) grid.push(html`<text x="${X(t)}" y="294" fill="var(--muted)" font-size="11" text-anchor="${t === 100 ? 'end' : 'middle'}">${t}°</text>`);
-  const pts = [...c.points].sort((a, b) => a.temp_c - b.temp_c);
-  const line = [`34,${Y(pts[0]?.pwm || 0)}`, ...pts.map(p => `${X(p.temp_c)},${Y(p.pwm)}`), `490,${Y(pts.at(-1)?.pwm || 0)}`].join(' ');
-  // Points are numbered from the coldest up; the rows below use the same numbers.
-  const order = c.points.map((_, i) => i).sort((a, b) => c.points[a].temp_c - c.points[b].temp_c);
-  const number = i => order.indexOf(i) + 1;
-  const circles = c.points.map((p, i) => html`<circle cx="${X(p.temp_c)}" cy="${Y(p.pwm)}" r="10" data-i="${i}"><title>Point ${number(i)}: ${p.temp_c} °C → ${p.pwm} %</title></circle><text class="point-no" x="${X(p.temp_c)}" y="${Y(p.pwm) + 4}">${number(i)}</text>`);
-  $('curveSvg').innerHTML = html`${grid}<polyline fill="none" stroke="var(--accent)" stroke-width="2.5" points="${line}"/>${circles}`;
-  const input = (i, key, value, min, max, name) => html`<input type="number" min="${min}" max="${max}" value="${value}" data-point="${i}" data-key="${key}" aria-label="${name} of point ${number(i)}" />`;
-  $('curvePoints').innerHTML = order.map(i => html`<div class="point"><span class="point-badge">${number(i)}</span>
-    ${input(i, 'temp_c', c.points[i].temp_c, 20, 100, 'Temperature')}<span>°C →</span>
-    ${input(i, 'pwm', c.points[i].pwm, 0, 100, 'Power')}<span>%</span>
-    <button class="ghost" data-act="insertPoint" data-i="${i}" title="New point after point ${number(i)}">+</button>
-    <button class="ghost danger" data-act="removePoint" data-i="${i}" title="Remove point ${number(i)}">×</button></div>`).join('');
 }
 
 // "gpus": the card of whichever machine is running.
@@ -404,133 +261,6 @@ function vmSensors(ticked) {
     .map(s => ['vm:' + vm.vm_name, s.id, `${s.label || s.id} (${vm.vm_name})`]));
 }
 
-let sourcesOpen = false;
-$('curveForm').addEventListener('toggle', e => { if (e.target.classList.contains('curveSources')) sourcesOpen = e.target.open; }, true);
-
-function renderCurveForm() {
-  const c = curve();
-  if (!c) return ($('curveForm').innerHTML = '');
-  // What is open now stays open: the toggle event may not have arrived yet.
-  sourcesOpen = $('curveForm').querySelector('.curveSources')?.open ?? sourcesOpen;
-  const has = (source, sensor) => c.sources.some(s => s.source === source && (!sensor || s.sensor_id === sensor));
-  const box = (source, sensor, label) => html`<label class="row"><input type="checkbox" data-source="${source}" data-sensor="${sensor}" ${has(source, sensor) ? 'checked' : ''}/> ${label} <b data-temp="${source}" data-sensor="${sensor}"></b></label>`;
-  const hidden = new Set(cfg.ui_prefs.hidden_sensors);
-  const sources = [
-    ...status.temps.filter(t => !hidden.has(t.id) || has('host', t.id)).map(t => box('host', t.id, html`${alias('host:' + t.id, t.label)} <span class="muted">${t.driver}</span>`)),
-    box('gpus', '', anyGPU()),
-    ...vmSensors(has).map(([source, sensor, label]) => box(source, sensor, label)),
-  ];
-  const num = (label, key, help) => html`<label data-help="${help}">${label}</label><input type="number" step="any" min="0" data-curve="${key}" value="${c[key] || 0}" />`;
-  const followers = cfg.fans.filter(f => f.curve_id === c.id && f.mode !== 'manual').map(f => f.name);
-  $('curveForm').innerHTML = html`<p class="muted">${followers.length ? 'Followed by: ' + followers.join(', ') : 'No fan follows it now.'}</p><div class="pair">
-      <label data-help="Any name for this curve.">Name</label><input data-curve="name" value="${c.name}" />
-      <label data-help="With more than one temperature ticked below: follow the hottest one or their average.">Several sensors</label><select data-curve="combine_mode">${option('max', 'Use the hottest', c.combine_mode)}${option('avg', 'Use the average', c.combine_mode)}</select>
-      ${num('Response time (s)', 'response_s', 'Short temperature spikes are averaged over this time. Longer is calmer.')}
-      ${num('Hysteresis (°C)', 'hysteresis_c', 'The temperature must drop this much before the fan slows down, so it does not keep changing.')}
-      ${num('Speed up (% per s)', 'ramp_up_pct_per_s', '0 is immediate')}
-      ${num('Slow down (% per s)', 'ramp_down_pct_per_s', '0 is immediate')}
-    </div><details class="curveSources" ${sourcesOpen ? 'open' : ''}><summary><span data-help="The temperatures this curve reacts to.">Temperature sources</span>: <b id="sourceCount">${c.sources.length}</b> chosen</summary><div>${sources}</div></details>`;
-}
-
-function curveChanged(form) {
-  queueMicrotask(updateCurveNow);
-  markDirty();
-  renderCurveChart();
-  if (form) renderCurveForm();
-}
-
-$('curvePoints').addEventListener('change', e => {
-  const { point, key } = e.target.dataset;
-  if (point === undefined) return;
-  const [low, high] = key === 'temp_c' ? [20, 100] : [0, 100];
-  const moved = curve().points[+point];
-  moved[key] = Math.min(high, Math.max(low, Math.round(+e.target.value || 0)));
-  settle(curve().points, moved);
-  curveChanged(false);
-});
-$('curveSelect').addEventListener('change', e => { curveId = e.target.value; renderCurveChart(); renderCurveForm(); lockProfileCurve(); updateCurveNow(); });
-$('curveForm').addEventListener('change', e => {
-  const c = curve(), { curve: key, source, sensor } = e.target.dataset;
-  if (key) c[key] = e.target.type === 'number' ? +e.target.value : e.target.value;
-  if (source) {
-    c.sources = c.sources.filter(s => !(s.source === source && (source === 'gpus' || s.sensor_id === sensor)));
-    if (e.target.checked) c.sources.push({ source, sensor_id: sensor });
-    $('sourceCount').textContent = c.sources.length;
-  }
-  if (key === 'name') $('curveSelect').selectedOptions[0].textContent = c.name;
-  curveChanged(false);
-});
-
-const svgPoint = e => {
-  const r = $('curveSvg').getBoundingClientRect();
-  return { x: (e.clientX - r.left) * 500 / r.width, y: (e.clientY - r.top) * 300 / r.height };
-};
-$('curveSvg').addEventListener('pointerdown', e => {
-  if (!curve() || curve().profile) return;
-  if (e.target.tagName === 'circle') {
-    drag = +e.target.dataset.i;
-    $('curveSvg').setPointerCapture(e.pointerId);
-  } else {
-    const { x, y } = svgPoint(e);
-    const added = { temp_c: T(x), pwm: P(y) };
-    curve().points.push(added);
-    settle(curve().points, added);
-    curveChanged(false);
-  }
-});
-$('curveSvg').addEventListener('pointermove', e => {
-  if (drag < 0) return;
-  const { x, y } = svgPoint(e);
-  curve().points[drag] = { temp_c: T(x), pwm: P(y) };
-  curveChanged(false);
-});
-$('curveSvg').addEventListener('pointerup', () => {
-  const moved = drag >= 0 && curve().points[drag];
-  drag = -1;
-  if (!moved) return;
-  settle(curve().points, moved);
-  curveChanged(false);
-});
-$('curveSvg').addEventListener('dblclick', e => {
-  if (e.target.tagName === 'circle' && !curve().profile) actions.removePoint(e.target);
-});
-actions.insertPoint = el => {
-  // The rows are in order of temperature; so must the points be to split one.
-  const points = curve().points, from = points[+el.dataset.i];
-  points.sort((a, b) => a.temp_c - b.temp_c);
-  insertPoint(points, points.indexOf(from));
-  curveChanged(false);
-};
-actions.removePoint = el => {
-  if (curve().points.length <= 1) return toast('A curve needs at least one point', true);
-  curve().points.splice(+el.dataset.i, 1);
-  curveChanged(false);
-};
-
-// A new curve is a copy of the one on screen, to be changed freely.
-actions.newCurve = () => {
-  const name = prompt('Name of the new curve:');
-  if (!name?.trim()) return;
-  const from = curve() || { combine_mode: 'max', sources: [{ source: 'gpus', sensor_id: '' }], points: [{ temp_c: 40, pwm: 25 }, { temp_c: 80, pwm: 100 }], hysteresis_c: 3, ramp_up_pct_per_s: 10, ramp_down_pct_per_s: 3, response_s: 8 };
-  curveId = 'curve-' + Date.now().toString(36);
-  cfg.curves.push({ ...structuredClone(from), id: curveId, name: name.trim(), profile: undefined });
-  renderCooling();
-  markDirty();
-};
-actions.deleteCurve = () => {
-  if (curve()?.profile) return toast('This curve belongs to a behaviour; the setup keeps it', true);
-  const users = [
-    ...profileList().filter(p => p.groups.some(g => g.curve_id === curveId)).map(p => `subprofile ${p.name}`),
-    ...cfg.fans.filter(f => f.curve_id === curveId && f.mode !== 'manual').map(f => f.name),
-    ...(cfg.gpu_controls || []).filter(g => g.mode === 'curve' && g.curve_id === curveId).map(g => g.name),
-  ];
-  if (users.length) return toast(`In use by ${users.join(', ')}: give them another curve first`, true);
-  if (!confirm(`Delete the curve ${curve()?.name}?`)) return;
-  cfg.curves = cfg.curves.filter(c => c.id !== curveId);
-  curveId = '';
-  renderCooling();
-  markDirty();
-};
 $('critical').addEventListener('change', e => { cfg.critical_temp_c = +e.target.value; markDirty(); });
 $('airflowChoices').addEventListener('change', e => {
   if (e.target.name !== 'airflowGoal') return;

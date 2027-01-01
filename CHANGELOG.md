@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.28.0-dev
+
+- **A simpler interface**: Mode, Profile and AutoTune; everything else shows with the **Advanced** switch.
+- **Quiet, Balanced and Performance are made by the first setup and do not change.** Duplicate one to edit a copy; only repeating the whole setup makes them anew.
+- **AutoTune** slows each group of fans step by step under load while that costs under 1 °C, and offers the result as a new profile.
+- Curves are edited inside the profile that uses them: the separate curve editor, the loose curve list and the Behaviours page are gone. Curves made apart before stay in the configuration, unused ones unseen.
+
 ## 0.27.2-dev
 
 - Curves view: every card has a folded **Settings** to change its curve or speed, sensors, response and each of its fans (graphics cards: their fan control).

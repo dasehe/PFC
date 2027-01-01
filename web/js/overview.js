@@ -90,7 +90,7 @@ const behaviours = {
   quiet: 'Silence first, for everyday use. Fans stay at 20 % up to 50 °C, react calmly (15 s) and reach 100 % at 83 °C.',
   balanced: 'Noise and temperature in balance, recommended. 25 % up to 45 °C, reacts in 8 s, 100 % at 82 °C.',
   performance: 'Cooling first, for long heavy loads; louder. At least 40 %, reacts in 3 s, 100 % already at 75 °C.',
-  custom: 'Your own setups: fans in groups, each with its own curve or speed.',
+  custom: 'Your own profiles: fans in groups, each with its own curve or speed.',
 };
 
 const title = name => (name ? name[0].toUpperCase() + name.slice(1) : '');
@@ -135,17 +135,6 @@ actions.foldGroup = b => {
   renderOverview();
   updateLive();
 };
-
-function renderProfiles() {
-  const box = $('profiles');
-  const ready = cfg.fans.length && cfg.curves.length;
-  const active = status.preset;
-  const markup = ready ? String(html`${Object.entries(behaviours).map(([name, text]) => html`<div>
-      <span><b>${title(name)}</b>${name === active ? html` <span class="tag">In use</span>` : ''}<br><span class="muted">${text}</span></span>
-      <span class="row">${name === active ? '' : html`<button data-act="useProfile" data-name="${name}">Use</button>`}<button data-act="calibrateProfile" data-name="${name}">${name === 'custom' ? 'Measure fans' : 'Calibrate'}</button></span></div>`)}`)
-    : String(html`<div class="muted">There is no profile yet: no fans or curves. Run the All-in-one setup to create the Automatic mode.</div><div><button class="primary" data-act="openAIO">All-in-one setup</button></div>`);
-  if (box.dataset.shown !== markup) [box.innerHTML, box.dataset.shown] = [markup, markup];
-}
 
 // ---- live speed of every fan
 let liveRange = localStorage.getItem('pfc.liveRange') || '1m', liveSamples = [];
@@ -231,12 +220,12 @@ function gpuControl(g, i) {
       : html`<div class="pair admin">
           <label>Fan control</label><select data-gpu="${i}" data-key="mode">${option('auto', 'Driver (automatic)', c.mode)}${option('fixed', 'Fixed speed', c.mode)}${option('curve', 'Follow a curve', c.mode)}</select>
           ${c.mode === 'fixed' ? html`<label>Speed %</label><input type="number" min="0" max="100" data-gpu="${i}" data-key="fixed_pwm" value="${c.fixed_pwm}" />` : ''}
-          ${c.mode === 'curve' ? html`<label>Curve</label><select data-gpu="${i}" data-key="curve_id">${option('own', 'Its own', own(g, c) ? 'own' : '')}${cfg.curves.filter(x => !x.id.startsWith('gpu-') && (!x.profile && !x.id.startsWith('cp-') || x.id === c.curve_id)).map(x => option(x.id, x.name, c.curve_id))}</select>` : ''}
+          ${c.mode === 'curve' && !own(g, c) ? html`<label>Curve</label><button type="button" data-act="ownGpuCurve" data-gpu="${i}">Give it its own curve</button>` : ''}
         </div>${c.mode === 'curve' && own(g, c) ? ownCurve(g, i, own(g, c)) : ''}`;
 }
 
 // Without headings the graphics cards share the grid of the fans.
-const mixedCards = () => layout.shape === 'flat' && fanView === 'cards' && cfg.fans.length > 0;
+const mixedCards = () => layout.shape === 'flat' && (fanView === 'cards' || !advanced) && cfg.fans.length > 0;
 
 function renderGPUs(gpus) {
   const mixed = mixedCards(), grid = mixed && $('fans').querySelector('.cardGrid');
@@ -273,10 +262,9 @@ function updateLive() {
 
   const chosen = pendingPreset || status.preset;
   $('presetHelp').textContent = status.mode === 'bios' ? '' : behaviours[chosen] || '';
-  const calibrate = $('calibrateProfile');
-  calibrate.hidden = status.mode === 'bios' || !cfg.fans.length;
-  calibrate.textContent = chosen === 'custom' ? 'Measure fans' : `Calibrate ${title(chosen)}`;
-  renderProfiles();
+  if (status.mode !== 'bios' && behaviours[chosen] && chosen !== 'custom') $('presetHelp').textContent += ' Made by the setup; it does not change.';
+  $('autotuneBtn').hidden = status.mode === 'bios' || !cfg.fans.length;
+  $('duplicateBtn').hidden = status.mode === 'bios' || !cfg.fans.length || chosen === 'custom';
   renderCoolingProfiles();
   renderCurvesView();
   if (pendingPreset) $('presetHelp').textContent += ' Press Save to apply.';
@@ -285,7 +273,7 @@ function updateLive() {
   renderTiles();
 
   // While something is being measured, no fan may be driven by hand.
-  const measuring = Boolean(status.calibrate?.active || $('progress').dataset.wizard || loadBusy);
+  const measuring = Boolean(status.calibrate?.active || $('progress').dataset.wizard || tuning);
   const finding = cfg.fans.findIndex(fan => status.identify && fan.driver === status.identify.driver && fan.device_path === status.identify.device_path && fan.pwm_channel === status.identify.pwm_channel);
   cfg.fans.forEach((fan, i) => {
     $('card-' + i)?.classList.toggle('finding', finding === i);
@@ -301,7 +289,7 @@ function updateLive() {
     $('err-' + i).textContent = f.last_error || '';
   });
 
-  $('gpuSection').hidden = !gpus.length || fanView === 'curves' || mixedCards();
+  $('gpuSection').hidden = !gpus.length || (advanced && fanView === 'curves') || mixedCards();
   const keys = gpus.map(g => g.key + g.fan_control).join();
   if (keys !== gpuKeys) {
     gpuKeys = keys;
@@ -314,7 +302,6 @@ function updateLive() {
   });
 
   if ($('sensorBox').open) renderSensors();
-  if ($('sub-curves').classList.contains('active')) updateCurveNow();
   renderProgress();
   renderHeaders();
   placeCards();
@@ -464,6 +451,10 @@ $('sections').addEventListener('change', e => {
   });
 });
 
+actions.ownGpuCurve = b => {
+  const g = gpuList()[+b.dataset.gpu];
+  saveGPU(g, c => gpuCurve(g) || startCurve(g, cfg.curves.find(x => x.id === c.curve_id)));
+};
 actions.addGpuPoint = b => {
   const g = gpuList()[+b.dataset.gpu];
   saveGPU(g, () => {

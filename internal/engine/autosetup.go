@@ -269,6 +269,14 @@ func (e *Engine) runAutoSetup(o AutoSetupOptions) {
 		if o.Recalibrate && o.Preset != "" {
 			e.tune(o)
 		}
+		// The setup repeated in full makes the three behaviours anew.
+		if o.ResetLimits {
+			if snap, err := e.hw.Discover(); err == nil {
+				e.mu.Lock()
+				e.buildProfileCurves(snap, true)
+				e.mu.Unlock()
+			}
+		}
 		preset := o.Preset
 		if preset == "" && len(added) > 0 && e.Config().Preset != "custom" {
 			preset = "balanced"
@@ -492,7 +500,7 @@ func (e *Engine) defaultCurves(added []string) (created int) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	before := len(e.cfg.Curves)
-	e.buildProfileCurves(snap)
+	e.buildProfileCurves(snap, false)
 	created = len(e.cfg.Curves) - before
 	name := e.cfg.Preset
 	if _, ok := presets[name]; !ok {

@@ -121,7 +121,7 @@ actions.removeViewPoint = b => editViewCurve(b.dataset.vc, curve => {
 
 function renderCurvesView() {
   const cards = gpuList();
-  const on = fanView === 'curves' && (cfg.fans.length > 0 || cards.length > 0);
+  const on = advanced && fanView === 'curves' && (cfg.fans.length > 0 || cards.length > 0);
   $('gpuSection').hidden = on || !cards.length;
   $('fans').hidden = on;
   $('curvesView').hidden = !on;
@@ -180,7 +180,7 @@ function drawCardCharts() {
 
 function drawGroupCharts() {
   drawCardCharts();
-  if (fanView !== 'curves') return;
+  if (!advanced || fanView !== 'curves') return;
   const span = liveSeconds[liveRange], end = liveSamples.at(-1)?.t || 0, recent = liveSamples.filter(s => s.t >= end - span);
   const keys = new Map(), seen = new Set();
   for (const f of cfg.fans) {

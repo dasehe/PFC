@@ -350,7 +350,7 @@ function showTab(name) {
 function showSub(name) {
   document.querySelectorAll('#subnav button').forEach(b => b.classList.toggle('active', b.dataset.sub === name));
   document.querySelectorAll('.sub').forEach(t => t.classList.toggle('active', t.id === 'sub-' + name));
-  const loaders = { hardware: renderHeaders, curves: updateCurveNow, notify: loadAlerts, access: loadAccess, network: loadNetwork, vms: renderVMs };
+  const loaders = { hardware: renderHeaders, notify: loadAlerts, access: loadAccess, network: loadNetwork, vms: renderVMs };
   if (loaders[name]) attempt(async () => loaders[name]());
 }
 

@@ -44,9 +44,10 @@ func kindTitle(kind string) string {
 // legacyCurve is one made before behaviours had their own, or the factory one.
 func legacyCurve(id string) bool { return strings.HasPrefix(id, "auto-") || id == "default-quiet" }
 
-// buildProfileCurves writes the curves of every behaviour. Sources already
-// there are kept. Callers hold e.mu.
-func (e *Engine) buildProfileCurves(snap *hwmon.Snapshot) {
+// buildProfileCurves makes the curves of the behaviours that are missing. Those
+// there stay as they are, unless remake: the setup repeated. Sources chosen are
+// kept. Callers hold e.mu.
+func (e *Engine) buildProfileCurves(snap *hwmon.Snapshot, remake bool) {
 	cpu := ""
 	for _, t := range snap.Temps {
 		if (t.Driver == "k10temp" || t.Driver == "coretemp" || t.Driver == "zenpower") && (cpu == "" || t.Channel == 1) {
@@ -94,6 +95,8 @@ func (e *Engine) buildProfileCurves(snap *hwmon.Snapshot) {
 				}
 				e.cfg.Curves = append(e.cfg.Curves, config.CurveConfig{ID: id, CombineMode: "max", Sources: slices.Clone(sources[kind])})
 				i = len(e.cfg.Curves) - 1
+			} else if !remake {
+				continue
 			}
 			c := &e.cfg.Curves[i]
 			points := p.system

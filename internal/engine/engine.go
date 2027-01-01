@@ -165,6 +165,7 @@ type Engine struct {
 	hostCPU    telemetry.CPUMeter
 	hostLoad   *int // processor load of the host at the last tick
 	influence  *Influence
+	autotune   *AutoTune
 	sessions   *sessions.Store
 	relief     bool                  // learning paused: the machine got hot
 	floors     map[string]int        // minimum learned from stalls, also kept in the config
@@ -268,6 +269,7 @@ func (e *Engine) SetMode(mode config.Mode) error {
 		e.cancelCalibrateLocked(errors.New("switched to BIOS mode"))
 		e.cancelLoadTestLocked(errors.New("switched to BIOS mode"))
 		e.cancelInfluenceLocked(errors.New("switched to BIOS mode"))
+		e.cancelAutoTuneLocked(errors.New("switched to BIOS mode"))
 		for _, f := range e.cfg.Fans {
 			_ = e.hw.RestoreBIOS(f.Driver, f.DevicePath, f.PWMChannel)
 		}
@@ -644,6 +646,7 @@ func (e *Engine) Step(now time.Time) {
 		e.cancelCalibrateLocked(errors.New("switched to BIOS mode"))
 		e.cancelLoadTestLocked(errors.New("switched to BIOS mode"))
 		e.cancelInfluenceLocked(errors.New("switched to BIOS mode"))
+		e.cancelAutoTuneLocked(errors.New("switched to BIOS mode"))
 	}
 	e.failSafe = failSafe
 	e.maxTemp = maxTemp
@@ -745,6 +748,11 @@ func (e *Engine) Step(now time.Time) {
 		}
 		test, testing := e.loadPower(fan.ID)
 		label := "Load test"
+		if x := e.autotune; x != nil && x.Active {
+			if p, ok := x.powers[fan.ID]; ok {
+				test, testing, label = p, true, "AutoTune"
+			}
+		}
 		if x := e.influence; x != nil && x.Active {
 			if p, ok := x.powers[fan.ID]; ok {
 				test, testing, label = p, true, "Impact analysis"
@@ -909,6 +917,7 @@ func (e *Engine) Shutdown() {
 	e.cancelCalibrateLocked(errors.New("server stopping"))
 	e.cancelLoadTestLocked(errors.New("server stopping"))
 	e.cancelInfluenceLocked(errors.New("server stopping"))
+	e.cancelAutoTuneLocked(errors.New("server stopping"))
 	_ = e.hw.RestoreAll()
 }
 
@@ -1210,7 +1219,8 @@ func keepMeasurements(next, old []config.FanConfig) {
 // measuringLocked reports that a calibration, the setup or a load test owns the fans.
 func (e *Engine) measuringLocked() bool {
 	return (e.calibrate != nil && e.calibrate.Active) || (e.autoSetup != nil && e.autoSetup.Active) ||
-		(e.loadTest != nil && e.loadTest.Active) || (e.influence != nil && e.influence.Active)
+		(e.loadTest != nil && e.loadTest.Active) || (e.influence != nil && e.influence.Active) ||
+		(e.autotune != nil && e.autotune.Active)
 }
 
 // saneRPM replaces a tachometer glitch (far above anything measured for this

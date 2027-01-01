@@ -77,8 +77,8 @@ func behaviour(c *config.Config) string {
 	return string(data)
 }
 
-// ApplyPreset switches behaviour. A preset rewrites the automatic curves and
-// points every enabled fan at them; "custom" goes back to the hand made setup.
+// ApplyPreset switches behaviour: every enabled fan follows the curves the
+// setup made for it, which are left as they were made; "custom" goes back to the hand made setup.
 func (e *Engine) ApplyPreset(name string) error {
 	if name == "custom" {
 		e.mu.Lock()
@@ -117,7 +117,7 @@ func (e *Engine) ApplyPreset(name string) error {
 			e.cfg.Custom[f.ID] = config.FanAssignment{Mode: f.Mode, CurveID: f.CurveID, ManualPWM: f.ManualPWM}
 		}
 	}
-	e.buildProfileCurves(snap)
+	e.buildProfileCurves(snap, false)
 	for i := range e.cfg.Fans {
 		if f := &e.cfg.Fans[i]; f.Enabled {
 			f.Mode = "curve"

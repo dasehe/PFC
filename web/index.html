@@ -35,23 +35,26 @@
       </div>
     </div>
     <div class="group" id="presetGroup">
-      <span class="label" data-help="How eagerly fans react. Pick one and press Save. The measured values of each fan are the same for all of them.">Behaviour</span>
+      <span class="label" data-help="Quiet, Balanced and Performance are made by the first setup and stay as they are. To change one, duplicate it: the copy is yours.">Profile</span>
       <div class="segmented" id="presetSwitch">
         <button data-preset="quiet">Quiet</button>
         <button data-preset="balanced">Balanced</button>
         <button data-preset="performance">Performance</button>
-        <button data-preset="custom">Custom</button>
+        <button data-preset="custom">My profiles</button>
       </div>
     </div>
     <div class="group lockable" id="profileGroup" hidden>
-      <span class="label" data-help="Your own setups: groups of fans, each with its curve or speed.">Subprofile</span>
-      <select id="coolingProfile"></select>
+      <select id="coolingProfile" aria-label="Your profile"></select>
       <button class="admin" data-act="editProfile" id="editProfile">Edit</button>
-      <button class="admin" data-act="newProfile">New</button>
     </div>
+    <div class="group admin lockable">
+      <button class="primary" data-act="openTune" id="autotuneBtn" title="Finds the slowest fan speeds that still cool, as a new profile" hidden>AutoTune</button>
+      <button data-act="duplicate" id="duplicateBtn" hidden>Duplicate to edit</button>
+    </div>
+    <label class="group row" id="advancedSwitch"><input type="checkbox" id="advancedOn" /> <span data-help="Shows everything: curves view, layout, sensors, fan settings, case airflow and analysis.">Advanced</span></label>
     <span id="recBadge" class="rec" hidden></span>
     <span id="health" class="badge">Connecting…</span>
-    <p class="muted group" id="presetLine"><span id="presetHelp"></span> <button class="link admin lockable" data-act="calibrateProfile" id="calibrateProfile" hidden></button></p>
+    <p class="muted group" id="presetLine"><span id="presetHelp"></span></p>
   </div>
 
   <main>
@@ -61,10 +64,11 @@
       <div id="biosBanner" class="card warn" hidden><strong>BIOS mode.</strong> The motherboard controls every fan and PFC writes nothing. Switch to Automatic to take control.</div>
       <div id="setupBanner" class="card accent" hidden>
         <h2>Set up your fans</h2>
-        <p class="muted">PFC installs the drivers this machine needs, finds every fan and pump, measures them and creates quiet curves. It takes a few minutes per fan.</p>
+        <p class="muted">PFC installs the drivers this machine needs, finds every fan and pump, measures them and makes the Quiet, Balanced and Performance profiles, which then stay as they are. It takes a few minutes per fan.</p>
         <button class="primary" data-act="goSetup">Set up in Settings</button>
       </div>
       <div id="progress" class="card accent" hidden></div>
+      <div id="tunePanel" class="card accent" hidden></div>
       <div id="aioReport" class="card accent" hidden></div>
       <div id="layoutBar" class="card row wrap" hidden>
         <span class="row">Columns <span class="segmented compact" id="layoutCols"><button data-cols="0">Auto</button><button data-cols="1">1</button><button data-cols="2">2</button><button data-cols="3">3</button><button data-cols="4">4</button></span></span>
@@ -168,9 +172,7 @@
 
     <section id="tab-settings" class="tab">
       <nav class="subnav" id="subnav">
-        <button data-sub="profiles" class="active">Subprofiles</button>
-        <button data-sub="behaviours">Behaviours</button>
-        <button data-sub="curves">Curves</button>
+        <button data-sub="profiles" class="active">Profiles</button>
         <button data-sub="hardware">Hardware</button>
         <button data-sub="advanced">Advanced</button>
         <button data-sub="vms">Virtual machines</button>
@@ -182,39 +184,10 @@
 
       <div class="sub active lockable" id="sub-profiles">
         <div class="card" id="subprofiles">
-          <h2 data-help="Setups of your own inside Custom. Put the fans in groups (a fan is in one group at most) and give each group a curve or a fixed speed.">Custom subprofiles</h2>
+          <h2 data-help="Quiet, Balanced and Performance are locked. Your own profiles put the fans in groups (a fan is in one group at most), each with a curve or a fixed speed.">Profiles</h2>
           <div id="profileList" class="list"></div>
           <div class="row wrap admin" id="profileNew"><span class="muted">New:</span><button data-act="newSuggested" class="primary">Suggested groups</button><button data-act="newCurrent">Copy of current</button><button data-act="newEmpty">Empty</button></div>
           <div id="profileEditor" class="admin"></div>
-        </div>
-      </div>
-
-      <div class="sub lockable" id="sub-behaviours">
-        <div class="card">
-          <h2 data-help="Use switches to a behaviour now. Calibrate measures the fans again and adapts that behaviour to how this machine behaves.">Behaviours</h2>
-          <div id="profiles" class="list"></div>
-        </div>
-      </div>
-
-      <div class="sub lockable" id="sub-curves">
-        <div class="card">
-          <div class="row between">
-            <h2 data-help="A curve says how much power a fan gets at each temperature. Each behaviour has its own; the ones you make belong to Custom.">Curves</h2>
-            <div class="row"><select id="curveSelect"></select><button data-act="newCurve">New</button><button data-act="deleteCurve" class="danger">Delete</button></div>
-          </div>
-          <p class="muted">Make, change or delete curves here, then <b>Save</b>. A subprofile group can use any of yours.</p>
-          <p class="warnText" id="curveLocked" hidden>This curve belongs to a behaviour and is read only. Press <b>New</b> to make your own from it.</p>
-          <div class="curve-layout">
-            <div>
-              <svg id="curveSvg" viewBox="0 0 500 300" role="img" aria-label="Fan curve"></svg>
-              <p class="muted">Drag points or type their values. Click the chart to add one, double click a point to remove it.</p>
-              <p id="curveNow" class="muted"></p>
-              <div class="row wrap"><button data-act="loadTest" id="loadTestBtn">Auto-tune with CPU load</button><span class="muted" data-help="About 6 minutes. Reads the temperature this curve follows at rest, then with every processor core busy and the fans that follow it at medium and full speed, and proposes the points. Nothing is saved until you press Save. For a graphics card, run a game or a benchmark in its machine meanwhile.">What it does</span></div>
-              <div id="loadTest" hidden></div>
-              <div id="curvePoints" class="points"></div>
-            </div>
-            <div id="curveForm"></div>
-          </div>
         </div>
       </div>
 
@@ -379,6 +352,7 @@
     <form id="aioForm" class="card">
       <h2>All-in-one setup</h2>
       <p class="muted">Installs what is missing, detects every sensor and fan, measures them all and creates the Automatic mode. Fans change speed for a few minutes each.</p>
+      <p class="warnText">This is what makes Quiet, Balanced and Performance. They then stay as they are: to change one, duplicate it. Running this setup again makes the three anew.</p>
       <fieldset>
         <legend>Do you have liquid cooling (AIO)?</legend>
         <label class="row"><input type="radio" name="aioLiquid" value="yes" required /> Yes</label>
@@ -388,9 +362,9 @@
       <div id="aioHeaders" class="list"></div>
       <p class="warnText" id="aioWarn">This overwrites the measured values, limits and curve assignment of your current fans.</p>
       <p class="warnText driverWarn" hidden>Missing drivers will not be installed from here: you still use the default password <b>admin</b> / <b>admin</b>, and installing runs as root on this server, so anyone on the network could trigger it. <button type="button" class="link" data-act="changePassword">Change the password</button></p>
-      <label class="field">Behaviour when it finishes<select id="aioPreset"><option value="quiet">Quiet</option><option value="balanced" selected>Balanced</option><option value="performance">Performance</option></select></label>
+      <label class="field">Profile when it finishes<select id="aioPreset"><option value="quiet">Quiet</option><option value="balanced" selected>Balanced</option><option value="performance">Performance</option></select></label>
       <p class="muted" id="aioHelp"></p>
-      <p class="muted">Your own curves are kept under Custom.</p>
+      <p class="muted">Your own profiles are kept.</p>
       <div class="row"><button class="primary" id="aioStart">Start</button><button type="button" data-act="closeAIO">Cancel</button></div>
     </form>
   </div>
@@ -413,6 +387,7 @@
   <script src="js/profiles.js"></script>
   <script src="js/curves.js"></script>
   <script src="js/arrange.js"></script>
+  <script src="js/tune.js"></script>
   <script src="js/history.js"></script>
   <script src="js/sessions.js"></script>
   <script src="js/main.js"></script>

@@ -20,9 +20,6 @@ const newCurveFor = () => ({
   points: [{ temp_c: 45, pwm: 25 }, { temp_c: 60, pwm: 40 }, { temp_c: 70, pwm: 65 }, { temp_c: 80, pwm: 100 }],
 });
 
-const savedCurves = () => cfg.curves.filter(c => !c.profile && !c.id.startsWith('cp-') && !c.id.startsWith('gpu-'));
-const linked = g => !g.curve && savedCurves().find(c => c.id === g.curve_id);
-
 function newGroup(fans = []) {
   const pump = fans.length && isPump(fans[0]);
   const name = pump ? 'AIO pump' : fans.length === 1 ? fanLabel(fans[0]) : `Group ${draft.groups.length + 1}`;
@@ -31,10 +28,13 @@ function newGroup(fans = []) {
 
 function renderProfileList() {
   const active = status.preset === 'custom' ? cfg.cooling_profile : '';
-  paint($('profileList'), profileList().length ? html`${profileList().map(p => html`<div>
+  const factory = cfg.fans.length && cfg.curves.length ? ['quiet', 'balanced', 'performance'].map(name => html`<div>
+      <span><b>${title(name)}</b> <span class="tag" title="Made by the setup: it does not change">🔒</span>${status.preset === name ? html` <span class="tag">In use</span>` : ''}<br><span class="muted">${behaviours[name]}</span></span>
+      <span class="row admin">${status.preset === name ? '' : html`<button class="lockable" data-act="usePreset" data-name="${name}">Use</button>`}<button data-act="duplicate" data-name="${name}">Duplicate</button></span></div>`) : [];
+  paint($('profileList'), html`${factory}${profileList().length ? html`${profileList().map(p => html`<div>
       <span><b>${p.name}</b>${p.id === active ? html` <span class="tag">In use</span>` : ''}<br><span class="muted">${p.groups.map(g => `${g.name} (${g.fans.length})`).join(' · ')}</span></span>
       <span class="row admin">${p.id === active ? '' : html`<button data-act="useSubprofile" data-id="${p.id}">Use</button>`}<button data-act="editProfile" data-id="${p.id}">Edit</button><button class="danger" data-act="deleteProfile" data-id="${p.id}">Delete</button></span></div>`)}`
-    : html`<div class="muted">No subprofiles yet. Make one below, or from a recording in Sessions.</div>`);
+    : html`<div class="muted">You have no profile of your own yet: duplicate one, make one below, or use AutoTune.</div>`}`);
 }
 
 // A small picture of a group's curve, 20 to 100 °C.
@@ -100,7 +100,7 @@ function curvePointRows(points, attr, remove, insert) {
 
 function groupCard(g, i) {
   const free = unassigned().filter(f => fits(g, f.id));
-  const curve = g.mode === 'curve', shared = curve && linked(g);
+  const curve = g.mode === 'curve';
   return html`<div class="group-card">
     <div class="row between"><input class="groupName" data-g="${i}" data-key="name" value="${g.name}" maxlength="40" aria-label="Group name" />
       <button type="button" class="ghost danger" data-act="removeGroup" data-g="${i}" title="Remove this group; its fans are left without one">×</button></div>
@@ -108,9 +108,7 @@ function groupCard(g, i) {
       ${free.length ? html`<select data-g="${i}" data-key="add" aria-label="Add a fan to this group">${option('', '+ Add fan', '')}${free.map(f => option(f.id, f.name, ''))}</select>` : ''}</div>
     <div class="row wrap"><select data-g="${i}" data-key="mode" aria-label="How the group is controlled">${option('curve', 'Follow a curve', g.mode)}${option('manual', 'Fixed speed', g.mode)}</select>
       ${curve ? '' : html`<label class="row"><input type="number" min="0" max="100" data-g="${i}" data-key="manual_pwm" value="${g.manual_pwm || 0}" aria-label="Speed %" /> %</label>`}</div>
-    ${curve && savedCurves().length ? html`<label class="row">Curve <select data-g="${i}" data-key="curve_id">${option('', 'Its own', shared ? shared.id : '')}${savedCurves().map(c => option(c.id, c.name, shared ? shared.id : ''))}</select></label>` : ''}
-    ${shared ? html`${sparkline(shared.points)}<button type="button" class="link" data-act="openCurve" data-id="${shared.id}">Edit this curve</button>` : ''}
-    ${curve && !shared ? html`${sparkline(g.curve.points)}
+    ${curve ? html`${sparkline(g.curve.points)}
       <div class="points">${curvePointRows(g.curve.points, html`data-g="${i}"`, 'removeGroupPoint', 'insertGroupPoint')}
         <button type="button" class="link" data-act="addGroupPoint" data-g="${i}">+ point</button></div>
       <details data-response="gs${i}" ${openResponse.has(`gs${i}`) ? 'open' : ''}><summary>Sensors: ${g.auto_sensors ? 'automatic' : `${g.curve.sources.length} chosen`}</summary>
@@ -144,7 +142,7 @@ async function openDraft(path) {
   openResponse.clear();
   draft.name ||= '';
   draft.groups ||= [];
-  for (const g of draft.groups) if (g.mode === 'curve' && !linked(g)) g.curve ||= newCurveFor();
+  for (const g of draft.groups) if (g.mode === 'curve') g.curve ||= newCurveFor();
   showSubprofiles();
 }
 
@@ -164,7 +162,14 @@ const ready = () => {
 actions.newSuggested = () => attempt(() => openDraft('/api/v1/profiles/draft?from=suggested'));
 actions.newCurrent = () => attempt(() => openDraft('/api/v1/profiles/draft?from=current'));
 actions.newEmpty = () => { draft = { name: '', groups: [] }; showSubprofiles(); };
-actions.newProfile = actions.newSuggested;
+// A copy to change: the three made by the setup stay as they are.
+actions.duplicate = b => attempt(async () => {
+  const name = b.dataset.name || status.preset;
+  await openDraft(`/api/v1/profiles/draft?from=${name}`);
+  draft.name = `${title(name)} copy`;
+  renderEditor();
+});
+actions.usePreset = b => ready() && attempt(async () => { await api('/api/v1/preset', { name: b.dataset.name }); await load(); }, 'Applied');
 actions.editProfile = b => attempt(() => openDraft(`/api/v1/profiles/${b.dataset.id || cfg.cooling_profile}`));
 actions.cancelProfile = () => { draft = null; renderEditor(); };
 actions.useSubprofile = b => ready() && attempt(async () => { await api(`/api/v1/profiles/${b.dataset.id}/apply`, {}); await load(); }, 'Subprofile in use');
@@ -176,13 +181,6 @@ actions.deleteProfile = b => {
     if (draft?.id === p.id) draft = null;
     await load();
   });
-};
-
-actions.openCurve = b => {
-  curveId = b.dataset.id;
-  showSub('curves');
-  renderCooling();
-  $('curveSelect').closest('.card').scrollIntoView({ behavior: 'smooth' });
 };
 
 const change = fn => { fn(); renderEditor(); };
@@ -237,18 +235,13 @@ $('profileEditor').addEventListener('change', e => {
     settle(group.curve.points, moved);
   }
   else if (key === 'name') group.name = e.target.value;
-  else if (key === 'curve_id') {
-    const from = linked(group);
-    if (e.target.value) Object.assign(group, { curve_id: e.target.value, curve: null, auto_sensors: false });
-    else Object.assign(group, { curve_id: '', curve: from ? structuredClone(from) : newCurveFor(), auto_sensors: !from });
-  }
   else if (key === 'add') { if (e.target.value) group.fans.push(e.target.value); }
   else if (key === 'manual_pwm') group.manual_pwm = Math.min(100, Math.max(0, Math.round(+e.target.value || 0)));
   else if (key === 'auto_sensors') group.auto_sensors = e.target.checked;
   else if (responseKeys.includes(key)) setResponse(group.curve, key, e.target.value);
   else if (key === 'mode') {
     group.mode = e.target.value;
-    if (group.mode === 'curve' && !group.curve && !linked(group)) Object.assign(group, { curve: newCurveFor(), auto_sensors: true });
+    if (group.mode === 'curve' && !group.curve) Object.assign(group, { curve: newCurveFor(), auto_sensors: true });
   }
   e.target.blur();
   delete $('profileEditor').dataset.shown; // what was typed may have been corrected

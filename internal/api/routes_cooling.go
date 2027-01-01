@@ -263,6 +263,29 @@ func (s *Server) coolingRoutes() {
 		writeJSON(w, http.StatusOK, map[string]string{"deleted": name})
 	})))
 
+	// AutoTune: the slowest speeds that still cool, as a new profile.
+	s.mux.Handle("GET /api/v1/autotune", s.auth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, http.StatusOK, s.eng.AutoTuneStatus())
+	})))
+	s.mux.Handle("POST /api/v1/autotune", s.requireAdmin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Base    string `json:"base"`
+			CPULoad bool   `json:"cpu_load"`
+			Stop    bool   `json:"stop"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if body.Stop {
+			s.eng.StopAutoTune()
+		} else if err := s.eng.StartAutoTune(body.Base, body.CPULoad); err != nil {
+			writeError(w, errStatus(err), err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, s.eng.AutoTuneStatus())
+	})))
+
 	s.mux.Handle("POST /api/v1/gpus/control", s.requireAdmin(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body struct {
 			config.GPUControlConfig

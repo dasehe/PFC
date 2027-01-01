@@ -17,11 +17,12 @@ The host runs on its own at all times. While a virtual machine reports, its temp
 
 ### Controls
 - **Two modes.** *BIOS*: the motherboard controls every fan and PFC writes nothing. *Automatic*: PFC drives them from host and virtual machine temperatures.
-- **Behaviours**: Quiet, Balanced and Performance, each with its own curves, and **Custom** for yours. **Calibrate** adapts one to the machine.
-- **Custom subprofiles**: put fans in groups and give each a curve or a fixed speed; save one per use or per game.
+- **Profiles**: Quiet, Balanced and Performance are made by the first setup and stay as they are; duplicate one to make your own.
+- **AutoTune** finds the slowest fan speeds that still cool and offers them as a new profile.
+- **Your profiles**: fans in groups, each with a curve or a fixed speed; one per use or per game.
 - Virtual machine graphics cards can be left to their driver, held at a speed or given their own curve.
 - A sudden rise in temperature is answered at once, however calm the curve.
-- **Curves** follow the hottest or the average of the sensors you tick; the editor shows what the curve reads right now. **Auto-tune with CPU load** proposes its points.
+- **Curves** follow the hottest or the average of the sensors chosen; **Advanced** shows sensors, response, fan limits and the curves view.
 - **Find it** runs one fan at full speed for a few seconds to locate it in the case.
 - **Thermal Impact Analysis** measures how much each fan actually contributes to cooling under load, so speed is spent only where it lowers temperatures.
 
